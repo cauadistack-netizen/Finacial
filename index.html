@@ -368,7 +368,9 @@ const P = {
   piggy: '<path d="M5 11a7 6 0 0 1 12-2h2l-1 3 2 1v3h-2l-1 3h-3v-2h-4v2H6l-1-3a6 6 0 0 1 0-5z"/><path d="M15 11h.01"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
-  zero: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>'
+  zero: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>',
+  card: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/>',
+  alert: '<path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/>'
 };
 const ic = (n, s = 18, w = 2) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
 
@@ -381,7 +383,7 @@ const CATS = [
   { id: "mercado", name: "Mercado" }, { id: "refeicao", name: "Refeição" }, { id: "transporte", name: "Transporte" },
   { id: "moradia", name: "Moradia" }, { id: "contas", name: "Contas e serviços" }, { id: "saude", name: "Saúde" },
   { id: "lazer", name: "Lazer" }, { id: "compras", name: "Compras" }, { id: "educacao", name: "Educação" },
-  { id: "assinaturas", name: "Assinaturas" }, { id: "outros", name: "Outros" }
+  { id: "assinaturas", name: "Assinaturas" }, { id: "dividas", name: "Dívidas e parcelas" }, { id: "outros", name: "Outros" }
 ];
 const INCOME_CATS = [{ id: "extra", name: "Renda extra" }, { id: "bonus", name: "Bônus / 13º" }, { id: "reembolso", name: "Reembolso" }, { id: "recarga", name: "Recarga extra" }];
 const catName = id => (CATS.find(c => c.id === id) || INCOME_CATS.find(c => c.id === id) || { name: "Outros" }).name;
@@ -390,7 +392,7 @@ const GOAL_EMOJIS = ["🛟", "✈️", "🏠", "🚗", "💻", "📱", "🎓", "
 const TITLES = ["Moedinha", "Poupador Iniciante", "Aprendiz do Cofre", "Guardião das Moedas", "Estrategista", "Investidor de Bolso", "Mestre das Finanças", "Lenda do Cofre"];
 
 function defaultState() {
-  return { v: 1, profile: { salary: 0, salaryDay: 5, food: 0, transport: 0, setupDone: false, since: curMonth() }, budgets: {}, goals: [], gam: { ach: {}, zeroDays: [] }, tx: [] };
+  return { v: 1, profile: { salary: 0, salaryDay: 5, food: 0, transport: 0, setupDone: false, since: curMonth() }, budgets: {}, goals: [], debts: [], gam: { ach: {}, zeroDays: [] }, tx: [] };
 }
 function normalize(o) {
   const d = defaultState();
@@ -400,6 +402,7 @@ function normalize(o) {
     profile: Object.assign(d.profile, o.profile || {}),
     budgets: Object.assign({}, o.budgets || {}),
     goals: Array.isArray(o.goals) ? o.goals : [],
+    debts: Array.isArray(o.debts) ? o.debts : [],
     gam: { ach: Object.assign({}, (o.gam && o.gam.ach) || {}), zeroDays: Array.isArray(o.gam && o.gam.zeroDays) ? o.gam.zeroDays : [] },
     tx: Array.isArray(o.tx) ? o.tx.filter(t => t && t.date && isFinite(t.amount)).map(t => (t.wallet === "alim" || t.wallet === "transp") ? Object.assign({}, t, { wallet: "cartao" }) : t) : []
   };
@@ -414,7 +417,7 @@ const Store = { mode: "local", ready: false, col: null, lastDocs: {}, pending: {
 function lsGet() { try { const r = localStorage.getItem(LS_KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
 function lsSet() { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) { } }
 function splitDocs() {
-  const docs = { state: { v: S.v, profile: S.profile, budgets: S.budgets, goals: S.goals, gam: S.gam } };
+  const docs = { state: { v: S.v, profile: S.profile, budgets: S.budgets, goals: S.goals, debts: S.debts, gam: S.gam } };
   for (const t of S.tx) { const k = "tx-" + monthOf(t.date); (docs[k] = docs[k] || { items: [] }).items.push(t); }
   for (const k in Store.lastDocs) if (k.startsWith("tx-") && !docs[k]) docs[k] = { items: [] };
   return docs;
@@ -492,17 +495,17 @@ function monthStats(m) {
   const p = S.profile;
   const inc = { conta: p.salary || 0, cartao: (p.food || 0) + (p.transport || 0) };
   const out = { conta: 0, cartao: 0 };
-  let saved = 0, cartaoTransp = 0; const byCat = {}; const savedByGoal = {}; const days = new Set(); let count = 0;
+  let saved = 0, cartaoTransp = 0, debtPaid = 0; const byCat = {}; const savedByGoal = {}; const days = new Set(); let count = 0;
   for (const t of S.tx) {
     if (monthOf(t.date) !== m) continue;
     count++; days.add(t.date);
     if (t.type === "in") inc[t.wallet] += t.amount;
-    else if (t.type === "out") { out[t.wallet] += t.amount; byCat[t.cat] = (byCat[t.cat] || 0) + t.amount; if (t.wallet === "cartao" && t.cat === "transporte") cartaoTransp += t.amount; }
+    else if (t.type === "out") { out[t.wallet] += t.amount; byCat[t.cat] = (byCat[t.cat] || 0) + t.amount; if (t.wallet === "cartao" && t.cat === "transporte") cartaoTransp += t.amount; if (t.debtId) debtPaid += t.amount; }
     else if (t.type === "save") { saved += t.amount; savedByGoal[t.goalId] = (savedByGoal[t.goalId] || 0) + t.amount; }
   }
   for (const z of S.gam.zeroDays) if (monthOf(z) === m) days.add(z);
   const bal = { conta: r2(inc.conta - out.conta - saved), cartao: r2(inc.cartao - out.cartao) };
-  return { m, inc, out, saved: r2(saved), cartaoTransp: r2(cartaoTransp), byCat, savedByGoal, days, count, bal };
+  return { m, inc, out, saved: r2(saved), cartaoTransp: r2(cartaoTransp), debtPaid: r2(debtPaid), byCat, savedByGoal, days, count, bal };
 }
 function goalNeed(g, m) {
   const target = g.target || 0;
@@ -512,6 +515,47 @@ function goalNeed(g, m) {
   const left = monthDiff(m, g.deadline || m) + 1;
   return r2((target - before) / Math.max(1, left));
 }
+/* Dívidas e parcelas */
+const DEBT_KINDS = { parcela: "Compra parcelada", emprestimo: "Empréstimo / financiamento", fixa: "Conta fixa mensal", outro: "Outra dívida" };
+function debtDue(d, m) {
+  if (!d.start || m < d.start) return null;
+  const i = monthDiff(d.start, m);
+  if (d.count > 0 && i >= d.count) return null;
+  return i + 1;
+}
+const debtPaidMonth = (d, m) => (d.created && m < d.created) || S.tx.some(t => t.debtId === d.id && t.debtMonth === m);
+function debtsFor(m) {
+  const out = [];
+  for (const d of S.debts) { const n = debtDue(d, m); if (n) out.push({ d, m, n, amount: d.amount, paid: debtPaidMonth(d, m) }); }
+  return out;
+}
+function overdueDebts() {
+  const cm = curMonth(), since = S.profile.since || cm, out = [];
+  for (const d of S.debts) {
+    let m = d.start > since ? d.start : since, guard = 0;
+    while (m < cm && guard++ < 120) { const n = debtDue(d, m); if (n && !debtPaidMonth(d, m)) out.push({ d, m, n, amount: d.amount, paid: false, late: true }); m = addMonths(m, 1); }
+  }
+  return out;
+}
+function debtProgress(d) {
+  if (!(d.count > 0)) return null;
+  const paid = new Set(S.tx.filter(t => t.debtId === d.id).map(t => t.debtMonth));
+  let left = 0; for (let i = 0; i < d.count; i++) { const mm = addMonths(d.start, i); if (!paid.has(mm) && !(d.created && mm < d.created)) left++; }
+  return { left, paidCount: d.count - left, value: r2(left * d.amount), end: addMonths(d.start, d.count - 1) };
+}
+const debtsTotalFor = m => r2(debtsFor(m).reduce((a, x) => a + x.amount, 0));
+function forecast(n) {
+  const cm = curMonth(), rows = [];
+  for (let k = 0; k < n; k++) {
+    const m = addMonths(cm, k);
+    const debts = debtsTotalFor(m);
+    const goals = r2(S.goals.reduce((a, g) => a + (m <= (g.deadline || cm) ? goalNeed(g, cm) : 0), 0));
+    const inc = S.profile.salary || 0;
+    rows.push({ m, inc, debts, goals, free: r2(inc - debts - goals) });
+  }
+  return rows;
+}
+
 function plan(m) {
   const st = monthStats(m);
   const goals = S.goals.map(g => {
@@ -520,24 +564,27 @@ function plan(m) {
   });
   const totalNeed = r2(goals.reduce((a, x) => a + x.need, 0));
   const leftToSave = r2(goals.reduce((a, x) => a + x.left, 0));
-  const free = r2(st.bal.conta - leftToSave);
   const cm = curMonth(); const dim = daysIn(m);
+  const debts = debtsFor(m).concat(m === cm ? overdueDebts() : []);
+  const debtsTotal = debtsTotalFor(m);
+  const debtsPending = r2(debts.filter(x => !x.paid).reduce((a, x) => a + x.amount, 0));
+  const free = r2(st.bal.conta - leftToSave - debtsPending);
   let daysLeft = dim, elapsed = 0;
   if (m === cm) { const d = new Date().getDate(); daysLeft = dim - d + 1; elapsed = d / dim; }
   else if (m < cm) { daysLeft = 0; elapsed = 1; }
-  const budgetConta = st.inc.conta - totalNeed;
+  const budgetConta = st.inc.conta - totalNeed - debtsTotal;
   let pace;
-  if (budgetConta <= 0 && st.inc.conta > 0) pace = { cls: "bad", text: "Metas maiores que o salário" };
+  if (budgetConta <= 0 && st.inc.conta > 0) pace = { cls: "bad", text: "Metas e dívidas maiores que o salário" };
   else if (st.inc.conta <= 0) pace = { cls: "warn", text: "Configure seu salário" };
   else {
-    const used = st.out.conta / budgetConta;
+    const used = (st.out.conta - st.debtPaid) / budgetConta;
     if (m > cm) pace = { cls: "good", text: "Mês planejado" };
     else if (free < 0) pace = { cls: "bad", text: "Estourou o planejado" };
     else if (used <= elapsed + 0.05) pace = { cls: "good", text: m < cm ? "Mês fechado no azul" : "No ritmo certo" };
     else if (used <= elapsed + 0.2) pace = { cls: "warn", text: "Atenção ao ritmo" };
     else pace = { cls: "bad", text: "Gastando rápido demais" };
   }
-  return { st, goals, totalNeed, leftToSave, free, daysLeft, elapsed, pace };
+  return { st, goals, totalNeed, leftToSave, debts, debtsTotal, debtsPending, free, daysLeft, elapsed, pace };
 }
 function activeDays() { const s = new Set(S.tx.map(t => t.date)); S.gam.zeroDays.forEach(z => s.add(z)); return s; }
 function streaks() {
@@ -590,6 +637,9 @@ const ACHS = [
   { id: "done3", name: "Colecionador de sonhos", desc: "Concluir 3 metas", xp: 250, icon: "trophy", test: c => c.goalsDone >= 3 },
   { id: "blue", name: "Mês no azul", desc: "Fechar um mês com saldo positivo", xp: 80, icon: "coin", test: c => c.pastBlue >= 1 },
   { id: "allm", name: "Mês perfeito", desc: "Completar as 4 missões de um mês", xp: 150, icon: "star", test: c => c.perfectMonths >= 1 },
+  { id: "debt1", name: "Compromisso honrado", desc: "Pagar a primeira parcela ou conta", xp: 20, icon: "card", test: c => c.debtPays >= 1 },
+  { id: "debt10", name: "Pagador pontual", desc: "Pagar 10 parcelas em dia", xp: 80, icon: "card", test: c => c.debtOnTime >= 10 },
+  { id: "debtfree", name: "Livre dessa!", desc: "Quitar uma dívida parcelada", xp: 150, icon: "trophy", test: c => c.debtsCleared >= 1 },
   { id: "lvl5", name: "Estrategista", desc: "Chegar ao nível 5", xp: 0, icon: "star", test: c => c.level >= 5 }
 ];
 const levelNeed = L => 50 * L * (L - 1);
@@ -616,12 +666,16 @@ function computeGame() {
     if (ms.find(x => x.id === "blue").done) pastBlue++;
     if (d.length === ms.length) perfectMonths++;
   }
+  const debtTx = S.tx.filter(t => t.debtId && t.debtMonth);
+  const debtOnTime = debtTx.filter(t => monthOf(t.date) <= t.debtMonth).length;
+  const debtXP = debtOnTime * 15;
+  const debtsCleared = S.debts.filter(d => { const p = debtProgress(d); return p && p.left === 0; }).length;
   const achXP = ACHS.reduce((a, x) => a + (S.gam.ach[x.id] ? x.xp : 0), 0);
-  const xp = txXP + zeroXP + saveXP + goalXP + missionXP + achXP;
-  log.push(["Lançamentos (5 XP cada, até 10 por dia)", txXP], ["Dias sem gastos (10 XP cada)", zeroXP], ["Dinheiro guardado (1 XP a cada R$ 10)", saveXP], ["Metas concluídas (150 XP cada)", goalXP], [`Missões cumpridas em meses fechados (${missionCount})`, missionXP], ["Conquistas", achXP]);
+  const xp = txXP + zeroXP + saveXP + goalXP + missionXP + debtXP + achXP;
+  log.push(["Lançamentos (5 XP cada, até 10 por dia)", txXP], ["Dias sem gastos (10 XP cada)", zeroXP], ["Dinheiro guardado (1 XP a cada R$ 10)", saveXP], ["Metas concluídas (150 XP cada)", goalXP], ["Parcelas pagas em dia (15 XP cada)", debtXP], [`Missões cumpridas em meses fechados (${missionCount})`, missionXP], ["Conquistas", achXP]);
   const level = levelOf(xp);
   const sk = streaks();
-  return { xp, level, log, txCount: S.tx.length, saves: S.tx.filter(t => t.type === "save" && t.amount > 0).length, totalSaved, goalsDone, pastBlue, perfectMonths, best: sk.best, cur: sk.cur, today: sk.today };
+  return { xp, level, log, txCount: S.tx.length, saves: S.tx.filter(t => t.type === "save" && t.amount > 0).length, totalSaved, goalsDone, pastBlue, perfectMonths, debtPays: debtTx.length, debtOnTime, debtsCleared, best: sk.best, cur: sk.cur, today: sk.today };
 }
 let lastXP = null;
 function checkGame(silent) {
@@ -662,7 +716,7 @@ function confetti() {
 }
 
 /* ---------- Render: cabeçalho e abas ---------- */
-const TABS = [["inicio", "Início", "home"], ["extrato", "Extrato", "list"], ["metas", "Metas", "target"], ["conquistas", "Conquistas", "trophy"], ["ajustes", "Ajustes", "sliders"]];
+const TABS = [["inicio", "Início", "home"], ["extrato", "Extrato", "list"], ["metas", "Metas", "target"], ["dividas", "Dívidas", "card"], ["conquistas", "Conquistas", "trophy"], ["ajustes", "Ajustes", "sliders"]];
 function renderChrome(g) {
   const ready = S.profile.setupDone;
   const tabs = TABS.map(([id, n, i]) => `<button class="tab" data-action="tab" data-tab="${id}" ${ui.tab === id ? 'aria-current="page"' : ""}>${ic(i)}<span>${n}</span></button>`).join("");
@@ -738,7 +792,7 @@ function renderInicio(g) {
           <span class="label">${heroLabel}</span><span class="chip ${pl.pace.cls}">${pl.pace.text}</span>
         </div>
         <div class="hero-num num">${money(heroVal)}</div>
-        <div class="small" style="opacity:.85">Já descontados os gastos da conta e o que falta guardar para suas metas (${money(pl.leftToSave)}).</div>
+        <div class="small" style="opacity:.85">Já descontados os gastos da conta, as parcelas que faltam pagar (${money(pl.debtsPending)}) e o que falta guardar nas metas (${money(pl.leftToSave)}).</div>
         <div class="hero-sub">${perDay}${pl.daysLeft > 0 ? `<div><span>Dias restantes</span><b class="num">${pl.daysLeft}</b></div>` : ""}${payInfo}</div>
       </section>
 
@@ -760,6 +814,11 @@ function renderInicio(g) {
           <div class="bar" style="margin-bottom:14px"><i style="width:${pct(st.saved, pl.totalNeed)}%;background:var(--gold-bar)"></i></div>
           <div class="stack" style="gap:10px">${(goalsActive.length ? goalsActive : pl.goals).map(x => `<div class="plan-goal"><span style="font-size:1.2rem">${esc(x.g.emoji || "🎯")}</span><div style="min-width:0"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.g.name)}</div><div class="small muted num">${x.need > 0 ? (x.left > 0 ? `Falta ${money(x.left)} de ${money(x.need)} este mês` : `Parcela do mês guardada`) : "Meta concluída"}</div></div>${x.left > 0 && m === cm ? `<button class="btn sm gold" data-action="deposit" data-id="${x.g.id}">Guardar</button>` : `<span style="color:var(--good)">${ic("check")}</span>`}</div>`).join("")}</div>`
         : `<div class="empty">Crie uma meta e o app calcula quanto guardar por mês.<button class="btn primary sm" data-action="new-goal">Criar meta</button></div>`}
+      </section>
+
+      <section class="card">
+        <div class="card-h"><h2>Contas e parcelas</h2><span class="num small muted">${money(pl.debts.filter(x => x.paid).reduce((a, x) => a + x.amount, 0))} de ${money(pl.debts.reduce((a, x) => a + x.amount, 0))} pagos</span></div>
+        ${pl.debts.length ? `<div class="stack" style="gap:10px">${pl.debts.map(debtLine).join("")}</div>` : `<div class="empty small">${S.debts.length ? "Nada para pagar neste mês." : "Cadastre parcelas, empréstimos e contas fixas para saber quanto já está comprometido."}<button class="btn sm" data-action="${S.debts.length ? "tab" : "new-debt"}" data-tab="dividas">${S.debts.length ? "Ver dívidas" : "Cadastrar dívida"}</button></div>`}
       </section>
 
       <section class="card">
@@ -877,6 +936,58 @@ function renderMetas() {
   : `<section class="card"><div class="empty"><div style="font-size:2.4rem">🎯</div><b>Nenhuma meta ainda</b><span class="small">Diga quanto quer juntar e até quando. O app calcula a parcela mensal e acompanha seu progresso.</span><button class="btn primary" data-action="new-goal">Criar minha primeira meta</button></div></section>`}`;
 }
 
+/* ---------- Render: Dívidas ---------- */
+function debtLine(x) {
+  const d = x.d, cm = curMonth();
+  const label = d.count > 0 ? `Parcela ${x.n} de ${d.count}` : "Mensal";
+  const status = x.paid ? `<span style="color:var(--good)" title="Paga">${ic("check")}</span>`
+    : x.m <= cm ? `<button class="btn sm ${x.late ? "danger" : ""}" data-action="pay-debt" data-id="${d.id}" data-m="${x.m}">Pagar</button>` : `<span class="small muted">a pagar</span>`;
+  return `<div class="plan-goal"><span class="wicon" style="width:28px;height:28px;border-radius:8px;background:${x.late ? "var(--bad-soft)" : "var(--surface-2)"};color:${x.late ? "var(--bad)" : "var(--muted)"}">${ic(x.late ? "alert" : "card", 15)}</span><div style="min-width:0"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.name)}</div><div class="small ${x.late ? "" : "muted"} num" style="${x.late ? "color:var(--bad)" : ""}">${money(x.amount)} · ${label}${x.late ? ` · atrasada (${shortMonth(x.m)})` : ""}</div></div>${status}</div>`;
+}
+function renderDividas() {
+  const cm = curMonth(), pl = plan(cm), fc = forecast(12);
+  const totalOwed = r2(S.debts.reduce((a, d) => { const p = debtProgress(d); return a + (p ? p.value : 0); }, 0));
+  const fixedMonthly = r2(S.debts.filter(d => !(d.count > 0)).reduce((a, d) => a + d.amount, 0));
+  const sal = S.profile.salary || 0;
+  const maxV = Math.max(1, ...fc.map(r => Math.max(r.inc, r.debts + r.goals)));
+  const late = pl.debts.filter(x => x.late);
+  return `<div class="monthbar"><div><h2 style="font-size:1.5rem">Dívidas e parcelas</h2><div class="small muted">Compras parceladas, empréstimos e contas fixas que saem da conta</div></div><button class="btn primary" data-action="new-debt">${ic("plus", 16, 2.4)} Nova dívida</button></div>
+  ${S.debts.length ? `
+  <section class="card" style="margin-bottom:16px">
+    <div class="grid" style="gap:12px">
+      <div class="c4"><div class="label">Parcelas de ${MONTHS[+cm.slice(5) - 1]}</div><div class="hero-num num" style="font-size:1.8rem;color:var(--bad)">${money(pl.debtsTotal)}</div><div class="small muted">${sal ? `${Math.round(pl.debtsTotal / sal * 100)}% do salário` : ""}</div></div>
+      <div class="c4"><div class="label">Falta pagar agora</div><div class="hero-num num" style="font-size:1.8rem">${money(pl.debtsPending)}</div><div class="small muted">${late.length ? `inclui ${late.length} atrasada${late.length > 1 ? "s" : ""}` : "incluindo este mês"}</div></div>
+      <div class="c4"><div class="label">Total que ainda deve</div><div class="hero-num num" style="font-size:1.8rem">${moneyShort(totalOwed)}</div><div class="small muted">${fixedMonthly ? `+ ${money(fixedMonthly)}/mês em contas fixas` : "em parcelas restantes"}</div></div>
+    </div>
+    ${sal && pl.debtsTotal / sal > 0.3 ? `<div class="callout" style="margin-top:14px;background:var(--bad-soft)">As parcelas passam de 30% do salário neste mês. Evite novas compras parceladas até alguma terminar.</div>` : ""}
+  </section>
+  <div class="grid">
+    <div class="c7 stack">
+      <section class="card">
+        <div class="card-h"><h2>Próximos 12 meses</h2><span class="small muted">Salário menos parcelas e metas</span></div>
+        <div class="row small muted" style="gap:14px;margin-bottom:12px"><span><span style="color:var(--bad)">●</span> Dívidas</span><span><span style="color:var(--gold-bar)">●</span> Metas</span><span><span style="color:var(--accent)">●</span> Sobra para gastar</span></div>
+        <div class="stack" style="gap:10px">${fc.map(r => `<div style="display:grid;grid-template-columns:62px minmax(0,1fr) 96px;gap:10px;align-items:center">
+          <span class="small" style="font-weight:600">${shortMonth(r.m)}</span>
+          <div class="split" style="height:12px" title="Dívidas ${money(r.debts)} · Metas ${money(r.goals)} · Sobra ${money(r.free)}"><i style="width:${pct(r.debts, maxV)}%;background:var(--bad)"></i><i style="width:${pct(r.goals, maxV)}%;background:var(--gold-bar)"></i><i style="width:${pct(Math.max(0, r.free), maxV)}%;background:var(--accent)"></i></div>
+          <span class="num small" style="text-align:right;font-weight:700;color:${r.free < 0 ? "var(--bad)" : "var(--fg)"}">${money(r.free)}</span></div>`).join("")}</div>
+        <p class="hint" style="margin:12px 0 0">O valor à direita é o que sobra do salário em cada mês depois das parcelas e das metas (considerando que você guarda a parcela de cada meta todo mês). Não inclui o cartão benefício.</p>
+      </section>
+    </div>
+    <div class="c5 stack">${S.debts.map(d => {
+      const p = debtProgress(d); const n = debtDue(d, cm); const paidNow = n && debtPaidMonth(d, cm);
+      return `<section class="card" style="display:grid;gap:10px">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div style="min-width:0"><div class="goal-name">${esc(d.name)}</div><div class="small muted">${esc(DEBT_KINDS[d.kind] || "Dívida")}</div></div><b class="num" style="white-space:nowrap">${money(d.amount)}<span class="small muted">/mês</span></b></div>
+        ${p ? `<div class="bar"><i style="width:${pct(p.paidCount, d.count)}%;background:var(--good)"></i></div>
+          <div class="kv"><span>${p.paidCount} de ${d.count} pagas</span><b class="num">${p.left ? `faltam ${money(p.value)}` : "quitada!"}</b></div>
+          <div class="kv"><span>Começou em ${shortMonth(d.start)}</span><b>termina em ${shortMonth(p.end)}</b></div>`
+        : `<div class="kv"><span>Todo mês desde ${shortMonth(d.start)}</span><b>sem data para acabar</b></div>`}
+        <div class="row">${n && !paidNow ? `<button class="btn primary sm" data-action="pay-debt" data-id="${d.id}" data-m="${cm}">Pagar ${d.count > 0 ? `parcela ${n}` : "este mês"}</button>` : n ? `<span class="chip good">Paga este mês</span>` : ""}<button class="btn ghost sm" data-action="edit-debt" data-id="${d.id}">Editar</button></div>
+      </section>`; }).join("")}
+    </div>
+  </div>`
+  : `<section class="card"><div class="empty"><div style="color:var(--muted)">${ic("card", 40, 1.6)}</div><b>Nenhuma dívida cadastrada</b><span class="small">Cadastre compras parceladas, empréstimos e contas fixas (aluguel, internet). O app mostra quanto do salário já está comprometido em cada um dos próximos meses.</span><button class="btn primary" data-action="new-debt">Cadastrar primeira dívida</button></div></section>`}`;
+}
+
 /* ---------- Render: Conquistas ---------- */
 function renderConquistas(g) {
   const L = g.level, lo = levelNeed(L), hi = levelNeed(L + 1);
@@ -913,6 +1024,7 @@ function renderConquistas(g) {
           <span>• 10 XP por dia marcado sem gastos</span>
           <span>• 1 XP a cada R$ 10 guardados nas metas</span>
           <span>• 150 XP por meta concluída</span>
+          <span>• 15 XP por parcela paga em dia</span>
           <span>• Missões mensais e conquistas dão bônus</span>
         </div>
       </section>
@@ -1034,6 +1146,34 @@ function renderModal() {
       <p class="hint" id="sv-err" style="color:var(--bad);margin:0" hidden></p>
       <div class="row"><button class="btn ${isW ? "primary" : "gold"}" type="submit" style="flex:1">${m.id ? "Salvar" : isW ? "Retirar" : "Guardar"}</button>${m.id ? `<button type="button" class="btn danger" data-action="del-tx" data-armed="0">Excluir</button>` : ""}</div>
     </form>`);
+  } else if (m.kind === "debt") {
+    const d = m.draft;
+    root.innerHTML = sheet(m.id ? "Editar dívida" : "Nova dívida", `<form class="form" id="f-debt">
+      <label class="field"><span>Nome</span><input class="input" id="d-name" value="${esc(d.name || "")}" placeholder="ex.: Celular parcelado" maxlength="50"></label>
+      <div class="field"><span>Tipo</span><div class="chips">${Object.keys(DEBT_KINDS).map(k => `<button type="button" data-action="d-kind" data-v="${k}" aria-pressed="${d.kind === k}">${DEBT_KINDS[k]}</button>`).join("")}</div></div>
+      <div class="form2">
+        <label class="field"><span>Valor por mês</span><div class="money-wrap"><input class="input num" id="d-amount" inputmode="decimal" value="${moneyInput(d.amount)}" placeholder="0,00"></div></label>
+        ${d.kind === "fixa" ? "" : `<label class="field"><span>Número de parcelas</span><input class="input num" id="d-count" type="number" min="1" max="480" value="${d.count || ""}" placeholder="ex.: 10"></label>
+        <label class="field"><span>A parcela deste mês é a nº</span><input class="input num" id="d-cur" type="number" min="1" max="480" value="${d.cur || 1}"></label>`}
+        ${d.kind === "fixa" ? `<label class="field"><span>Começa em</span><input class="input" id="d-startm" type="month" value="${d.start || curMonth()}"></label>` : ""}
+      </div>
+      <div class="callout" id="d-preview"></div>
+      <p class="hint" id="d-err" style="color:var(--bad);margin:0" hidden></p>
+      <div class="row"><button class="btn primary" type="submit" style="flex:1">${m.id ? "Salvar" : "Cadastrar"}</button>${m.id ? `<button type="button" class="btn danger" data-action="del-debt" data-armed="0">Excluir</button>` : ""}</div>
+      ${m.id ? `<p class="hint" style="margin:0">Excluir remove a dívida e as parcelas futuras. Os pagamentos já feitos continuam no extrato.</p>` : ""}
+    </form>`);
+    debtPreview();
+  } else if (m.kind === "pay") {
+    const d = S.debts.find(x => x.id === m.debtId); if (!d) return closeModal();
+    const n = debtDue(d, m.month);
+    root.innerHTML = sheet("Pagar " + (d.count > 0 ? `parcela ${n} de ${d.count}` : "conta do mês"), `<form class="form" id="f-pay">
+      <div class="callout"><b>${esc(d.name)}</b> · vencimento de ${monthLabel(m.month).toLowerCase()}</div>
+      <label class="field"><span>Valor pago</span><div class="money-wrap big"><input class="input big num" id="py-amount" inputmode="decimal" value="${moneyInput(d.amount)}"></div></label>
+      <label class="field"><span>Data do pagamento</span><input class="input" id="py-date" type="date" value="${todayStr()}"></label>
+      <p class="hint">Sai do saldo da conta e entra no extrato como "Dívidas e parcelas".${monthOf(todayStr()) <= m.month ? " Paga em dia: +15 XP." : ""}</p>
+      <p class="hint" id="py-err" style="color:var(--bad);margin:0" hidden></p>
+      <button class="btn primary block" type="submit">Confirmar pagamento</button>
+    </form>`);
   } else if (m.kind === "goal") {
     const d = m.draft;
     root.innerHTML = sheet(m.id ? "Editar meta" : "Nova meta", `<form class="form" id="f-goal">
@@ -1052,6 +1192,22 @@ function renderModal() {
     goalPreview();
   }
 }
+function readDebtForm() {
+  const d = ui.modal.draft;
+  d.name = $("#d-name").value; d.amount = parseMoney($("#d-amount").value) || "";
+  if (d.kind === "fixa") { d.count = 0; d.start = ($("#d-startm") || {}).value || curMonth(); d.cur = 1; }
+  else { d.count = parseInt($("#d-count").value) || ""; d.cur = parseInt($("#d-cur").value) || 1; d.start = addMonths(curMonth(), -(d.cur - 1)); }
+  return d;
+}
+function debtPreview() {
+  const el = $("#d-preview"); if (!el) return;
+  const d = readDebtForm();
+  if (!(d.amount > 0)) { el.innerHTML = "Informe o valor por mês."; return; }
+  if (d.kind === "fixa") { el.innerHTML = `Conta de <b class="num">${money(d.amount)}</b> todo mês a partir de ${shortMonth(d.start)}.`; return; }
+  if (!(d.count > 0)) { el.innerHTML = "Informe em quantas parcelas é."; return; }
+  const left = Math.max(0, d.count - d.cur + 1);
+  el.innerHTML = `Total de <b class="num">${money(d.amount * d.count)}</b>. Começou em ${shortMonth(d.start)} e termina em <b>${shortMonth(addMonths(d.start, d.count - 1))}</b>. Faltam ${left} parcela${left === 1 ? "" : "s"} (${money(d.amount * left)}), contando a deste mês.`;
+}
 function goalPreview() {
   const el = $("#g-preview"); if (!el) return;
   const target = parseMoney($("#g-target").value), initial = parseMoney($("#g-initial").value) || 0, dl = $("#g-deadline").value;
@@ -1068,7 +1224,7 @@ function render(silent) {
   renderChrome(g);
   const main = $("#main");
   if (!S.profile.setupDone) { main.innerHTML = renderSetup(); return; }
-  const v = { inicio: renderInicio, extrato: renderExtrato, metas: renderMetas, conquistas: renderConquistas, ajustes: renderAjustes }[ui.tab] || renderInicio;
+  const v = { inicio: renderInicio, extrato: renderExtrato, metas: renderMetas, dividas: renderDividas, conquistas: renderConquistas, ajustes: renderAjustes }[ui.tab] || renderInicio;
   main.innerHTML = v(g);
   const sd = $("#syncdot"); if (sd) renderSync(sd);
   if (ui.modal) renderModal();
@@ -1122,6 +1278,11 @@ document.addEventListener("click", e => {
     case "del-goal": armOrRun(el, () => { const id = ui.modal.id; S.goals = S.goals.filter(g => g.id !== id); S.tx = S.tx.filter(t => !(t.type === "save" && t.goalId === id)); closeModal(); toast("Meta excluída"); commit(); }); break;
     case "deposit": openModal({ kind: "save", id: null, goalId: el.dataset.id, mode: "deposit" }); break;
     case "withdraw": openModal({ kind: "save", id: null, goalId: el.dataset.id, mode: "withdraw" }); break;
+    case "new-debt": ui.tab = "dividas"; render(true); openModal({ kind: "debt", id: null, draft: { name: "", kind: "parcela", amount: "", count: "", cur: 1, start: curMonth() } }); break;
+    case "edit-debt": { const d = S.debts.find(x => x.id === el.dataset.id); if (d) openModal({ kind: "debt", id: d.id, draft: Object.assign({}, d, { cur: d.count > 0 ? monthDiff(d.start, curMonth()) + 1 : 1 }) }); break; }
+    case "d-kind": readDebtForm(); ui.modal.draft.kind = el.dataset.v; if (el.dataset.v === "fixa") ui.modal.draft.start = curMonth(); renderModal(); break;
+    case "del-debt": armOrRun(el, () => { const id = ui.modal.id; S.debts = S.debts.filter(d => d.id !== id); S.tx = S.tx.map(t => { if (t.debtId !== id) return t; const c = Object.assign({}, t); delete c.debtId; delete c.debtMonth; return c; }); closeModal(); toast("Dívida excluída"); commit(); }); break;
+    case "pay-debt": openModal({ kind: "pay", debtId: el.dataset.id, month: el.dataset.m }); break;
     case "copy-backup": {
       const txt = JSON.stringify(S);
       const fallback = () => { const ta = $("#imp-text"); if (ta) { ta.value = txt; ta.focus(); ta.select(); } toast("Texto selecionado no campo abaixo. Copie com Ctrl+C ou segure para copiar."); };
@@ -1139,6 +1300,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("input", e => {
   if (e.target.closest("#f-goal")) goalPreview();
+  if (e.target.closest("#f-debt")) debtPreview();
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && ui.modal) closeModal(); });
 document.addEventListener("submit", e => {
@@ -1164,7 +1326,8 @@ document.addEventListener("submit", e => {
     syncDraftFromInputs();
     const d = ui.modal.draft; const amount = parseMoney($("#t-amount").value);
     if (!(amount > 0)) { const er = $("#t-err"); er.textContent = "Digite um valor maior que zero, por exemplo 25,90."; er.hidden = false; $("#t-amount").focus(); return; }
-    const t = { id: ui.modal.id || uid(), type: d.type, wallet: d.wallet, cat: d.cat || "outros", amount, desc: (d.desc || "").trim(), date: d.date || todayStr(), created: d.created || Date.now() };
+    const prevT = ui.modal.id ? S.tx.find(x => x.id === ui.modal.id) : null;
+    const t = { ...(prevT || {}), id: ui.modal.id || uid(), type: d.type, wallet: d.wallet, cat: d.cat || "outros", amount, desc: (d.desc || "").trim(), date: d.date || todayStr(), created: d.created || Date.now() };
     if (ui.modal.id) S.tx = S.tx.map(x => x.id === t.id ? t : x); else S.tx.push(t);
     const wasNew = !ui.modal.id; closeModal();
     if (!wasNew) toast("Lançamento atualizado");
@@ -1183,6 +1346,25 @@ document.addEventListener("submit", e => {
     else S.tx.push({ id: uid(), type: "save", wallet: "conta", cat: "meta", goalId: g.id, amount: signed, desc: "", date, created: Date.now() });
     closeModal(); commit();
     if (!wasDone && goalSaved(g) >= g.target) { setTimeout(() => { toast(`${ic("trophy", 22)}<div><b>Meta concluída: ${esc(g.name)}!</b><div class="small"><span class="tx-xp">+150 XP</span></div></div>`, "ach", 4500); confetti(); }, 300); }
+  } else if (f.id === "f-debt") {
+    const d = readDebtForm(); const er = $("#d-err");
+    if (!d.name.trim()) { er.textContent = "Dê um nome para a dívida."; er.hidden = false; return; }
+    if (!(d.amount > 0)) { er.textContent = "Informe o valor por mês."; er.hidden = false; return; }
+    if (d.kind !== "fixa" && !(d.count > 0)) { er.textContent = "Informe o número de parcelas."; er.hidden = false; return; }
+    if (d.kind !== "fixa" && d.cur > d.count) { er.textContent = "A parcela deste mês não pode ser maior que o total de parcelas."; er.hidden = false; return; }
+    const obj = { id: ui.modal.id || uid(), name: d.name.trim(), kind: d.kind, amount: d.amount, count: d.kind === "fixa" ? 0 : d.count, start: d.start, created: d.created || curMonth() };
+    if (ui.modal.id) S.debts = S.debts.map(x => x.id === obj.id ? obj : x); else S.debts.push(obj);
+    closeModal(); toast("Dívida salva"); commit();
+  } else if (f.id === "f-pay") {
+    const m = ui.modal; const d = S.debts.find(x => x.id === m.debtId);
+    const amount = parseMoney($("#py-amount").value);
+    if (!(amount > 0)) { const er = $("#py-err"); er.textContent = "Digite o valor pago."; er.hidden = false; return; }
+    const n = debtDue(d, m.month);
+    const date = $("#py-date").value || todayStr();
+    S.tx.push({ id: uid(), type: "out", wallet: "conta", cat: "dividas", amount, desc: d.name + (d.count > 0 ? ` (${n}/${d.count})` : ""), date, created: Date.now(), debtId: d.id, debtMonth: m.month });
+    closeModal(); commit();
+    const p = debtProgress(d);
+    if (p && p.left === 0) setTimeout(() => { toast(`${ic("trophy", 22)}<div><b>${esc(d.name)} quitada!</b><div class="small">Uma dívida a menos.</div></div>`, "ach", 4500); confetti(); }, 300);
   } else if (f.id === "f-goal") {
     syncDraftFromInputs();
     const d = ui.modal.draft; const er = $("#g-err");

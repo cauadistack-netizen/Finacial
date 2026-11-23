@@ -8,6 +8,7 @@ Aplicativo simples de finanças pessoais, gamificado, em um único arquivo (`ind
 - **Lançamentos**: gastos e entradas extras por carteira e categoria, com extrato por mês.
 - **Livre para gastar**: quanto ainda dá para gastar no mês (e por dia) depois de descontar gastos e a parcela das metas.
 - **Metas**: valor, prazo e quanto já tem. O app calcula a parcela mensal, permite guardar e retirar.
+- **Dívidas e parcelas**: compras parceladas, empréstimos e contas fixas, com botão de pagar, aviso de atrasadas e projeção dos próximos 12 meses.
 - **Limites por categoria** (opcional).
 - **Gamificação**: XP, níveis, sequência de dias registrando, "dia sem gastos", missões mensais e conquistas.
 - **Backup**: copiar e importar os dados como texto.
