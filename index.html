@@ -33,6 +33,7 @@
   --bad-soft: #F7DCD8;
   --shadow: 0 1px 2px rgba(20,40,30,.06), 0 6px 18px rgba(20,40,30,.06);
   --overlay: rgba(12,20,16,.45);
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --s7: #6250d6;
   --f-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
   --f-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --r: 14px;
@@ -44,6 +45,7 @@
     --gold: #E9B949; --gold-bar: #E9B949; --gold-soft: #3A2F12; --food: #F08A4B; --food-soft: #3D2516;
     --bus: #7AA3F0; --bus-soft: #1B2A45; --good: #4CC57E; --warn: #E3A93C; --bad: #F06A5B; --bad-soft: #3D1E1A;
     --shadow: 0 1px 0 rgba(255,255,255,.03); --overlay: rgba(0,0,0,.6);
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #0ca30c; --s7: #9085e9;
     color-scheme: dark;
   }
 }
@@ -53,6 +55,7 @@
   --gold: #E9B949; --gold-bar: #E9B949; --gold-soft: #3A2F12; --food: #F08A4B; --food-soft: #3D2516;
   --bus: #7AA3F0; --bus-soft: #1B2A45; --good: #4CC57E; --warn: #E3A93C; --bad: #F06A5B; --bad-soft: #3D1E1A;
   --shadow: 0 1px 0 rgba(255,255,255,.03); --overlay: rgba(0,0,0,.6);
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #0ca30c; --s7: #9085e9;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -260,6 +263,37 @@ main { padding-block: 18px 110px; }
 .xplog { display: grid; gap: 6px; }
 .xplog div { display: flex; justify-content: space-between; gap: 10px; font-size: .88rem; padding: 6px 0; border-bottom: 1px dashed var(--line); }
 
+/* Gráficos */
+.viz { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px; }
+@media (max-width: 880px) { .viz { grid-template-columns: minmax(0,1fr); } }
+.viz h3 { margin-bottom: 4px; }
+.donut-wrap { display: grid; grid-template-columns: 150px minmax(0,1fr); gap: 16px; align-items: center; }
+@media (max-width: 420px) { .donut-wrap { grid-template-columns: minmax(0,1fr); justify-items: center; } .donut-wrap .legend { width: 100%; } }
+.donut { width: 150px; height: 150px; }
+.donut circle[data-tip] { cursor: pointer; transition: stroke-width .15s; }
+.donut circle[data-tip]:hover { stroke-width: 30; }
+.legend { display: grid; gap: 7px; min-width: 0; }
+.legend-row { display: grid; grid-template-columns: 12px minmax(0,1fr) auto 36px; gap: 8px; align-items: center; font-size: .86rem; line-height: 1.25; }
+.sw { width: 12px; height: 12px; border-radius: 3px; }
+.legend-row .pc { text-align: right; color: var(--muted); font-size: .78rem; }
+.chart { width: 100%; height: auto; display: block; overflow: visible; }
+.chart text { fill: var(--muted); font-size: 11px; font-family: var(--f-body); }
+.chart .val { fill: var(--fg); font-weight: 600; }
+.chart .grid-l { stroke: var(--line); stroke-width: 1; }
+.chart [data-tip] { cursor: pointer; }
+.chart [data-tip]:hover { opacity: .8; }
+.viz-tip { position: fixed; z-index: 70; pointer-events: none; background: var(--fg); color: var(--bg); padding: 7px 10px; border-radius: 8px; font-size: .8rem; font-weight: 600; white-space: pre-line; max-width: 240px; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+.punch { display: grid; gap: 12px; }
+.punch-row { display: grid; grid-template-columns: 6px minmax(0,1fr); gap: 12px; }
+.punch-row > i { border-radius: 3px; }
+.punch-row b.big { font-family: var(--f-display); font-size: 1.35rem; display: block; line-height: 1.15; }
+.cmp { width: 100%; border-collapse: collapse; font-size: .86rem; }
+.cmp th { text-align: left; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; padding: 0 8px 8px 0; }
+.cmp td { padding: 8px 8px 8px 0; border-top: 1px solid var(--line); }
+.cmp td.n, .cmp th.n { text-align: right; }
+.delta { font-weight: 700; font-size: .78rem; white-space: nowrap; }
+.delta.up { color: var(--bad); } .delta.down { color: var(--good); }
+
 /* Toasts */
 .toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(96px + env(safe-area-inset-bottom, 0px)); z-index: 50; display: grid; gap: 8px; justify-items: center; pointer-events: none; width: min(420px, calc(100% - 32px)); }
 .toast { background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-weight: 600; font-size: .9rem; box-shadow: 0 10px 30px rgba(0,0,0,.25); animation: tin .25s ease; display: flex; gap: 10px; align-items: center; }
@@ -306,6 +340,7 @@ textarea.input { min-height: 110px; font-family: ui-monospace, Menlo, Consolas, 
 <button class="fab" id="fab" data-action="new-tx" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Lançar</button>
 <div id="modal-root"></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="viz-tip" id="viz-tip" hidden></div>
 <canvas id="confetti" hidden></canvas>
 
 <script>
@@ -380,8 +415,8 @@ const WALLETS = {
   cartao: { name: "Cartão benefício (alimentação + transporte)", short: "Cartão benefício", icon: "food" }
 };
 const CATS = [
-  { id: "mercado", name: "Mercado" }, { id: "refeicao", name: "Refeição" }, { id: "transporte", name: "Transporte" },
-  { id: "moradia", name: "Moradia" }, { id: "contas", name: "Contas e serviços" }, { id: "saude", name: "Saúde" },
+  { id: "mercado", name: "Mercado" }, { id: "refeicao", name: "Refeição" }, { id: "delivery", name: "Delivery e lanches" }, { id: "transporte", name: "Transporte" },
+  { id: "moradia", name: "Moradia" }, { id: "contas", name: "Contas e serviços" }, { id: "farmacia", name: "Farmácia" }, { id: "saude", name: "Saúde (consultas, exames)" },
   { id: "lazer", name: "Lazer" }, { id: "compras", name: "Compras" }, { id: "educacao", name: "Educação" },
   { id: "assinaturas", name: "Assinaturas" }, { id: "dividas", name: "Dívidas e parcelas" }, { id: "outros", name: "Outros" }
 ];
@@ -782,6 +817,7 @@ function renderInicio(g) {
   const maxCat = Math.max(1, ...cats.map(x => Math.max(x.v, x.lim)));
   const recent = S.tx.filter(t => monthOf(t.date) === m).sort(txSort).slice(0, 6);
   const goalsActive = pl.goals.filter(x => x.need > 0 || x.doneMonth > 0);
+  const rx = renderRaioX(m);
 
   return `${monthBar()}
   <div class="grid">
@@ -795,7 +831,10 @@ function renderInicio(g) {
         <div class="small" style="opacity:.85">Já descontados os gastos da conta, as parcelas que faltam pagar (${money(pl.debtsPending)}) e o que falta guardar nas metas (${money(pl.leftToSave)}).</div>
         <div class="hero-sub">${perDay}${pl.daysLeft > 0 ? `<div><span>Dias restantes</span><b class="num">${pl.daysLeft}</b></div>` : ""}${payInfo}</div>
       </section>
-
+    </div>
+    <div class="c5 stack">${rx.punch}</div>
+    ${rx.viz}
+    <div class="c7 stack">
       <section class="card">
         <div class="card-h"><h2>Seus saldos</h2><span class="small muted">Salário e cartão de alimentação + transporte</span></div>
         <div class="wallets">${walletCard("conta", st, pl)}${walletCard("cartao", st, pl)}</div>
@@ -934,6 +973,140 @@ function renderMetas() {
     </section>`;
   }).join("")}</div>`
   : `<section class="card"><div class="empty"><div style="font-size:2.4rem">🎯</div><b>Nenhuma meta ainda</b><span class="small">Diga quanto quer juntar e até quando. O app calcula a parcela mensal e acompanha seu progresso.</span><button class="btn primary" data-action="new-goal">Criar minha primeira meta</button></div></section>`}`;
+}
+
+/* ---------- Gráficos de gastos ---------- */
+const GROUPS = [
+  { id: "comida", name: "Comida", cats: ["mercado", "refeicao", "delivery"] },
+  { id: "saude", name: "Farmácia e saúde", cats: ["farmacia", "saude"] },
+  { id: "transp", name: "Transporte", cats: ["transporte"] },
+  { id: "casa", name: "Casa e contas", cats: ["moradia", "contas", "assinaturas"] },
+  { id: "lazer", name: "Lazer e compras", cats: ["lazer", "compras"] },
+  { id: "outros", name: "Educação e outros", cats: ["educacao", "outros"] },
+  { id: "dividas", name: "Dívidas e parcelas", cats: ["dividas"] }
+].map((g, i) => Object.assign(g, { color: `var(--s${i + 1})` }));
+const groupOf = cat => GROUPS.find(g => g.cats.includes(cat)) || GROUPS[5];
+function groupSpend(m) {
+  const st = monthStats(m), out = {};
+  GROUPS.forEach(g => out[g.id] = 0);
+  for (const c in st.byCat) out[groupOf(c).id] += st.byCat[c];
+  const total = r2(Object.values(out).reduce((a, v) => a + v, 0));
+  return { by: out, total };
+}
+function dailySpend(m) {
+  const arr = Array(daysIn(m)).fill(0);
+  for (const t of S.tx) if (t.type === "out" && monthOf(t.date) === m) arr[+t.date.slice(8) - 1] += t.amount;
+  return arr.map(r2);
+}
+const chartW = () => innerWidth < 640 ? 360 : 600;
+const pctTxt = v => Math.round(v * 100) + "%";
+function niceMax(v) { if (v <= 0) return 10; const e = Math.pow(10, Math.floor(Math.log10(v))); const f = v / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e; }
+const axisMoney = v => v >= 1000 ? "R$ " + (v / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " mil" : "R$ " + Math.round(v);
+
+function donutSVG(gs) {
+  const r = 70, C = 2 * Math.PI * r; let acc = 0; const parts = [];
+  GROUPS.forEach(g => {
+    const v = gs.by[g.id]; if (!(v > 0)) return;
+    const L = v / gs.total * C; const gap = L > 4 ? 2 : 0;
+    parts.push(`<circle cx="85" cy="85" r="${r}" fill="none" stroke="${g.color}" stroke-width="26" stroke-dasharray="${Math.max(0.5, L - gap)} ${C}" stroke-dashoffset="${-acc}" data-tip="${esc(g.name)}
+${money(v)} · ${pctTxt(v / gs.total)}"/>`);
+    acc += L;
+  });
+  return `<svg class="donut" viewBox="0 0 170 170" role="img" aria-label="Gastos por grupo"><g transform="rotate(-90 85 85)"><circle cx="85" cy="85" r="${r}" fill="none" stroke="var(--surface-2)" stroke-width="26"/>${parts.join("")}</g>
+    <text x="85" y="80" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-family:var(--f-body)">gasto no mês</text>
+    <text x="85" y="100" text-anchor="middle" style="fill:var(--fg);font-size:${gs.total >= 10000 ? 15 : 18}px;font-weight:800;font-family:var(--f-display)">${esc(moneyShort(gs.total))}</text></svg>`;
+}
+function dailySVG(m) {
+  const d = dailySpend(m), n = d.length, W = chartW(), H = 190, pl = 52, pr = 8, pt = 22, pb = 22;
+  const cm = curMonth(); const upto = m === cm ? new Date().getDate() : m < cm ? n : 0;
+  const spent = d.slice(0, upto).reduce((a, v) => a + v, 0); const avg = upto ? spent / upto : 0;
+  const max = niceMax(Math.max(...d, avg) * 1.1); const y = v => pt + (H - pt - pb) * (1 - v / max);
+  const bw = (W - pl - pr) / n; const ticks = [0, max / 2, max];
+  let out = ticks.map(t => `<line class="grid-l" x1="${pl}" x2="${W - pr}" y1="${y(t)}" y2="${y(t)}"/><text x="${pl - 6}" y="${y(t) + 4}" text-anchor="end">${axisMoney(t)}</text>`).join("");
+  let maxI = -1; d.forEach((v, i) => { if (v > 0 && (maxI < 0 || v > d[maxI])) maxI = i; });
+  d.forEach((v, i) => {
+    const x = pl + i * bw + 1, w = Math.max(1, bw - 2), dayN = i + 1;
+    const [yy, mm] = m.split("-");
+    const tip = `${dayN} ${MONTHS[+mm - 1]}
+${v > 0 ? money(v) : "Nenhum gasto"}`;
+    out += `<rect x="${pl + i * bw}" y="${pt}" width="${bw}" height="${H - pt - pb}" fill="transparent" data-tip="${esc(tip)}"/>`;
+    if (v > 0) { const top = y(v), h = H - pb - top, rr = Math.min(4, w / 2, h);
+      out += `<path d="M${x},${H - pb} V${top + rr} Q${x},${top} ${x + rr},${top} H${x + w - rr} Q${x + w},${top} ${x + w},${top + rr} V${H - pb} Z" fill="${i === maxI ? "var(--bad)" : "var(--s1)"}" pointer-events="none"/>`; }
+    if (dayN === 1 || dayN % 5 === 0 || dayN === n) out += `<text x="${pl + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${dayN}</text>`;
+  });
+  if (avg > 0) out += `<line x1="${pl}" x2="${W - pr}" y1="${y(avg)}" y2="${y(avg)}" stroke="var(--fg)" stroke-width="1.5" stroke-dasharray="5 4" opacity=".7" pointer-events="none"/><text class="val" x="${W - pr}" y="${y(avg) - 6}" text-anchor="end">média ${money(avg)}/dia</text>`;
+  if (maxI >= 0) out += `<text class="val" x="${clamp(pl + maxI * bw + bw / 2, pl + 30, W - pr - 30)}" y="${y(d[maxI]) - 6}" text-anchor="middle">${money(d[maxI])}</text>`;
+  return { svg: `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gasto por dia">${out}</svg>`, avg, maxI, max: maxI >= 0 ? d[maxI] : 0, upto, spent };
+}
+function monthsSVG(m) {
+  const since = S.profile.since || m;
+  let months = Array.from({ length: 6 }, (_, i) => addMonths(m, i - 5)).filter(x => x >= since || S.tx.some(t => monthOf(t.date) === x));
+  if (months.length < 3) months = Array.from({ length: 3 }, (_, i) => addMonths(m, i - 2));
+  const data = months.map(mm => ({ m: mm, gs: groupSpend(mm) }));
+  const W = chartW(), H = 200, pl = 52, pr = 8, pt = 22, pb = 22, N = months.length;
+  const max = niceMax(Math.max(...data.map(x => x.gs.total)) * 1.1); const y = v => pt + (H - pt - pb) * (1 - v / max);
+  const slot = (W - pl - pr) / N, bw = Math.min(56, slot * 0.6);
+  let out = [0, max / 2, max].map(t => `<line class="grid-l" x1="${pl}" x2="${W - pr}" y1="${y(t)}" y2="${y(t)}"/><text x="${pl - 6}" y="${y(t) + 4}" text-anchor="end">${axisMoney(t)}</text>`).join("");
+  data.forEach((x, i) => {
+    const cx = pl + i * slot + slot / 2, x0 = cx - bw / 2; let acc = 0;
+    GROUPS.forEach(g => {
+      const v = x.gs.by[g.id]; if (!(v > 0)) return;
+      const y1 = y(acc + v), y0 = y(acc), h = Math.max(0, y0 - y1 - (acc > 0 ? 2 : 0));
+      out += `<rect x="${x0}" y="${y1}" width="${bw}" height="${h}" fill="${g.color}" data-tip="${esc(shortMonth(x.m))} · ${esc(g.name)}
+${money(v)}"/>`;
+      acc += v;
+    });
+    if (x.gs.total > 0) out += `<text class="val" x="${cx}" y="${y(x.gs.total) - 6}" text-anchor="middle">${esc(axisMoney(x.gs.total))}</text>`;
+    out += `<text x="${cx}" y="${H - 6}" text-anchor="middle" style="${x.m === m ? "font-weight:700;fill:var(--fg)" : ""}">${MONTHS[+x.m.slice(5) - 1]}</text>`;
+  });
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gastos dos últimos 6 meses">${out}</svg>`;
+}
+function insights(m) {
+  const gs = groupSpend(m), prev = groupSpend(addMonths(m, -1)), cm = curMonth();
+  const daily = dailySVG(m); const items = [];
+  const food = gs.by.comida, health = gs.by.saude;
+  const fmtPrevDelta = (now, before) => before > 0 ? (now >= before ? `${pctTxt(now / before - 1)} a mais` : `${pctTxt(1 - now / before)} a menos`) + " que no mês passado" : "";
+  items.push({ color: "var(--s1)", label: "Comida (mercado, refeição, delivery)", big: money(food), note: gs.total > 0 ? `${pctTxt(food / gs.total)} de tudo que você gastou${prev.by.comida > 0 ? " · " + fmtPrevDelta(food, prev.by.comida) : ""}` : "Nenhum gasto com comida ainda" });
+  items.push({ color: "var(--s2)", label: "Farmácia e saúde", big: money(health), note: health > 0 ? `${pctTxt(health / Math.max(1, gs.total))} do total${prev.by.saude > 0 ? " · " + fmtPrevDelta(health, prev.by.saude) : ""}` : "Nada de farmácia neste mês" });
+  if (m === cm && daily.upto > 0 && gs.total > 0) {
+    const proj = daily.avg * daysIn(m);
+    items.push({ color: "var(--fg)", label: "No ritmo de hoje", big: `${money(proj)} no mês`, note: `Você está gastando em média ${money(daily.avg)} por dia${prev.total > 0 ? ` · mês passado foram ${money(prev.total)}` : ""}` });
+  } else if (gs.total > 0) {
+    items.push({ color: "var(--fg)", label: "Total do mês", big: money(gs.total), note: prev.total > 0 ? fmtPrevDelta(gs.total, prev.total) : `média de ${money(gs.total / daysIn(m))} por dia` });
+  }
+  if (daily.maxI >= 0) items.push({ color: "var(--bad)", label: "Seu pior dia", big: `${daily.maxI + 1} de ${MONTHS[+m.slice(5) - 1]}: ${money(daily.max)}`, note: daily.avg > 0 ? `${(daily.max / daily.avg).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}x a sua média diária` : "" });
+  const top = GROUPS.filter(g => g.id !== "dividas").map(g => ({ g, v: gs.by[g.id] })).sort((a, b) => b.v - a.v)[0];
+  const goal = S.goals.find(g => goalSaved(g) < g.target);
+  if (top && top.v > 0 && goal) items.push({ color: top.g.color, label: "Dava pra ter guardado", big: `${pctTxt(Math.min(1, top.v / Math.max(1, goal.target - goalSaved(goal))))} da meta`, note: `Os ${money(top.v)} de ${top.g.name.toLowerCase()} pagariam isso da meta "${goal.name}"` });
+  return { gs, prev, daily, items };
+}
+function renderRaioX(m) {
+  const ins = insights(m), gs = ins.gs, prev = ins.prev;
+  const punch = `<section class="card">
+    <div class="card-h"><h2>Na real</h2><span class="small muted">Para onde foi seu dinheiro</span></div>
+    <div class="punch">${ins.items.map(x => `<div class="punch-row"><i style="background:${x.color}"></i><div style="min-width:0"><div class="label">${esc(x.label)}</div><b class="big num">${esc(x.big)}</b><div class="small muted">${esc(x.note)}</div></div></div>`).join("")}</div>
+  </section>`;
+  const rows = GROUPS.map(g => ({ g, v: gs.by[g.id], p: prev.by[g.id] })).filter(x => x.v > 0 || x.p > 0).sort((a, b) => b.v - a.v);
+  const viz = `<section class="card c12">
+    <div class="card-h"><h2>Raio-X dos gastos</h2><span class="small muted">Somando conta e cartão benefício · passe o dedo ou o mouse nos gráficos</span></div>
+    ${gs.total > 0 ? `<div class="viz">
+      <div style="min-width:0;display:grid;gap:22px;align-content:start">
+        <div><h3>Para onde foi</h3><p class="small muted" style="margin:0 0 12px">Cada fatia é um tipo de gasto</p>
+          <div class="donut-wrap">${donutSVG(gs)}<div class="legend">${GROUPS.filter(g => gs.by[g.id] > 0).sort((a, b) => gs.by[b.id] - gs.by[a.id]).map(g => `<div class="legend-row"><span class="sw" style="background:${g.color}"></span><span>${esc(g.name)}</span><b class="num">${money(gs.by[g.id])}</b><span class="pc num">${pctTxt(gs.by[g.id] / gs.total)}</span></div>`).join("")}</div></div>
+        </div>
+        <div><h3>Comparado ao mês passado</h3>
+          <div style="overflow-x:auto"><table class="cmp"><thead><tr><th>Tipo</th><th class="n">${MONTHS[+m.slice(5) - 1]}</th><th class="n">${MONTHS[+addMonths(m, -1).slice(5) - 1]}</th><th class="n">Diferença</th></tr></thead><tbody>
+          ${rows.map(x => { const dlt = x.p > 0 ? x.v / x.p - 1 : null; return `<tr><td><span style="display:flex;gap:6px;align-items:center"><span class="sw" style="background:${x.g.color};flex:none"></span>${esc(x.g.name)}</span></td><td class="n num">${money(x.v)}</td><td class="n num muted">${money(x.p)}</td><td class="n">${dlt === null ? `<span class="small muted">novo</span>` : Math.abs(dlt) < 0.005 ? `<span class="small muted">igual</span>` : `<span class="delta ${dlt > 0 ? "up" : "down"}">${dlt > 0 ? "▲" : "▼"} ${pctTxt(Math.abs(dlt))}</span>`}</td></tr>`; }).join("")}
+          </tbody></table></div>
+        </div>
+      </div>
+      <div style="min-width:0;display:grid;gap:22px;align-content:start">
+        <div><h3>Gasto por dia</h3><p class="small muted" style="margin:0 0 8px">A barra vermelha é o dia em que você mais gastou. A linha tracejada é a sua média.</p>${ins.daily.svg}</div>
+        <div><h3>Últimos meses</h3><p class="small muted" style="margin:0 0 8px">Mesmas cores do gráfico ao lado</p>${monthsSVG(m)}</div>
+      </div>
+    </div>` : `<div class="empty">Quando você lançar gastos, aqui aparecem os gráficos: para onde foi o dinheiro, quanto foi por dia e a comparação com os meses anteriores.<button class="btn primary sm" data-action="new-tx">Lançar gasto</button></div>`}
+  </section>`;
+  return { punch, viz };
 }
 
 /* ---------- Render: Dívidas ---------- */
@@ -1303,6 +1476,18 @@ document.addEventListener("input", e => {
   if (e.target.closest("#f-debt")) debtPreview();
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && ui.modal) closeModal(); });
+function showTip(e) {
+  const tip = $("#viz-tip"); const t = e.target.closest && e.target.closest("[data-tip]");
+  if (!t) { tip.hidden = true; return; }
+  tip.textContent = t.getAttribute("data-tip"); tip.hidden = false;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = clamp(e.clientX + 14, 8, innerWidth - w - 8) + "px";
+  tip.style.top = clamp(e.clientY - h - 12, 8, innerHeight - h - 8) + "px";
+}
+document.addEventListener("pointermove", showTip);
+let lastW = chartW(), rT; addEventListener("resize", () => { clearTimeout(rT); rT = setTimeout(() => { if (chartW() !== lastW) { lastW = chartW(); if (ui.tab === "inicio" && S.profile.setupDone) render(true); } }, 200); });
+document.addEventListener("pointerdown", showTip);
+document.addEventListener("scroll", () => { $("#viz-tip").hidden = true; }, { passive: true });
 document.addEventListener("submit", e => {
   e.preventDefault();
   const f = e.target;
