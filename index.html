@@ -135,19 +135,19 @@ main { padding-block: 18px 110px; }
 .hero .chip { background: var(--surface); }
 
 /* Wallets */
-.wallets { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
+.wallets { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
 @media (max-width: 560px) { .wallets { grid-template-columns: minmax(0,1fr); } }
-.wallet { border-radius: 12px; padding: 14px; background: var(--surface-2); display: grid; gap: 8px; min-width: 0; }
+.wallet { border-radius: 12px; padding: 14px; background: var(--surface-2); display: grid; gap: 8px; min-width: 0; align-content: start; }
 .wallet-h { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: .88rem; }
 .wicon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex: none; }
 .w-conta .wicon { background: var(--accent-soft); color: var(--accent); }
-.w-alim .wicon { background: var(--food-soft); color: var(--food); }
-.w-transp .wicon { background: var(--bus-soft); color: var(--bus); }
+.w-cartao .wicon { background: var(--food-soft); color: var(--food); }
 .wallet-bal { font-family: var(--f-display); font-size: 1.45rem; font-weight: 700; line-height: 1.1; }
 .bar { height: 8px; border-radius: 6px; background: var(--line); overflow: hidden; }
 .bar > i { display: block; height: 100%; border-radius: 6px; background: var(--accent); transition: width .5s ease; }
-.w-alim .bar > i { background: var(--food); }
-.w-transp .bar > i { background: var(--bus); }
+.w-cartao .bar > i { background: var(--food); }
+.split { display: flex; height: 8px; border-radius: 6px; overflow: hidden; background: var(--line); }
+.split i { display: block; height: 100%; }
 .bar.over > i { background: var(--bad) !important; }
 .kv { display: flex; justify-content: space-between; gap: 8px; font-size: .8rem; color: var(--muted); }
 .kv b { color: var(--fg); font-weight: 600; }
@@ -375,8 +375,7 @@ const ic = (n, s = 18, w = 2) => `<svg width="${s}" height="${s}" viewBox="0 0 2
 /* ---------- Domínio ---------- */
 const WALLETS = {
   conta: { name: "Conta (salário)", short: "Conta", icon: "wallet" },
-  alim: { name: "Cartão alimentação", short: "Alimentação", icon: "food" },
-  transp: { name: "Cartão transporte", short: "Transporte", icon: "bus" }
+  cartao: { name: "Cartão benefício (alimentação + transporte)", short: "Cartão benefício", icon: "food" }
 };
 const CATS = [
   { id: "mercado", name: "Mercado" }, { id: "refeicao", name: "Refeição" }, { id: "transporte", name: "Transporte" },
@@ -386,7 +385,7 @@ const CATS = [
 ];
 const INCOME_CATS = [{ id: "extra", name: "Renda extra" }, { id: "bonus", name: "Bônus / 13º" }, { id: "reembolso", name: "Reembolso" }, { id: "recarga", name: "Recarga extra" }];
 const catName = id => (CATS.find(c => c.id === id) || INCOME_CATS.find(c => c.id === id) || { name: "Outros" }).name;
-const WALLET_DEFAULT_CAT = { conta: "mercado", alim: "refeicao", transp: "transporte" };
+const WALLET_DEFAULT_CAT = { conta: "mercado", cartao: "refeicao" };
 const GOAL_EMOJIS = ["🛟", "✈️", "🏠", "🚗", "💻", "📱", "🎓", "💍", "🎮", "🏖️", "🐶", "📈"];
 const TITLES = ["Moedinha", "Poupador Iniciante", "Aprendiz do Cofre", "Guardião das Moedas", "Estrategista", "Investidor de Bolso", "Mestre das Finanças", "Lenda do Cofre"];
 
@@ -402,7 +401,7 @@ function normalize(o) {
     budgets: Object.assign({}, o.budgets || {}),
     goals: Array.isArray(o.goals) ? o.goals : [],
     gam: { ach: Object.assign({}, (o.gam && o.gam.ach) || {}), zeroDays: Array.isArray(o.gam && o.gam.zeroDays) ? o.gam.zeroDays : [] },
-    tx: Array.isArray(o.tx) ? o.tx.filter(t => t && t.date && isFinite(t.amount)) : []
+    tx: Array.isArray(o.tx) ? o.tx.filter(t => t && t.date && isFinite(t.amount)).map(t => (t.wallet === "alim" || t.wallet === "transp") ? Object.assign({}, t, { wallet: "cartao" }) : t) : []
   };
 }
 
@@ -491,19 +490,19 @@ function goalSaved(g, beforeMonth) {
 }
 function monthStats(m) {
   const p = S.profile;
-  const inc = { conta: p.salary || 0, alim: p.food || 0, transp: p.transport || 0 };
-  const out = { conta: 0, alim: 0, transp: 0 };
-  let saved = 0; const byCat = {}; const savedByGoal = {}; const days = new Set(); let count = 0;
+  const inc = { conta: p.salary || 0, cartao: (p.food || 0) + (p.transport || 0) };
+  const out = { conta: 0, cartao: 0 };
+  let saved = 0, cartaoTransp = 0; const byCat = {}; const savedByGoal = {}; const days = new Set(); let count = 0;
   for (const t of S.tx) {
     if (monthOf(t.date) !== m) continue;
     count++; days.add(t.date);
     if (t.type === "in") inc[t.wallet] += t.amount;
-    else if (t.type === "out") { out[t.wallet] += t.amount; byCat[t.cat] = (byCat[t.cat] || 0) + t.amount; }
+    else if (t.type === "out") { out[t.wallet] += t.amount; byCat[t.cat] = (byCat[t.cat] || 0) + t.amount; if (t.wallet === "cartao" && t.cat === "transporte") cartaoTransp += t.amount; }
     else if (t.type === "save") { saved += t.amount; savedByGoal[t.goalId] = (savedByGoal[t.goalId] || 0) + t.amount; }
   }
   for (const z of S.gam.zeroDays) if (monthOf(z) === m) days.add(z);
-  const bal = { conta: r2(inc.conta - out.conta - saved), alim: r2(inc.alim - out.alim), transp: r2(inc.transp - out.transp) };
-  return { m, inc, out, saved: r2(saved), byCat, savedByGoal, days, count, bal };
+  const bal = { conta: r2(inc.conta - out.conta - saved), cartao: r2(inc.cartao - out.cartao) };
+  return { m, inc, out, saved: r2(saved), cartaoTransp: r2(cartaoTransp), byCat, savedByGoal, days, count, bal };
 }
 function goalNeed(g, m) {
   const target = g.target || 0;
@@ -695,10 +694,16 @@ function walletCard(k, st, pl) {
   let perDay = "";
   if (pl.daysLeft > 0 && k !== "conta") perDay = `<div class="kv"><span>Por dia até o fim do mês</span><b class="num">${money(Math.max(0, bal) / pl.daysLeft)}</b></div>`;
   if (k === "conta") perDay = `<div class="kv"><span>Guardado nas metas</span><b class="num">${money(st.saved)}</b></div>`;
+  if (k === "cartao") {
+    const p = S.profile, ct = st.cartaoTransp, cf = r2(out - ct);
+    perDay += `<div class="split" title="Gasto: comida e outros x transporte"><i style="width:${pct(cf, inc)}%;background:var(--food)"></i><i style="width:${pct(ct, inc)}%;background:var(--bus)"></i></div>
+      <div class="kv"><span><span style="color:var(--food)">●</span> Comida e outros</span><b class="num">${money(cf)} de ${money(p.food)}</b></div>
+      <div class="kv"><span><span style="color:var(--bus)">●</span> Transporte</span><b class="num">${money(ct)} de ${money(p.transport)}</b></div>`;
+  }
   return `<div class="wallet w-${k}">
     <div class="wallet-h"><span class="wicon">${ic(w.icon, 16)}</span>${w.short}</div>
     <div class="wallet-bal num" style="${over ? "color:var(--bad)" : ""}">${money(bal)}</div>
-    <div class="bar ${over ? "over" : ""}"><i style="width:${pct(used, inc)}%"></i></div>
+    ${k === "cartao" ? "" : `<div class="bar ${over ? "over" : ""}"><i style="width:${pct(used, inc)}%"></i></div>`}
     <div class="kv"><span>Recebido</span><b class="num">${money(inc)}</b></div>
     <div class="kv"><span>Gasto</span><b class="num">${money(out)}</b></div>
     ${perDay}
@@ -738,8 +743,8 @@ function renderInicio(g) {
       </section>
 
       <section class="card">
-        <div class="card-h"><h2>Seus saldos</h2><span class="small muted">Salário, vale-alimentação e vale-transporte</span></div>
-        <div class="wallets">${walletCard("conta", st, pl)}${walletCard("alim", st, pl)}${walletCard("transp", st, pl)}</div>
+        <div class="card-h"><h2>Seus saldos</h2><span class="small muted">Salário e cartão de alimentação + transporte</span></div>
+        <div class="wallets">${walletCard("conta", st, pl)}${walletCard("cartao", st, pl)}</div>
       </section>
 
       <section class="card">
@@ -799,8 +804,8 @@ function renderExtrato() {
   else if (f !== "all") list = list.filter(t => t.type !== "save" && t.wallet === f);
   list.sort(txSort);
   const groups = {}; list.forEach(t => (groups[t.date] = groups[t.date] || []).push(t));
-  const filters = [["all", "Tudo"], ["conta", "Conta"], ["alim", "Alimentação"], ["transp", "Transporte"], ["save", "Metas"]];
-  const totalOut = st.out.conta + st.out.alim + st.out.transp;
+  const filters = [["all", "Tudo"], ["conta", "Conta"], ["cartao", "Cartão benefício"], ["save", "Metas"]];
+  const totalOut = st.out.conta + st.out.cartao;
   return `${monthBar()}
   <div class="grid">
     <div class="c8 stack">
@@ -816,8 +821,9 @@ function renderExtrato() {
         <div class="stack" style="gap:10px">
           <div class="kv"><span>Total gasto (todas as carteiras)</span><b class="num">${money(totalOut)}</b></div>
           <div class="kv"><span>Gasto na conta</span><b class="num">${money(st.out.conta)}</b></div>
-          <div class="kv"><span>Gasto no vale-alimentação</span><b class="num">${money(st.out.alim)}</b></div>
-          <div class="kv"><span>Gasto no vale-transporte</span><b class="num">${money(st.out.transp)}</b></div>
+          <div class="kv"><span>Gasto no cartão benefício</span><b class="num">${money(st.out.cartao)}</b></div>
+          <div class="kv"><span>· com transporte</span><b class="num">${money(st.cartaoTransp)}</b></div>
+          <div class="kv"><span>· com comida e outros</span><b class="num">${money(st.out.cartao - st.cartaoTransp)}</b></div>
           <div class="kv"><span>Guardado nas metas</span><b class="num">${money(st.saved)}</b></div>
           <div class="kv"><span>Lançamentos</span><b class="num">${st.count}</b></div>
           <div class="kv"><span>Dias com registro</span><b class="num">${st.days.size}</b></div>
@@ -926,8 +932,8 @@ function renderAjustes() {
           <div class="form2">
             <label class="field"><span>Salário líquido</span><div class="money-wrap"><input class="input num" id="p-salary" inputmode="decimal" value="${moneyInput(p.salary)}" placeholder="0,00"></div></label>
             <label class="field"><span>Dia do pagamento</span><input class="input num" id="p-day" type="number" min="1" max="31" value="${p.salaryDay || ""}"></label>
-            <label class="field"><span>Vale-alimentação / refeição (cartão)</span><div class="money-wrap"><input class="input num" id="p-food" inputmode="decimal" value="${moneyInput(p.food)}" placeholder="0,00"></div></label>
-            <label class="field"><span>Vale-transporte (cartão)</span><div class="money-wrap"><input class="input num" id="p-transp" inputmode="decimal" value="${moneyInput(p.transport)}" placeholder="0,00"></div></label>
+            <label class="field"><span>Alimentação que cai no cartão</span><div class="money-wrap"><input class="input num" id="p-food" inputmode="decimal" value="${moneyInput(p.food)}" placeholder="0,00"></div></label>
+            <label class="field"><span>Transporte que cai no mesmo cartão</span><div class="money-wrap"><input class="input num" id="p-transp" inputmode="decimal" value="${moneyInput(p.transport)}" placeholder="0,00"></div></label>
           </div>
           <div><button class="btn primary" type="submit">Salvar renda</button></div>
         </form>
@@ -964,7 +970,7 @@ function renderSetup() {
   return `<div class="setup">
     <div><div class="label">Bem-vindo</div><h2>Vamos montar seu cofre</h2><p class="muted" style="margin:6px 0 0">Informe quanto você recebe por mês. Depois é só lançar os gastos e criar metas. O app mostra quanto pode gastar por dia e quanto guardar para chegar lá.</p></div>
     <div class="steps">
-      <div class="step"><b>1. Renda</b><span class="muted">Salário e os cartões de alimentação e transporte, cada um com seu saldo.</span></div>
+      <div class="step"><b>1. Renda</b><span class="muted">Salário na conta e o cartão benefício, que junta alimentação e transporte.</span></div>
       <div class="step"><b>2. Gastos</b><span class="muted">Lance cada gasto na carteira certa. Ganhe XP e mantenha a sequência.</span></div>
       <div class="step"><b>3. Metas</b><span class="muted">Diga o valor e o prazo. O app calcula a parcela de cada mês.</span></div>
     </div>
@@ -973,10 +979,10 @@ function renderSetup() {
         <div class="form2">
           <label class="field"><span>Salário líquido mensal</span><div class="money-wrap"><input class="input num" id="s-salary" inputmode="decimal" placeholder="ex.: 2.800,00" required></div></label>
           <label class="field"><span>Dia em que o salário cai</span><input class="input num" id="s-day" type="number" min="1" max="31" value="5"></label>
-          <label class="field"><span>Vale-alimentação / refeição por mês</span><div class="money-wrap"><input class="input num" id="s-food" inputmode="decimal" placeholder="ex.: 600,00"></div></label>
-          <label class="field"><span>Vale-transporte por mês</span><div class="money-wrap"><input class="input num" id="s-transp" inputmode="decimal" placeholder="ex.: 220,00"></div></label>
+          <label class="field"><span>Alimentação por mês (no cartão)</span><div class="money-wrap"><input class="input num" id="s-food" inputmode="decimal" placeholder="ex.: 600,00"></div></label>
+          <label class="field"><span>Transporte por mês (no mesmo cartão)</span><div class="money-wrap"><input class="input num" id="s-transp" inputmode="decimal" placeholder="ex.: 220,00"></div></label>
         </div>
-        <div class="hint">Os valores de exemplo somem quando você digita. Pode deixar os vales em branco se não recebe.</div>
+        <div class="hint">Os valores de exemplo somem quando você digita. Alimentação e transporte somam no mesmo saldo do cartão benefício. Pode deixar em branco o que não recebe.</div>
         <div class="form2">
           <label class="field"><span>Primeira meta (opcional)</span><input class="input" id="s-goal" placeholder="ex.: Reserva de emergência"></label>
           <label class="field"><span>Valor da meta</span><div class="money-wrap"><input class="input num" id="s-goalv" inputmode="decimal" placeholder="ex.: 5.000,00"></div></label>

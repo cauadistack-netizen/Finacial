@@ -4,7 +4,7 @@ Aplicativo simples de finanças pessoais, gamificado, em um único arquivo (`ind
 
 ## O que ele faz
 
-- **Renda mensal**: salário, vale-alimentação e vale-transporte, cada um como uma carteira separada (o vale fica no cartão dele).
+- **Renda mensal**: salário na conta e um cartão benefício que junta alimentação e transporte (um saldo só, com o gasto separado entre comida e transporte).
 - **Lançamentos**: gastos e entradas extras por carteira e categoria, com extrato por mês.
 - **Livre para gastar**: quanto ainda dá para gastar no mês (e por dia) depois de descontar gastos e a parcela das metas.
 - **Metas**: valor, prazo e quanto já tem. O app calcula a parcela mensal, permite guardar e retirar.
