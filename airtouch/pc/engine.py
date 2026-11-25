@@ -1,21 +1,22 @@
 """
 O "cérebro" dos gestos do AirTouch PC. Mesma lógica do app Android (GestureEngine.kt).
 
-Mão em "L" (indicador para cima, polegar aberto para o lado):
-  • A ponta do indicador é o mouse.
-  • Fechar o polegar no indicador = apertar o botão do mouse; abrir = soltar:
-        fechar e abrir   → clique
-        fechar e manter  → clique direito
-        fechar e mover   → arrastar
-  • Dedo RÁPIDO para cima/baixo (polegar aberto) → rolar a página (feed)
-Bordas (feche o polegar na borda e deslize):
+É como uma tela de toque no ar:
+  • Aponte com o indicador: o mouse fica na ponta do dedo.
+  • Dobre o dedo rapidinho, como quem toca numa tela = apertar o botão do mouse; esticar = soltar:
+        dobrar e esticar  → clique
+        dobrar e manter   → clique direito
+        dobrar e mover    → arrastar
+    (opcional: pinça, polegar na ponta do indicador)
+  • Dedo RÁPIDO para cima/baixo → rolar a página (feed)
+Bordas (dobre o dedo na borda e deslize):
     de baixo para cima → área de trabalho (segurar → todas as janelas)
     na borda de baixo, de lado → trocar de janela (Alt+Tab)
     da esquerda para dentro → voltar
     de cima para baixo → notificações (esquerda) / central de ações (direita)
 Rolar devagar: botões ▲ ▼ na lateral direita (segure). ⌨ abre o teclado virtual.
 Mão ABERTA parada (meio segundo) → menu de comandos prontos.
-DUAS mãos em L, feche os dois polegares e afaste/aproxime → zoom.
+DUAS mãos apontando: dobre os dois dedos e afaste/aproxime → zoom.
 """
 import math
 import threading
@@ -115,8 +116,9 @@ EDGE_HINTS = {"bottom": "↑ SUBA = ÁREA DE TRABALHO", "left": "DESLIZE PARA DE
 
 
 class Config:
-    def __init__(self, reach=1.0, screen_hw=9 / 16, dock=None, right_edge_back=False, menu=None):
+    def __init__(self, reach=1.0, screen_hw=9 / 16, dock=None, right_edge_back=False, menu=None, pinch_mode=False):
         self.reach, self.screen_hw = reach, screen_hw
+        self.pinch_mode = pinch_mode  # tocar com a pinça em vez de dobrar o dedo
         self.right_edge_back = right_edge_back  # no PC a borda direita tem os botões
         self.dock = pc_dock() if dock is None else dock
         self.menu = pc_menu() if menu is None else menu
@@ -145,6 +147,59 @@ class HandInfo:
         self.tip_y = 0.8 * p[8][1] + 0.2 * p[7][1]
         self.cx = (X(0) + X(5) + X(17)) / 3
         self.cy = (Y(0) + Y(5) + Y(17)) / 3
+        self.aspect = aspect
+        self.len = max(d(5, 8), 1e-4)                    # tamanho visível do indicador (encolhe ao dobrar)
+        self.mcp = (X(5), Y(5))                           # junta da base do indicador
+        self.dir = ((X(8) - X(5)) / self.len, (Y(8) - Y(5)) / self.len)
+        self.tip_out = d(8, 0) / self.size                # ponta longe do pulso (no punho fica perto)
+        self.tip_ratio = d(4, 8) / self.size              # pinça
+
+
+class Presser:
+    """Reconhece o "toque" de uma mão: dobrar o indicador rápido (ou pinça, se escolhida).
+    Também dá o ponto do mouse que NÃO pula quando o dedo dobra."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.reset()
+
+    def reset(self):
+        self.base_ratio = None
+        self.base_len = None
+        self.last_straight = -10_000
+        self.down_n = self.up_n = 0
+        self.flex = 1.0
+
+    def update(self, h, now, pressed):
+        if self.cfg.pinch_mode:
+            self.flex = 1.0
+            if not pressed:
+                self.down_n = self.down_n + 1 if (h.tip_ratio < 0.30 and h.tip_out > 1.05) else 0
+                return self.down_n >= 2
+            self.up_n = self.up_n + 1 if h.tip_ratio > 0.45 else 0
+            return self.up_n < 2
+        r = h.len / h.size
+        if self.base_ratio is None:
+            self.base_ratio = r
+        if not pressed:
+            self.base_ratio = r if r > self.base_ratio else self.base_ratio + (r - self.base_ratio) * 0.01
+        self.flex = r / self.base_ratio
+        if self.flex > 0.9:
+            self.last_straight = now
+            self.base_len = h.len if self.base_len is None else self.base_len + (h.len - self.base_len) * 0.2
+        if not pressed:
+            self.down_n = self.down_n + 1 if (self.flex < 0.72 and now - self.last_straight < 350) else 0
+            return self.down_n >= 2
+        self.up_n = self.up_n + 1 if self.flex > 0.86 else 0
+        return self.up_n < 2
+
+    def progress(self):
+        return 0.0 if self.cfg.pinch_mode else min(max((1 - self.flex) / 0.28, 0), 1)
+
+    def point(self, h):
+        if self.cfg.pinch_mode or self.base_len is None:
+            return h.tip_x, h.tip_y
+        return (h.mcp[0] + h.dir[0] * self.base_len) / h.aspect, h.mcp[1] + h.dir[1] * self.base_len
 
 
 class Engine:
@@ -158,10 +213,8 @@ class Engine:
         self.last_t = 0
         self.hand_since = 0
         self.last_tip = None
-        self.thumb_armed = False   # só toca depois de ver o polegar ABERTO (o "L")
-        self.close_n = 0
-        self.armed2 = False
-        self.close_n2 = 0
+        self.presser = Presser(cfg)
+        self.presser2 = Presser(cfg)
         self.zooming = False
         self.zoom_d0 = 1.0
         self.zoom_scale = 1.0
@@ -273,8 +326,7 @@ class Engine:
             self._stop_zoom()
             self._end_touch(cancel=True)
             self.hand_since = 0
-            self.thumb_armed, self.close_n = False, 0
-            self.armed2, self.close_n2 = False, 0
+            self.presser.reset(); self.presser2.reset()
             self.raw_hist = []
             self.palm_since = 0
             self.last_tip = None
@@ -293,10 +345,17 @@ class Engine:
         sec = next((i for i in infos if i is not prim), None)
         self.last_tip = (prim.tip_x, prim.tip_y)
 
-        # mouse = ponta do indicador dentro da "tela no ar"
+        # toque: dobrar o dedo (ou pinça); um toque NOVO só começa com o dedo para fora (punho não toca)
+        pressed = self.presser.update(prim, now, self.touching or self.zooming)
+        want = pressed and now - self.hand_since > 250 and (
+            self.touching or self.zooming or self.cfg.pinch_mode or prim.tip_out > 1.0)
+        press_progress = self.presser.progress()
+
+        # mouse = onde a ponta do indicador estaria com o dedo esticado (não pula ao dobrar)
         b = self.box()
-        rx = min(max((prim.tip_x - b[0]) / (b[2] - b[0]), -0.05), 1.05)
-        ry = min(max((prim.tip_y - b[1]) / (b[3] - b[1]), -0.05), 1.05)
+        ptx, pty = self.presser.point(prim)
+        rx = min(max((ptx - b[0]) / (b[2] - b[0]), -0.05), 1.05)
+        ry = min(max((pty - b[1]) / (b[3] - b[1]), -0.05), 1.05)
         fx = min(max(self.fx.filter(rx, now), 0), 1)
         fy = min(max(self.fy.filter(ry, now), 0), 1)
         if now >= self.frozen_until and not self.zooming:
@@ -306,31 +365,20 @@ class Engine:
         self.raw_hist.append((now, rx, ry))
         del self.raw_hist[:-12]
 
-        # polegar da mão do mouse
-        if prim.thumb > 0.60 and prim.pointing:
-            self.thumb_armed = True
-        self.close_n = self.close_n + 1 if prim.thumb < 0.40 else 0
-        # soltar: polegar aberto 2 quadros seguidos (uma tremida da leitura não solta)
-        rel = 0.62 if self.dragging else 0.52
-        self.open_n = self.open_n + 1 if prim.thumb > rel else 0
-        if self.touching or self.zooming:
-            want = self.open_n < 2
-        else:
-            want = self.thumb_armed and prim.pointing and self.close_n >= 2 and now - self.hand_since > 250
-        thumb_progress = min(max((0.62 - prim.thumb) / 0.22, 0), 1) if self.thumb_armed else 0.0
-
-        # segunda mão (zoom)
-        sec_closed = False
+        # segunda mão (zoom): o mesmo "toque"
         if sec:
-            if sec.thumb > 0.60 and sec.pointing:
-                self.armed2 = True
-            self.close_n2 = self.close_n2 + 1 if sec.thumb < 0.40 else 0
-            sec_closed = sec.thumb < 0.52 if self.zooming else (self.armed2 and sec.pointing and self.close_n2 >= 2)
+            sec_closed = self.presser2.update(sec, now, self.zooming)
         else:
-            self.armed2, self.close_n2 = False, 0
+            self.presser2.reset()
+            sec_closed = False
 
         label = None
-        progress = 0.0 if self.touching else thumb_progress
+        progress = 0.0 if self.touching else press_progress
+
+        # fechou a mão em punho no meio de um toque (sem arrastar): cancela
+        if self.touching and not self.dragging and not self.cfg.pinch_mode and prim.tip_out < 0.95:
+            self._end_touch(cancel=True)
+            self.presser.last_straight = -10_000
 
         # ZOOM com as duas mãos
         if self.zooming:
@@ -378,7 +426,7 @@ class Engine:
         if self.menu and not self.touching and now - self.menu_opened_at > 10_000:
             self._close_menu()
 
-        if not self.touching and self.thumb_armed and not self.menu and not prim.palm_open:
+        if not self.touching and self.presser.flex > 0.85 and not self.menu and not prim.palm_open:
             self._check_fling(now)
 
         if want and not self.touching:
@@ -448,9 +496,7 @@ class Engine:
         elif prim.palm_open:
             status = "● MÃO ABERTA"
         elif not prim.pointing:
-            status = "● FAÇA UM L COM A MÃO"
-        elif not self.thumb_armed:
-            status = "● ABRA O POLEGAR (L)"
+            status = "● APONTE COM O INDICADOR"
         elif sec:
             status = "● DUAS MÃOS"
         else:
@@ -469,8 +515,6 @@ class Engine:
             return
         self.zooming = False
         self.out.zoom_end()
-        self.thumb_armed = self.armed2 = False
-        self.close_n = self.close_n2 = 0
         self._flash(f"ZOOM {self.zoom_scale:.1f}×")
 
     def _check_fling(self, now):
@@ -546,8 +590,5 @@ class Engine:
             self.out.tap(*self.anchor)
             self._flash("CLIQUE")
         self.touching = self.dragging = self.long_fired = self.menu_touch = False
-        self.open_n = 0
         self.dock_hit = None
-        self.thumb_armed = False
-        self.close_n = 0
         self.edge, self.edge_active, self.edge_action = None, False, None

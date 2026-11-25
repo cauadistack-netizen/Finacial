@@ -33,10 +33,13 @@ class GestureEngineTest {
     }
 
     /**
-     * Mão em "L": indicador para cima, polegar aberto. closed = polegar fechado no indicador.
-     * (tx, ty) = ponta do indicador na câmera. A "tela no ar" vai de 0.2 a 0.8 em x e de 0.03 a 0.63 em y.
+     * Mão apontando com o indicador. (tx, ty) = ponta do indicador (esticado) na câmera.
+     * closed = dedo dobrado "tocando" (o dedo encolhe na imagem, sem mudar de direção).
+     * bend = quanto dobrou (0 esticado .. 1 dobrado), para dobradas graduais.
+     * A "tela no ar" dos testes vai de 0.2 a 0.8 em x e de 0.03 a 0.63 em y.
      */
-    private fun hand(tx: Float, ty: Float, closed: Boolean = false, indexUp: Boolean = true, palm: Boolean = false): FloatArray {
+    private fun hand(tx: Float, ty: Float, closed: Boolean = false, indexUp: Boolean = true, palm: Boolean = false,
+                     bend: Float = if (closed) 1f else 0f): FloatArray {
         val u = 0.1f
         val wx = tx + 0.3f * u; val wy = ty - 0.12f + 1.81f * u
         val p = FloatArray(42)
@@ -48,25 +51,27 @@ class GestureEngineTest {
             val mx = mcp[f][0]; val my = mcp[f][1]
             set(b, mx, my)
             if ((f == 0 && indexUp) || palm) {
-                set(b + 1, mx, my - 0.4f); set(b + 2, mx, my - 0.65f); set(b + 3, mx, my - 0.85f)
+                val k = if (f == 0 && !palm) 1f - 0.45f * bend else 1f
+                set(b + 1, mx, my - 0.4f * k); set(b + 2, mx, my - 0.65f * k); set(b + 3, mx, my - 0.85f * k)
             } else {
                 set(b + 1, mx, my - 0.3f); set(b + 2, mx, my - 0.15f); set(b + 3, mx, my + 0.1f)
             }
         }
         set(1, -0.35f, 0.5f); set(2, -0.6f, 0.35f)
-        if (closed) { set(3, -0.5f, 0.0f); set(4, -0.42f, -0.35f) }  // polegar fechado no lado do indicador
-        else { set(3, -0.8f, 0.15f); set(4, -1.0f, 0.0f) }           // polegar aberto (L)
+        if (palm) { set(3, -0.8f, 0.15f); set(4, -1.0f, 0.0f) }
+        else { set(3, -0.55f, 0.1f); set(4, -0.5f, -0.1f) }        // polegar relaxado
         return p
     }
 
     private var t = 1000L
 
     private fun feed(e: GestureEngine, ms: Long, tx: Float = 0.5f, ty: Float = 0.45f, toX: Float = tx, toY: Float = ty,
-                     closed: Boolean = false, indexUp: Boolean = true, palm: Boolean = false) {
+                     closed: Boolean = false, indexUp: Boolean = true, palm: Boolean = false,
+                     bend: Float = if (closed) 1f else 0f, toBend: Float = bend) {
         val start = t
         while (t - start < ms) {
             val k = (t - start).toFloat() / ms
-            e.onHand(hand(tx + (toX - tx) * k, ty + (toY - ty) * k, closed, indexUp, palm), 1f, t)
+            e.onHand(hand(tx + (toX - tx) * k, ty + (toY - ty) * k, closed, indexUp, palm, bend + (toBend - bend) * k), 1f, t)
             t += 33
         }
     }
@@ -101,7 +106,7 @@ class GestureEngineTest {
     }
 
     @Test
-    fun closingTheThumbTapsWhereItWasPointing() {
+    fun bendingTheFingerTapsWhereItWasPointing() {
         val o = Fake(); val e = engine(o)
         feed(e, 800, 0.6f, 0.35f)
         val x = o.last[0]; val y = o.last[1]
@@ -111,14 +116,14 @@ class GestureEngineTest {
     }
 
     @Test
-    fun keepingTheThumbClosedIsLongPress() {
+    fun keepingTheFingerBentIsLongPress() {
         val o = Fake(); val e = engine(o)
         feed(e, 600); close(e, holdMs = 900)
         assertEquals(listOf("long"), o.log)
     }
 
     @Test
-    fun closedThumbAndMoveDrags() {
+    fun bentFingerAndMoveDrags() {
         val o = Fake(); val e = engine(o)
         feed(e, 600); feed(e, 150, closed = true)
         feed(e, 600, toY = 0.3f, closed = true); feed(e, 300, ty = 0.3f)
@@ -126,7 +131,7 @@ class GestureEngineTest {
     }
 
     @Test
-    fun handThatShowsUpAlreadyClosedDoesNotTapUntilItOpens() {
+    fun handThatShowsUpAlreadyBentDoesNotTapUntilItStraightens() {
         val o = Fake(); val e = engine(o)
         feed(e, 1500, closed = true)
         assertTrue(o.log.toString(), o.log.isEmpty())
@@ -171,7 +176,7 @@ class GestureEngineTest {
     }
 
     @Test
-    fun fastDragWithThumbClosedIsADragNotAFlick() {
+    fun fastDragWithFingerBentIsADragNotAFlick() {
         val o = Fake(); val e = engine(o)
         feed(e, 600, ty = 0.5f); feed(e, 150, ty = 0.5f, closed = true)
         feed(e, 200, ty = 0.5f, toY = 0.2f, closed = true); feed(e, 300, ty = 0.2f)
@@ -207,7 +212,7 @@ class GestureEngineTest {
     }
 
     @Test
-    fun closingThumbOnEdgeWithoutSlidingIsANormalTap() {
+    fun tapOnEdgeWithoutSlidingIsANormalTap() {
         val o = Fake(); val e = engine(o)
         feed(e, 800, 0.21f, 0.16f); close(e, 0.21f, 0.16f)
         assertEquals(listOf("tap"), o.log)
@@ -330,7 +335,7 @@ class GestureEngineTest {
     }
 
     @Test
-    fun oneFrameThumbBlipDoesNotDropTheDrag() {
+    fun oneFrameStraightBlipDoesNotDropTheDrag() {
         val o = Fake(); val e = engine(o)
         feed(e, 600); feed(e, 150, closed = true)
         feed(e, 300, toY = 0.38f, closed = true)
@@ -347,5 +352,45 @@ class GestureEngineTest {
         feed(e, 500, toY = 0.33f, closed = true)               // mão sobe 0.12 da câmera = 0.2 da tela
         feed(e, 200, ty = 0.33f, closed = true)
         assertTrue("arrastou ${0.5f - o.dragAt[1]}", 0.5f - o.dragAt[1] > 0.3f)
+    }
+
+    // ---------------------------------------------------------------- toque com o dedo
+
+    @Test
+    fun slowlyTiltingTheFingerIsNotATouch() {
+        val o = Fake(); val e = engine(o)
+        feed(e, 600)
+        feed(e, 1500, bend = 0f, toBend = 1f)       // dobra devagar (girar a mão)
+        feed(e, 1500, bend = 1f, toBend = 0f)
+        assertTrue(o.log.toString(), o.log.isEmpty())
+    }
+
+    @Test
+    fun bendingDoesNotMoveTheCursor() {
+        val o = Fake(); val e = engine(o)
+        feed(e, 800, 0.62f, 0.3f)
+        val x = o.last[0]; val y = o.last[1]
+        feed(e, 300, 0.62f, 0.3f, closed = true)
+        assertTrue("${o.last.toList()} vs $x,$y", abs(o.last[0] - x) < 0.015f && abs(o.last[1] - y) < 0.015f)
+    }
+
+    @Test
+    fun closingIntoAFistIsNotATap() {
+        val o = Fake(); val e = engine(o)
+        feed(e, 600); feed(e, 600, closed = true, indexUp = false); feed(e, 600)
+        assertTrue(o.log.toString(), o.log.isEmpty())
+    }
+
+    @Test
+    fun pinchModeStillWorks() {
+        val o = Fake()
+        val e = GestureEngine(o, EngineConfig(reach = 2f / 3f, screenHW = 2f, pinchMode = true)) {}
+        feed(e, 600)
+        val p = hand(0.5f, 0.45f)
+        // polegar na ponta do indicador
+        p[8] = p[16] - 0.002f; p[9] = p[17] + 0.002f
+        repeat(5) { e.onHand(p, 1f, t); t += 33 }
+        feed(e, 400)
+        assertEquals(listOf("tap"), o.log)
     }
 }

@@ -30,8 +30,8 @@ class HudSnapshotTest {
             if (f == 0 || palm) { set(b + 1, mcp[f][0], mcp[f][1] - 0.4f); set(b + 2, mcp[f][0], mcp[f][1] - 0.65f); set(b + 3, mcp[f][0], mcp[f][1] - 0.85f) }
             else { set(b + 1, mcp[f][0], mcp[f][1] - 0.3f); set(b + 2, mcp[f][0], mcp[f][1] - 0.15f); set(b + 3, mcp[f][0], mcp[f][1] + 0.1f) }
         }
-        set(1, -0.35f, 0.5f); set(2, -0.6f, 0.35f)
-        if (closed) { set(3, -0.5f, 0f); set(4, -0.42f, -0.35f) } else { set(3, -0.8f, 0.15f); set(4, -1.0f, 0f) }
+        set(1, -0.35f, 0.5f); set(2, -0.6f, 0.35f); set(3, -0.55f, 0.1f); set(4, -0.5f, -0.1f)
+        if (closed) { set(6, -0.3f, -0.42f); set(7, -0.3f, -0.56f); set(8, -0.3f, -0.67f) } // dedo dobrado
         return p
     }
 

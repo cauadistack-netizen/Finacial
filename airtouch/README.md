@@ -1,6 +1,6 @@
-# AirTouch 8.1
+# AirTouch 9.0
 
-Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com a mão em **L**.
+Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
 | Pasta | O que é |
 |---|---|
@@ -10,16 +10,18 @@ Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com
 
 ## Gestos
 
-Faça um **L** com a mão: indicador para cima, polegar aberto para o lado.
+É como uma tela de toque invisível no ar:
 
-- ☝️ **O cursor fica na ponta do indicador.** Dedo para a direita, cursor para a direita.
-- 👌 **Fechar o polegar no indicador = encostar na tela.** Abrir = soltar.
-  - fechar e abrir = toque / clique
-  - fechar e manter = toque longo / clique direito
-  - fechar e mover = arrastar (no celular, é assim que se rola a tela)
-- O anel do cursor enche conforme o polegar fecha.
-- ⚡ **Dedo rápido para cima = próximo** (feed, reels). **Rápido para baixo = anterior.** Movimento normal não dispara. Trazer a mão de volta depois de um deslize também não.
-- O quadrado verde (no mini painel do celular e na prévia do PC) é a sua "tela no ar". O ajuste **Alcance** muda o tamanho dele.
+- ☝️ **Aponte com o indicador:** o cursor fica na ponta do dedo.
+- 👆 **Dobre o dedo rapidinho, como se tocasse na tela:**
+  - dobrar e esticar = toque / clique
+  - dobrar e manter = toque longo / clique direito
+  - dobrar e mover a mão = arrastar (no celular, é assim que se rola a tela; a tela anda quase o dobro da mão)
+- O cursor **não pula** quando o dedo dobra: ele usa a junta da base do dedo e o tamanho do dedo esticado.
+- Não toca sem querer: dobrar devagar (girar a mão) não conta, e fechar a mão em punho cancela.
+- O anel do cursor enche conforme o dedo dobra.
+- Prefere pinça (polegar na ponta do indicador)? Ligue a opção nos ajustes.
+- ⚡ **Dedo rápido para cima = próximo** (feed, reels). **Rápido para baixo = anterior.**
 
 ### Comandos prontos (mão aberta)
 
@@ -35,7 +37,7 @@ Mostre a **mão aberta parada por meio segundo**: abre um menu em roda. Leve o c
 
 ### Duas mãos
 
-- 🙌 **Zoom:** faça o L com as duas mãos e feche os dois polegares. Afastar amplia, aproximar diminui. No celular é a pinça de dois dedos; no PC é Ctrl + rodinha.
+- 🙌 **Zoom:** aponte com as duas mãos e dobre os dois indicadores. Afastar amplia, aproximar diminui. No celular é a pinça de dois dedos; no PC é Ctrl + rodinha.
 - ⌨ **Teclado holográfico (PC):** pelo botão ⌨ na direita ou pelo menu. Toque nas teclas no ar. Ele digita no programa que estiver aberto, sem tirar o foco. ⇧ deixa a próxima letra maiúscula, e ✕ fecha o teclado.
 
 ### Visual sci-fi
@@ -44,7 +46,7 @@ Mão holográfica na tela, cursor com mira, bordas que acendem, menu em roda, fe
 
 ![Celular](docs/celular-hud.png)
 
-**Navegação igual à do seu celular (gestos do HyperOS):** feche o polegar **na borda** e deslize. A borda acende em verde quando o cursor chega nela.
+**Navegação igual à do seu celular (gestos do HyperOS):** dobre o dedo **na borda** e deslize. A borda acende em verde quando o cursor chega nela.
 
 | No ar | Celular | PC |
 |---|---|---|
@@ -55,7 +57,7 @@ Mão holográfica na tela, cursor com mira, bordas que acendem, menu em roda, fe
 | De cima para baixo, lado esquerdo | Notificações | Notificações |
 | De cima para baixo, lado direito | Central de controle | Central de ações |
 
-Fechar o polegar na borda **sem deslizar** é um toque normal (serve para botões perto da borda). No PC, para rolar, use os botões ▲ ▼ na direita (segure).
+Tocar na borda **sem deslizar** é um toque normal (serve para botões perto da borda). No PC, para rolar, use os botões ▲ ▼ na direita (segure).
 
 ## Celular
 
@@ -81,6 +83,11 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 9.0
+
+- Saiu o "L" com o polegar. O toque agora é dobrar o indicador, como tocar numa tela, sem o cursor sair do lugar. A pinça fica como opção.
+- A mão holográfica ficou do tamanho de um cursor, presa nele.
 
 ## O que mudou na 8.2
 

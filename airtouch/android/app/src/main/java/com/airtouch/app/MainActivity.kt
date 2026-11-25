@@ -286,6 +286,14 @@ class MainActivity : Activity() {
         c4.addView(slider("Alcance (maior = mexe menos a mão)", Prefs.reach(this), 0.6f, 2.0f) {
             Prefs.setReach(this, it)
         })
+        c4.addView(Switch(this).apply {
+            text = "Tocar com a pinça (polegar na ponta do indicador) em vez de dobrar o dedo"
+            setTextColor(Color.WHITE)
+            isChecked = Prefs.pinchMode(this@MainActivity)
+            setOnCheckedChangeListener { _: CompoundButton, v: Boolean ->
+                Prefs.setPinchMode(this@MainActivity, v); TrackingService.settingsChanged(this@MainActivity)
+            }
+        }.also { margin(it, 0, 8, 0, 0) })
         root.addView(c4)
 
         // ligar
@@ -299,11 +307,13 @@ class MainActivity : Activity() {
         val help = card("Como usar")
         help.addView(
             text(
-                "Faça um L com a mão (indicador para cima, polegar aberto para o lado):\n\n" +
-                    "☝️ O CURSOR fica na ponta do indicador\n\n" +
-                    "👌 FECHE O POLEGAR NO INDICADOR = encostar na tela\n" +
-                    "     • fechar e abrir = toque · manter = toque longo · mover = arrastar/rolar\n" +
-                    "     (ao arrastar, a tela anda quase o dobro do que a mão anda)\n\n" +
+                "É como uma tela de toque no ar:\n\n" +
+                    "☝️ APONTE COM O INDICADOR = o cursor fica na ponta do dedo\n\n" +
+                    "👆 DOBRE O DEDO RAPIDINHO, como se tocasse na tela = toque\n" +
+                    "     • dobrar e esticar = toque · dobrar e manter = toque longo\n" +
+                    "     • dobrar e mover a mão = arrastar / rolar (a tela anda quase o dobro)\n" +
+                    "     O anel do cursor enche conforme o dedo dobra. Fechar a mão em punho cancela.\n" +
+                    "     (Prefere pinça? Ligue a opção nos ajustes.)\n\n" +
                     "⚡ DEDO RÁPIDO para cima = próximo (feed, reels) · para baixo = anterior\n\n" +
                     "🖐 MÃO ABERTA parada (meio segundo) = MENU EM RODA\n" +
                     "     APPS ▸ (câmera, YouTube, Instagram, WhatsApp, TikTok, Spotify, navegador, galeria, ajustes)\n" +

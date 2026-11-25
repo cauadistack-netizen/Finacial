@@ -51,7 +51,8 @@ class EngineConfig(
     @Volatile var screenHW: Float = 2f,
     @Volatile var dock: List<DockItem> = emptyList(),
     @Volatile var rightEdgeBack: Boolean = true,  // no PC a borda direita tem os botões
-    @Volatile var menu: List<MenuItem> = emptyList()
+    @Volatile var menu: List<MenuItem> = emptyList(),
+    @Volatile var pinchMode: Boolean = false       // tocar com a pinça em vez de dobrar o dedo
 )
 
 /**
@@ -94,8 +95,73 @@ class GestureEngine(
         val pointing: Boolean,               // indicador esticado
         val palmOpen: Boolean,               // mão aberta (os 4 dedos e o polegar)
         val size: Float,
-        val cx: Float, val cy: Float         // centro da palma
+        val cx: Float, val cy: Float,        // centro da palma
+        val mcpX: Float, val mcpY: Float,    // junta da base do indicador (x já em unidades de y)
+        val dirX: Float, val dirY: Float,    // direção base→ponta do indicador
+        val len: Float,                      // tamanho visível do indicador (encolhe quando dobra)
+        val tipOut: Float,                   // ponta longe do pulso (no punho fica perto)
+        val tipRatio: Float,                 // polegar→ponta do indicador (pinça)
+        val aspect: Float
     )
+
+    /**
+     * Reconhece o "toque" de uma mão.
+     * Dedo: dobrar o indicador rápido (como tocar numa tela) = encostar; esticar = soltar.
+     * Pinça (opcional): polegar na ponta do indicador.
+     * Também calcula o ponto do cursor que NÃO pula quando o dedo dobra:
+     * junta da base + direção do dedo × tamanho do dedo esticado.
+     */
+    private inner class Presser {
+        var baseRatio = Float.NaN   // tamanho do dedo esticado / tamanho da mão
+        var baseLen = Float.NaN     // tamanho do dedo esticado na imagem
+        var lastStraight = -10_000L
+        var downN = 0
+        var upN = 0
+        var flex = 1f
+
+        fun reset() { baseRatio = Float.NaN; baseLen = Float.NaN; downN = 0; upN = 0; flex = 1f }
+
+        fun update(h: HandInfo, now: Long, pressed: Boolean): Boolean {
+            if (cfg.pinchMode) {
+                flex = 1f
+                return if (!pressed) {
+                    downN = if (h.tipRatio < 0.30f && h.tipOut > 1.05f) downN + 1 else 0
+                    downN >= 2
+                } else {
+                    upN = if (h.tipRatio > 0.45f) upN + 1 else 0
+                    upN < 2
+                }
+            }
+            val r = h.len / h.size
+            if (baseRatio.isNaN()) baseRatio = r
+            if (!pressed) baseRatio = if (r > baseRatio) r else baseRatio + (r - baseRatio) * 0.01f
+            flex = r / baseRatio
+            if (flex > 0.9f) {
+                lastStraight = now
+                baseLen = if (baseLen.isNaN()) h.len else baseLen + (h.len - baseLen) * 0.2f
+            }
+            return if (!pressed) {
+                // só vale dobrada RÁPIDA a partir do dedo esticado (virar a mão devagar não toca)
+                downN = if (flex < 0.72f && now - lastStraight < 350) downN + 1 else 0
+                downN >= 2
+            } else {
+                upN = if (flex > 0.86f) upN + 1 else 0
+                upN < 2
+            }
+        }
+
+        /** Quanto falta para tocar (0..1), para o anel do cursor. */
+        fun progress(): Float = if (cfg.pinchMode) 0f else ((1f - flex) / 0.28f).coerceIn(0f, 1f)
+
+        /** Ponto do cursor na imagem (x normal, não em unidades de y). */
+        fun point(h: HandInfo): FloatArray {
+            if (cfg.pinchMode || baseLen.isNaN()) return floatArrayOf(h.tipX, h.tipY)
+            return floatArrayOf((h.mcpX + h.dirX * baseLen) / h.aspect, h.mcpY + h.dirY * baseLen)
+        }
+    }
+
+    private val presser = Presser()
+    private val presser2 = Presser()
 
     private var curX = 0.5f
     private var curY = 0.5f
@@ -107,13 +173,7 @@ class GestureEngine(
     private var lastTipX = Float.NaN
     private var lastTipY = Float.NaN
 
-    // polegar: só toca depois de ter visto o polegar ABERTO (o "L"), para não tocar sozinho
-    private var thumbArmed = false
-    private var closeN = 0
-
     // segunda mão (zoom)
-    private var armed2 = false
-    private var closeN2 = 0
     private var zooming = false
     private var zoomD0 = 1f
     private var zoomScale = 1f
@@ -237,9 +297,12 @@ class GestureEngine(
         val thumb = minOf(d(4, 5), d(4, 6), d(4, 7), d(4, 8)) / size
         val pointing = ext(8, 6)
         val palmOpen = pointing && ext(12, 10) && ext(16, 14) && ext(20, 18) && thumb > 0.55f
+        val len = max(d(5, 8), 1e-4f)
         return HandInfo(
             p, 0.8f * p[16] + 0.2f * p[14], 0.8f * p[17] + 0.2f * p[15], thumb, pointing, palmOpen, size,
-            (x(0) + x(5) + x(17)) / 3f, (y(0) + y(5) + y(17)) / 3f
+            (x(0) + x(5) + x(17)) / 3f, (y(0) + y(5) + y(17)) / 3f,
+            x(5), y(5), (x(8) - x(5)) / len, (y(8) - y(5)) / len, len,
+            d(8, 0) / size, d(4, 8) / size, aspect
         )
     }
 
@@ -275,9 +338,7 @@ class GestureEngine(
             stopZoom()
             endTouch(cancel = true)
             handSince = 0L
-            thumbArmed = false
-            closeN = 0
-            armed2 = false; closeN2 = 0
+            presser.reset(); presser2.reset()
             rawHist.clear()
             palmSince = 0L
             lastTipX = Float.NaN
@@ -298,10 +359,18 @@ class GestureEngine(
         val sec = infos.firstOrNull { it !== prim }
         lastTipX = prim.tipX; lastTipY = prim.tipY
 
-        // ---------- cursor = ponta do indicador dentro da "tela no ar"
+        // ---------- toque: dedo dobrando (ou pinça)
+        val pressed = presser.update(prim, now, touching || zooming)
+        // um toque NOVO só começa com o dedo para fora (num punho a ponta fica perto do pulso)
+        val wantTouch = pressed && now - handSince > 250 &&
+            (touching || zooming || cfg.pinchMode || prim.tipOut > 1.0f)
+        val pressProgress = presser.progress()
+
+        // ---------- cursor = onde a ponta do indicador estaria com o dedo esticado
         val b = box()
-        val rx = ((prim.tipX - b[0]) / (b[2] - b[0])).coerceIn(-0.05f, 1.05f)
-        val ry = ((prim.tipY - b[1]) / (b[3] - b[1])).coerceIn(-0.05f, 1.05f)
+        val pt = presser.point(prim)
+        val rx = ((pt[0] - b[0]) / (b[2] - b[0])).coerceIn(-0.05f, 1.05f)
+        val ry = ((pt[1] - b[1]) / (b[3] - b[1])).coerceIn(-0.05f, 1.05f)
         val fx = fxF.filter(rx, now).coerceIn(0f, 1f)
         val fy = fyF.filter(ry, now).coerceIn(0f, 1f)
         if (now >= frozenUntil && !zooming) {
@@ -312,28 +381,17 @@ class GestureEngine(
         rawHist.add(floatArrayOf(now.toFloat(), rx, ry))
         while (rawHist.size > 12) rawHist.removeAt(0)
 
-        // ---------- polegar da mão do cursor: aberto (L) ou fechado no indicador
-        if (prim.thumb > 0.60f && prim.pointing) thumbArmed = true
-        closeN = if (prim.thumb < 0.40f) closeN + 1 else 0
-        // soltar: o polegar precisa ficar aberto 2 quadros seguidos (uma tremida da leitura não solta)
-        val relThr = if (dragging) 0.62f else 0.52f
-        openN = if (prim.thumb > relThr) openN + 1 else 0
-        val wantTouch = if (touching || zooming) openN < 2
-        else thumbArmed && prim.pointing && closeN >= 2 && now - handSince > 250
-        val thumbProgress = if (thumbArmed) ((0.62f - prim.thumb) / 0.22f).coerceIn(0f, 1f) else 0f
-
-        // ---------- segunda mão (para o zoom)
-        var secClosed = false
-        if (sec != null) {
-            if (sec.thumb > 0.60f && sec.pointing) armed2 = true
-            closeN2 = if (sec.thumb < 0.40f) closeN2 + 1 else 0
-            secClosed = if (zooming) sec.thumb < 0.52f else armed2 && sec.pointing && closeN2 >= 2
-        } else {
-            armed2 = false; closeN2 = 0
-        }
+        // ---------- segunda mão (para o zoom): o mesmo "toque"
+        val secClosed = if (sec != null) presser2.update(sec, now, zooming) else { presser2.reset(); false }
 
         var label: String? = null
-        var progress = if (touching) 0f else thumbProgress
+        var progress = if (touching) 0f else pressProgress
+
+        // fechou a mão em punho no meio de um toque (sem arrastar): cancela, não é toque
+        if (touching && !dragging && !cfg.pinchMode && prim.tipOut < 0.95f) {
+            endTouch(cancel = true)
+            presser.lastStraight = -10_000L // só toca de novo depois de esticar o dedo
+        }
 
         // ---------- ZOOM com as duas mãos
         if (zooming) {
@@ -393,7 +451,7 @@ class GestureEngine(
         if (menu != null && !touching && now - menuOpenedAt > 10_000) closeMenu()
 
         // ---------- deslizar rápido para cima/baixo (só com o polegar aberto, sem menu)
-        if (!touching && thumbArmed && menu == null && !prim.palmOpen) checkFling(now)
+        if (!touching && presser.flex > 0.85f && menu == null && !prim.palmOpen) checkFling(now)
 
         if (wantTouch && !touching) {
             touching = true
@@ -479,8 +537,7 @@ class GestureEngine(
             touching -> "● TOCANDO"
             menu != null -> "● MENU: TOQUE NUM ITEM"
             prim.palmOpen -> "● MÃO ABERTA"
-            !prim.pointing -> "● FAÇA UM L COM A MÃO"
-            !thumbArmed -> "● ABRA O POLEGAR (L)"
+            !prim.pointing -> "● APONTE COM O INDICADOR"
             sec != null -> "● DUAS MÃOS"
             else -> "● APONTANDO"
         }
@@ -508,9 +565,6 @@ class GestureEngine(
         if (!zooming) return
         zooming = false
         out.zoomEnd()
-        thumbArmed = false   // abrir os polegares de novo antes do próximo toque
-        armed2 = false
-        closeN = 0; closeN2 = 0
         flash("ZOOM ${"%.1f".format(zoomScale)}×", lastT)
     }
 
@@ -629,8 +683,6 @@ class GestureEngine(
         menuTouch = false
         openN = 0
         dockHit = null
-        thumbArmed = false   // precisa abrir o polegar de novo para o próximo toque
-        closeN = 0
         edgeActive = false
         edgeAction = null
         edge = Edge.NONE

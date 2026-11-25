@@ -174,10 +174,10 @@ class HudView(ctx: Context) : View(ctx) {
             animate = true
         }
 
-        // ---- mãos holográficas (desenhadas onde o dedo "está" na tela)
-        if (s.showCursor) {
-            s.hand2?.let { drawHand(canvas, s, it, violet, 0.55f) }
-            s.hand?.let { drawHand(canvas, s, it, if (s.grabbing) magenta else cyan, 0.8f) }
+        // ---- mãozinha holográfica do tamanho de um cursor, presa na ponta do cursor
+        if (s.showCursor && s.visible) {
+            s.hand2?.let { drawHand(canvas, it, mapX(s, it[16]), mapY(s, it[17]), violet, 0.6f) }
+            s.hand?.let { drawHand(canvas, it, drawX, drawY, if (s.grabbing) magenta else cyan, 0.9f) }
         }
 
         // ---- feixe de zoom entre os dois indicadores
@@ -431,17 +431,26 @@ class HudView(ctx: Context) : View(ctx) {
         return easeOut(((age - start) / (1f - 0.35f)).coerceIn(0f, 1f)).coerceAtLeast(0f)
     }
 
-    /** Esqueleto da mão com brilho, posicionado pela "tela no ar". */
-    private fun drawHand(canvas: Canvas, s: HudState, p: FloatArray, col: Int, strength: Float) {
+    /**
+     * Esqueleto da mão pequenininho (uns 60dp), com a ponta do indicador no ponto (ax, ay).
+     * A mão fica embaixo do cursor, como o ícone de "mãozinha" de um mouse.
+     */
+    private fun drawHand(canvas: Canvas, p: FloatArray, ax: Float, ay: Float, col: Int, strength: Float) {
         if (p.size < 42) return
-        fun sx(i: Int) = mapX(s, p[i * 2])
-        fun sy(i: Int) = mapY(s, p[i * 2 + 1])
+        val camAspect = 0.75f // câmera da frente em pé (largura/altura)
+        val hx = (p[16] - p[0]) * camAspect; val hy = p[17] - p[1]
+        val handLen = max(hypot(hx, hy), 1e-3f)
+        val k = 62 * dp / handLen
+        fun sx(i: Int) = ax + (p[i * 2] - p[16]) * camAspect * k
+        fun sy(i: Int) = ay + (p[i * 2 + 1] - p[17]) * k
         glow.style = Paint.Style.STROKE
-        glow.strokeWidth = 7 * dp
-        color(glow, col, (90 * strength).toInt())
+        glow.strokeWidth = 4 * dp
+        glow.strokeCap = Paint.Cap.ROUND
+        color(glow, col, (70 * strength).toInt())
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 2 * dp
-        color(col, (170 * strength).toInt())
+        paint.strokeWidth = 1.6f * dp
+        paint.strokeCap = Paint.Cap.ROUND
+        color(col, (220 * strength).toInt())
         var i = 0
         while (i < bones.size) {
             val a = bones[i]
@@ -450,16 +459,12 @@ class HudView(ctx: Context) : View(ctx) {
             canvas.drawLine(sx(a), sy(a), sx(b), sy(b), paint)
             i += 2
         }
+        paint.strokeCap = Paint.Cap.BUTT
         paint.style = Paint.Style.FILL
-        for (k in 0 until 21) {
-            color(if (k == 8 || k == 4) white else col, (220 * strength).toInt())
-            canvas.drawCircle(sx(k), sy(k), (if (k == 8) 5f else 2.5f) * dp, paint)
+        for (j in 0 until 21) {
+            if (j == 8) continue
+            color(if (j == 4) white else col, (230 * strength).toInt())
+            canvas.drawCircle(sx(j), sy(j), 1.6f * dp, paint)
         }
-        // anel entre o polegar e o indicador: fecha junto com o polegar
-        val r = max(8 * dp, min(40 * dp, hypot(sx(4) - sx(6), sy(4) - sy(6)) / 2))
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.5f * dp
-        color(white, (120 * strength).toInt())
-        canvas.drawCircle((sx(4) + sx(6)) / 2, (sy(4) + sy(6)) / 2, r, paint)
     }
 }

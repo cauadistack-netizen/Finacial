@@ -274,14 +274,21 @@ class HoloOverlay:
         def mx(v): return (v - box[0]) / (box[2] - box[0]) * self.sw
         def my(v): return (v - box[1]) / (box[3] - box[1]) * self.sh
         col = MAGENTA if hud.touching else CYAN
-        for p, colr, w in ((hud.hand2, VIOLET, 2), (hud.hand, col, 3)):
-            if not p:
-                continue
+        # mãozinha do tamanho de um cursor, com a ponta do indicador no mouse
+        def small_hand(p, ax, ay, colr):
+            hx, hy = (p[8][0] - p[0][0]) * 1.33, p[8][1] - p[0][1]
+            k = 70 / max(math.hypot(hx, hy), 1e-3)
+            def px(i): return ax + (p[i][0] - p[8][0]) * 1.33 * k
+            def py(i): return ay + (p[i][1] - p[8][1]) * k
             for a, b in HAND_LINKS:
-                c.create_line(mx(p[a][0]), my(p[a][1]), mx(p[b][0]), my(p[b][1]), fill=colr, width=w)
-            for i, (x, y) in enumerate(p):
-                r = 6 if i == 8 else 3
-                c.create_oval(mx(x) - r, my(y) - r, mx(x) + r, my(y) + r, fill=WHITE if i in (4, 8) else colr, outline="")
+                c.create_line(px(a), py(a), px(b), py(b), fill=colr, width=2, capstyle="round")
+            for i in range(21):
+                if i != 8:
+                    c.create_oval(px(i) - 2, py(i) - 2, px(i) + 2, py(i) + 2, fill=WHITE if i == 4 else colr, outline="")
+        if hud.hand2:
+            small_hand(hud.hand2, mx(hud.hand2[8][0]), my(hud.hand2[8][1]), VIOLET)
+        if hud.hand:
+            small_hand(hud.hand, hud.x * self.sw, hud.y * self.sh, col)
         if hud.zoom and hud.hand and hud.hand2:
             a, b = hud.hand[8], hud.hand2[8]
             c.create_line(mx(a[0]), my(a[1]), mx(b[0]), my(b[1]), fill=MAGENTA, width=4)

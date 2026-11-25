@@ -55,6 +55,10 @@ object Prefs {
     fun setReach(c: Context, v: Float) = sp(c).edit().putFloat("reach", v).apply()
 
 
+    /** Tocar com a pinça (polegar na ponta do indicador) em vez de dobrar o dedo. */
+    fun pinchMode(c: Context): Boolean = sp(c).getBoolean("pinch2", false)
+    fun setPinchMode(c: Context, v: Boolean) = sp(c).edit().putBoolean("pinch2", v).apply()
+
     fun gpu(c: Context): Boolean = sp(c).getBoolean("gpu", false)
     fun setGpu(c: Context, v: Boolean) = sp(c).edit().putBoolean("gpu", v).apply()
 }

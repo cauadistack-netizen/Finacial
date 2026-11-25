@@ -27,8 +27,9 @@ class Fake:
     def menu_shown(self, o): pass
 
 
-def hand(tx, ty, closed=False, index_up=True, palm=False):
-    """Mão em L; ponta do indicador em (tx, ty); closed = polegar fechado no indicador."""
+def hand(tx, ty, closed=False, index_up=True, palm=False, bend=None):
+    """Mão apontando; ponta do indicador esticado em (tx, ty); closed = dedo dobrado "tocando"."""
+    bend = (1.0 if closed else 0.0) if bend is None else bend
     u = 0.1
     wx, wy = tx + 0.3 * u, ty - 0.12 + 1.81 * u
     p = [(0.0, 0.0)] * 21
@@ -38,14 +39,15 @@ def hand(tx, ty, closed=False, index_up=True, palm=False):
         b = 5 + f * 4
         s(b, mx, my)
         if (f == 0 and index_up) or palm:
-            s(b + 1, mx, my - 0.4); s(b + 2, mx, my - 0.65); s(b + 3, mx, my - 0.85)
+            k = 1 - 0.45 * bend if (f == 0 and not palm) else 1
+            s(b + 1, mx, my - 0.4 * k); s(b + 2, mx, my - 0.65 * k); s(b + 3, mx, my - 0.85 * k)
         else:
             s(b + 1, mx, my - 0.3); s(b + 2, mx, my - 0.15); s(b + 3, mx, my + 0.1)
     s(1, -0.35, 0.5); s(2, -0.6, 0.35)
-    if closed:
-        s(3, -0.5, 0.0); s(4, -0.42, -0.35)
-    else:
+    if palm:
         s(3, -0.8, 0.15); s(4, -1.0, 0.0)
+    else:
+        s(3, -0.55, 0.1); s(4, -0.5, -0.1)
     return p
 
 
@@ -53,13 +55,17 @@ class T(unittest.TestCase):
     def setUp(self):
         self.t = 1000
 
-    def feed(self, e, ms, tx=0.5, ty=0.45, to_x=None, to_y=None, closed=False, index_up=True, palm=False):
+    def feed(self, e, ms, tx=0.5, ty=0.45, to_x=None, to_y=None, closed=False, index_up=True, palm=False,
+             bend=None, to_bend=None):
         to_x = tx if to_x is None else to_x
         to_y = ty if to_y is None else to_y
+        bend = (1.0 if closed else 0.0) if bend is None else bend
+        to_bend = bend if to_bend is None else to_bend
         start = self.t
         while self.t - start < ms:
             k = (self.t - start) / ms
-            e.on_hand(hand(tx + (to_x - tx) * k, ty + (to_y - ty) * k, closed, index_up, palm), 1.0, self.t)
+            e.on_hand(hand(tx + (to_x - tx) * k, ty + (to_y - ty) * k, closed, index_up, palm,
+                           bend + (to_bend - bend) * k), 1.0, self.t)
             self.t += 33
 
     def close(self, e, tx=0.5, ty=0.45, hold=150):
@@ -177,6 +183,18 @@ class T(unittest.TestCase):
         self.feed(e, 33, ty=0.38)                                # 1 quadro de polegar "aberto"
         self.feed(e, 300, ty=0.38, to_y=0.3, closed=True); self.feed(e, 300, ty=0.3)
         self.assertEqual(o.log, ["dragStart", "dragMove", "dragEnd"])
+
+    def test_finger_tap_rules(self):
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 600); self.feed(e, 1500, bend=0.0, to_bend=1.0); self.feed(e, 1500, bend=1.0, to_bend=0.0)
+        self.assertEqual(o.log, [])                 # dobrar devagar (girar a mão) não toca
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 600); self.feed(e, 600, closed=True, index_up=False); self.feed(e, 600)
+        self.assertEqual(o.log, [])                 # fechar em punho não toca
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 800, 0.62, 0.3); x, y = o.last
+        self.feed(e, 300, 0.62, 0.3, closed=True)
+        self.assertLess(math.hypot(o.last[0] - x, o.last[1] - y), 0.015)  # dobrar não mexe o mouse
 
     def test_noise(self):
         rnd = random.Random(7)
