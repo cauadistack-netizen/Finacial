@@ -292,7 +292,7 @@ class App:
 
         from pc_output import PcOutput
         self.output = PcOutput(self.sw, self.sh)
-        self.cfg = Config(screen_hw=self.sh / self.sw, tremor=True)
+        self.cfg = Config(screen_hw=self.sh / self.sw, tremor=True, pinch_mode=True)
         self.engine = Engine(self.output, self.cfg, self.on_hud)
 
         self._build()
@@ -344,8 +344,8 @@ class App:
         self.tremor = tk.BooleanVar(value=True)
         ttk.Checkbutton(card, text="Estabilizar tremor (tremor essencial)", variable=self.tremor,
                         command=self._apply).pack(anchor="w", pady=(6, 0))
-        self.pinch = tk.BooleanVar(value=False)
-        ttk.Checkbutton(card, text="Tocar com a pinça (em vez de dobrar o dedo)", variable=self.pinch,
+        self.pinch = tk.BooleanVar(value=True)
+        ttk.Checkbutton(card, text="Tocar com a pinça (desligado = dobrar o dedo)", variable=self.pinch,
                         command=self._apply).pack(anchor="w", pady=(6, 0))
         row = ttk.Frame(card, style="Card.TFrame")
         row.pack(anchor="w", pady=(8, 0))
@@ -379,13 +379,13 @@ class App:
         ttk.Label(help_, justify="left", wraplength=360, text=(
             "É como uma tela de toque no ar:\n"
             "☝️ APONTE COM O INDICADOR = o mouse fica na ponta do dedo\n"
-            "👆 DOBRE O DEDO RAPIDINHO (como tocar na tela) = clique\n"
-            "    (manter dobrado = clique direito · dobrado e mover = arrastar)\n"
+            "🤏 PINÇA (polegar na ponta do indicador): apertadinha = clique\n"
+            "    (apertar e segurar = clique direito · apertar e mover = arrastar)\n"
             "⚡ Dedo RÁPIDO para cima/baixo = rolar a página\n"
             "🖐 MÃO ABERTA parada = menu de comandos (navegador, YouTube, print, volume…)\n"
-            "🙌 DUAS MÃOS: dobre os dois dedos e afaste/aproxime = zoom\n"
+            "🙌 DUAS MÃOS: pinça com as duas e afaste/aproxime = zoom\n"
             "⌨ Botão ⌨ na direita (ou no menu) = teclado holográfico\n"
-            "BORDAS (dobre o dedo na borda e deslize): de baixo = área de trabalho,\n"
+            "BORDAS (pinça na borda e deslize): de baixo = área de trabalho,\n"
             "    embaixo de lado = trocar janela, da esquerda = voltar, de cima = notificações"
         )).pack(anchor="w")
 

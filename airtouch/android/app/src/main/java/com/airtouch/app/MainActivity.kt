@@ -303,7 +303,7 @@ class MainActivity : Activity() {
             Prefs.setReach(this, it)
         })
         c4.addView(Switch(this).apply {
-            text = "Tocar com a pinça (polegar na ponta do indicador) em vez de dobrar o dedo"
+            text = "Tocar com a PINÇA (polegar na ponta do indicador). Desligado = tocar dobrando o dedo"
             setTextColor(Color.WHITE)
             isChecked = Prefs.pinchMode(this@MainActivity)
             setOnCheckedChangeListener { _: CompoundButton, v: Boolean ->
@@ -327,23 +327,22 @@ class MainActivity : Activity() {
                     "enquanto a mão só treme. Movimentos de verdade passam normalmente.\n\n" +
                 "É como uma tela de toque no ar:\n\n" +
                     "☝️ APONTE COM O INDICADOR = o cursor fica na ponta do dedo\n\n" +
-                    "👆 DOBRE O DEDO RAPIDINHO, como se tocasse na tela = toque\n" +
-                    "     • dobrar e esticar = toque\n" +
-                    "     • dobrar e manter PARADO = toque longo (o dedo virtual não treme)\n" +
-                    "     • dobrar e mover a mão = arrastar / rolar (a tela anda quase o dobro)\n" +
+                    "🤏 PINÇA = encostar o polegar na ponta do indicador\n" +
+                    "     • juntar e soltar = toque\n" +
+                    "     • juntar e manter PARADO = toque longo (o dedo virtual não treme)\n" +
+                    "     • juntar e mover a mão = arrastar / rolar (a tela anda quase o dobro)\n" +
                     "     • segurar e depois mover = toque longo e arrastar (ex.: mover um ícone)\n" +
-                    "     Funciona igual ao seu dedo na tela: quem decide é o próprio Android.\n" +
-                    "     O anel do cursor enche conforme o dedo dobra. Fechar a mão em punho cancela.\n" +
-                    "     (Prefere pinça? Ligue a opção nos ajustes.)\n\n" +
+                    "     Juntar os dedos não tira o cursor do lugar. O anel enche conforme os dedos se aproximam.\n" +
+                    "     (Prefere dobrar o dedo? Desligue a pinça nos ajustes.)\n\n" +
                     "⚡ DEDO RÁPIDO para cima = próximo (feed, reels) · para baixo = anterior\n\n" +
                     "🖐 MÃO ABERTA parada (meio segundo) = MENU EM RODA\n" +
                     "     APPS ▸ (câmera, YouTube, Instagram, WhatsApp, TikTok, Spotify, navegador, galeria, ajustes)\n" +
                     "     MÍDIA ▸ (tocar/pausar, próxima, anterior, volume, mudo)\n" +
                     "     SISTEMA ▸ (lanterna, Wi-Fi, notificações, central, recentes, bloquear)\n" +
                     "     + curtir ❤, print e tocar/pausar direto.\n" +
-                    "     Leve o cursor até o item e toque (dobre o dedo). O meio da roda volta. Mão aberta de novo fecha.\n\n" +
-                    "🙌 DUAS MÃOS em L: feche os dois polegares e afaste = zoom (aproxime = diminuir)\n\n" +
-                    "NAVEGAÇÃO IGUAL AO SEU CELULAR (dobre o dedo na borda e deslize):\n" +
+                    "     Leve o cursor até o item e faça a pinça. O meio da roda volta. Mão aberta de novo fecha.\n\n" +
+                    "🙌 DUAS MÃOS: faça a pinça com as duas e afaste = zoom (aproxime = diminuir)\n\n" +
+                    "NAVEGAÇÃO IGUAL AO SEU CELULAR (faça a pinça na borda e deslize):\n" +
                     "     • de baixo para cima = início (segurar = apps recentes)\n" +
                     "     • embaixo, para o lado = trocar de app\n" +
                     "     • da esquerda ou direita para dentro = voltar\n" +

@@ -1,4 +1,4 @@
-# AirTouch 10.3
+# AirTouch 11.0
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -42,45 +42,18 @@ Para mexer em tudo com um cursor, ligue o **Modo cursor** nos ajustes. Ele está
 
 ## Modo cursor (tela de toque no ar)
 
-É como uma tela de toque invisível no ar:
-
 - ☝️ **Aponte com o indicador:** o cursor fica na ponta do dedo.
-- 👆 **Dobre o dedo rapidinho, como se tocasse na tela:**
-  - dobrar e esticar = toque / clique
-  - dobrar e manter **parado** = toque longo / clique direito
-  - dobrar e mover a mão = arrastar (no celular, é assim que se rola a tela; a tela anda quase o dobro da mão)
+- 🤏 **Pinça** (encostar o polegar na ponta do indicador):
+  - **apertadinha** = toque / clique
+  - **apertar e segurar parado** = toque longo / clique direito
+  - **apertar e mover a mão** = arrastar / rolar (a tela anda quase o dobro da mão)
   - no celular: segurar e depois mover = toque longo e arrastar, por exemplo para mover um ícone
-- **No celular é um toque de verdade.** O dedo virtual encosta, segue a mão e sai, e quem decide entre toque, toque longo e arrastar é o próprio Android. Enquanto a mão só treme, o dedo virtual fica parado no lugar.
-- O cursor **não pula** quando o dedo dobra: ele usa a junta da base do dedo e o tamanho do dedo esticado.
-- Não toca sem querer: a IA mede o **ângulo real do dedo em 3D**. Abaixar, inclinar ou girar a mão não muda esse ângulo, só dobrar o dedo de verdade. Dobra lenta não conta, e fechar a mão em punho cancela.
-- O anel do cursor enche conforme o dedo dobra.
-- Prefere pinça (polegar na ponta do indicador)? Ligue a opção nos ajustes.
+- **Juntar os dedos não tira o cursor do lugar.** O cursor fica preso na junta da base do indicador mais a distância até a ponta, medida com os dedos abertos.
+- **A pinça é medida em 3D, em centímetros:** junta abaixo de 2,5 cm e solta acima de 4 cm. Inclinar ou girar a mão não muda isso, e o punho não conta. O anel do cursor enche conforme os dedos se aproximam.
+- Prefere tocar dobrando o dedo? Desligue a pinça nos ajustes.
 - ⚡ **Dedo rápido para cima = próximo** (feed, reels). **Rápido para baixo = anterior.**
 
-### Comandos prontos (mão aberta)
-
-Mostre a **mão aberta parada por meio segundo**: abre um menu em roda. Leve o cursor até o item e toque (dobre o dedo). Os itens com ▸ abrem outra roda, e o meio da roda volta. Mão aberta de novo fecha o menu.
-
-**Celular**
-- **📱 APPS ▸** Câmera, YouTube, Instagram, WhatsApp, TikTok, Spotify, Navegador, Galeria, Ajustes
-- **🎶 MÍDIA ▸** Tocar/pausar, Próxima, Anterior, Volume +, Volume −, Mudo
-- **⚙ SISTEMA ▸** Lanterna, Wi-Fi, Notificações, Central de controle, Recentes, Bloquear tela
-- Direto na roda principal: ❤ Curtir (toque duplo), ✂ Print, ⏯ Tocar/pausar
-
-**PC:** ⌨ Teclado, 🌐 Navegador, ▶ YouTube, 📁 Arquivos, ✂ Print, ⏯ Tocar/pausar, 🔊/🔉 Volume
-
-### Duas mãos
-
-- 🙌 **Zoom:** aponte com as duas mãos e dobre os dois indicadores. Afastar amplia, aproximar diminui. No celular é a pinça de dois dedos; no PC é Ctrl + rodinha.
-- ⌨ **Teclado holográfico (PC):** pelo botão ⌨ na direita ou pelo menu. Toque nas teclas no ar. Ele digita no programa que estiver aberto, sem tirar o foco. ⇧ deixa a próxima letra maiúscula, e ✕ fecha o teclado.
-
-### Visual sci-fi
-
-Mão holográfica na tela, cursor com mira, bordas que acendem, menu em roda, feixe de zoom e "AIRTOUCH ONLINE" ao ligar. O celular vibra a cada toque. No Windows, a mão holográfica aparece por cima de tudo sem atrapalhar os cliques.
-
-![Celular](docs/celular-hud.png)
-
-**Navegação igual à do seu celular (gestos do HyperOS):** dobre o dedo **na borda** e deslize. A borda acende em verde quando o cursor chega nela.
+**Navegação igual à do seu celular (gestos do HyperOS):** faça a pinça **na borda** e deslize. A borda acende em verde quando o cursor chega nela.
 
 | No ar | Celular | PC |
 |---|---|---|
@@ -117,6 +90,13 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 11.0
+
+- A pinça é o jeito padrão de tocar: apertadinha = toque, apertar e mover = arrastar.
+- Ela é medida em 3D (centímetros reais entre o polegar e a ponta do indicador).
+- Juntar os dedos não tira mais o cursor do lugar.
+- Funciona junto com o estabilizador de tremor.
 
 ## O que mudou na 10.3
 

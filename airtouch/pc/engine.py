@@ -195,9 +195,17 @@ def bend_of(w):
     return math.degrees(math.acos(c))
 
 
+def pinch_cm_of(w):
+    """Distância real entre a ponta do polegar e a ponta do indicador, em cm (3D)."""
+    if not w or len(w) < 21:
+        return None
+    return math.sqrt(sum((w[4][k] - w[8][k]) ** 2 for k in range(3))) * 100
+
+
 class HandInfo:
     def __init__(self, p, aspect, world=None):
         self.bend = bend_of(world)
+        self.pinch_cm = pinch_cm_of(world)
         def X(i): return p[i][0] * aspect
         def Y(i): return p[i][1]
         def d(a, b): return math.hypot(X(a) - X(b), Y(a) - Y(b))
@@ -235,11 +243,30 @@ class Presser:
         self.flex = 1.0
         self.bend = None
         self.bend_hist = []
+        self.pinch = None
+        self.pinch_hist = []
+        self.last_pressed = False
+        self.off = None  # ponta do indicador − junta da base, medido com a pinça ABERTA
         self.last_bent = -10_000  # o deslize rápido não vale logo depois do dedo dobrar
 
     def update(self, h, now, pressed):
+        self.last_pressed = pressed
         if self.cfg.pinch_mode:
             self.flex = 1.0
+            if h.pinch_cm is not None:
+                # pinça em 3D (cm): junta < 2,5 cm, solta > 4 cm; punho não conta
+                if self.cfg.tremor:
+                    self.pinch_hist = (self.pinch_hist + [h.pinch_cm])[-5:]
+                    self.pinch = sorted(self.pinch_hist)[len(self.pinch_hist) // 2]
+                else:
+                    self.pinch = h.pinch_cm
+                need = 3 if self.cfg.tremor else 2
+                not_fist = h.bend is None or h.bend < 100
+                if not pressed:
+                    self.down_n = self.down_n + 1 if (self.pinch < 2.5 and not_fist) else 0
+                    return self.down_n >= need
+                self.up_n = self.up_n + 1 if self.pinch > 4.0 else 0
+                return self.up_n < need
             if not pressed:
                 self.down_n = self.down_n + 1 if (h.tip_ratio < 0.30 and h.tip_out > 1.05) else 0
                 return self.down_n >= 2
@@ -282,13 +309,23 @@ class Presser:
 
     def progress(self):
         if self.cfg.pinch_mode:
-            return 0.0
+            return 0.0 if self.pinch is None else min(max((6 - self.pinch) / 3.5, 0), 1)
         if self.bend is not None:
             return min(max((self.bend - 25) / 30, 0), 1)
         return min(max((1 - self.flex) / 0.28, 0), 1)
 
     def point(self, h):
-        if self.cfg.pinch_mode or self.base_len is None:
+        if self.cfg.pinch_mode:
+            # cursor preso na junta da base do indicador + distância até a ponta medida com a pinça aberta:
+            # juntar os dedos não tira o mouse do lugar
+            mx, my = h.mcp[0] / h.aspect, h.mcp[1]
+            closing = self.last_pressed or (self.pinch is not None and self.pinch < 4.5)
+            if self.off is None or not closing:
+                ox, oy = h.tip_x - mx, h.tip_y - my
+                self.off = (ox, oy) if self.off is None else (self.off[0] + (ox - self.off[0]) * 0.35,
+                                                              self.off[1] + (oy - self.off[1]) * 0.35)
+            return mx + self.off[0], my + self.off[1]
+        if self.base_len is None:
             return h.tip_x, h.tip_y
         return (h.mcp[0] + h.dir[0] * self.base_len) / h.aspect, h.mcp[1] + h.dir[1] * self.base_len
 

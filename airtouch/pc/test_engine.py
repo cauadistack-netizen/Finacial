@@ -242,6 +242,24 @@ class T(unittest.TestCase):
         self.assertEqual(log_on, [])               # dedo vibrando não toca sozinho
         self.assertLess(s_on * 4, s_off)           # cursor bem mais parado com o estabilizador
 
+    def test_pinch_3d(self):
+        def w(pc):
+            ww = list(world(0.4 * pc))
+            d = 0.08 - 0.072 * pc
+            ww[4] = (ww[8][0] - d, ww[8][1], ww[8][2])
+            return ww
+        o = Fake(); e = Engine(o, Config(reach=2 / 3, screen_hw=0.56, pinch_mode=True))
+        def feed(ms, pc):
+            start = self.t
+            while self.t - start < ms:
+                e.on_hand(hand(0.5, 0.45), 1.0, self.t, w(pc)); self.t += 33
+        feed(900, 0); x = o.last[0]
+        feed(150, 1); feed(500, 0)
+        self.assertEqual(o.log, ["tap"])                # apertadinha = clique
+        self.assertLess(abs(o.tap_at[0] - x), 0.02)
+        feed(3000, 0.55)                                 # dedos perto sem encostar
+        self.assertEqual(o.log, ["tap"])
+
     def test_noise(self):
         rnd = random.Random(7)
         o = Fake(); e = self.eng(o)

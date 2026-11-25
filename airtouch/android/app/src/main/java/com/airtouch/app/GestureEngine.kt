@@ -104,7 +104,8 @@ class GestureEngine(
         val tipOut: Float,                   // ponta longe do pulso (no punho fica perto)
         val tipRatio: Float,                 // polegar→ponta do indicador (pinça)
         val aspect: Float,
-        val bend: Float                      // dobra REAL do indicador em graus (3D), NaN se não tiver 3D
+        val bend: Float,                     // dobra REAL do indicador em graus (3D), NaN se não tiver 3D
+        val pinchCm: Float                   // distância REAL polegar→ponta do indicador em cm (3D), NaN se não tiver
     )
 
     /**
@@ -122,11 +123,29 @@ class GestureEngine(
         var upN = 0
         var flex = 1f
 
-        fun reset() { baseRatio = Float.NaN; baseLen = Float.NaN; downN = 0; upN = 0; flex = 1f; bend = Float.NaN; bendMed.reset() }
+        fun reset() {
+            baseRatio = Float.NaN; baseLen = Float.NaN; downN = 0; upN = 0; flex = 1f; bend = Float.NaN; bendMed.reset()
+            pinch = Float.NaN; pinchMed.reset(); offX = Float.NaN; offY = Float.NaN; lastPressed = false
+        }
 
         fun update(h: HandInfo, now: Long, pressed: Boolean): Boolean {
+            lastPressed = pressed
             if (cfg.pinchMode) {
                 flex = 1f
+                if (!h.pinchCm.isNaN()) {
+                    // Pinça medida em 3D (cm): não muda quando você inclina ou gira a mão.
+                    // Junta abaixo de 2,5 cm, solta acima de 4 cm. Punho (dedo todo dobrado) não conta.
+                    pinch = if (cfg.tremor) pinchMed.add(h.pinchCm) else h.pinchCm
+                    val need = if (cfg.tremor) 3 else 2
+                    val notFist = h.bend.isNaN() || h.bend < 100f
+                    return if (!pressed) {
+                        downN = if (pinch < 2.5f && notFist) downN + 1 else 0
+                        downN >= need
+                    } else {
+                        upN = if (pinch > 4.0f) upN + 1 else 0
+                        upN < need
+                    }
+                }
                 return if (!pressed) {
                     downN = if (h.tipRatio < 0.30f && h.tipOut > 1.05f) downN + 1 else 0
                     downN >= 2
@@ -175,11 +194,17 @@ class GestureEngine(
         }
 
         private val bendMed = Median(5)
+        private val pinchMed = Median(5)
+        var pinch = Float.NaN
+        var lastPressed = false
+        private var offX = Float.NaN    // ponta do indicador − junta da base (na imagem), medido com a pinça ABERTA
+        private var offY = Float.NaN
         var bend = Float.NaN
         var lastBent = -10_000L   // última vez que o dedo estava dobrado (o deslize rápido não vale logo depois)
 
         /** Quanto falta para tocar (0..1), para o anel do cursor. */
         fun progress(): Float = when {
+            cfg.pinchMode && !pinch.isNaN() -> ((6f - pinch) / 3.5f).coerceIn(0f, 1f)  // anel enche ao aproximar os dedos
             cfg.pinchMode -> 0f
             !bend.isNaN() -> ((bend - 25f) / 30f).coerceIn(0f, 1f)
             else -> ((1f - flex) / 0.28f).coerceIn(0f, 1f)
@@ -187,7 +212,18 @@ class GestureEngine(
 
         /** Ponto do cursor na imagem (x normal, não em unidades de y). */
         fun point(h: HandInfo): FloatArray {
-            if (cfg.pinchMode || baseLen.isNaN()) return floatArrayOf(h.tipX, h.tipY)
+            if (cfg.pinchMode) {
+                // Pinça: o cursor fica preso na junta da base do indicador (quase não mexe ao juntar os dedos)
+                // + a distância até a ponta medida com a pinça ABERTA. Juntar os dedos não tira o cursor do lugar.
+                val mx = h.mcpX / h.aspect; val my = h.mcpY
+                val closing = lastPressed || (!pinch.isNaN() && pinch < 4.5f)
+                if (offX.isNaN() || !closing) {
+                    val ox = h.tipX - mx; val oy = h.tipY - my
+                    if (offX.isNaN()) { offX = ox; offY = oy } else { offX += (ox - offX) * 0.35f; offY += (oy - offY) * 0.35f }
+                }
+                return floatArrayOf(mx + offX, my + offY)
+            }
+            if (baseLen.isNaN()) return floatArrayOf(h.tipX, h.tipY)
             return floatArrayOf((h.mcpX + h.dirX * baseLen) / h.aspect, h.mcpY + h.dirY * baseLen)
         }
     }
@@ -291,6 +327,13 @@ class GestureEngine(
         frame(ok.map { hands[it] }, aspect, now, ok.map { worlds?.getOrNull(it)?.takeIf { w -> w.size >= 63 } })
     }
 
+    /** Distância real entre a ponta do polegar e a ponta do indicador, em centímetros (3D). */
+    private fun pinchCmOf(w: FloatArray?): Float {
+        if (w == null) return Float.NaN
+        val dx = w[4 * 3] - w[8 * 3]; val dy = w[4 * 3 + 1] - w[8 * 3 + 1]; val dz = w[4 * 3 + 2] - w[8 * 3 + 2]
+        return kotlin.math.sqrt(dx * dx + dy * dy + dz * dz) * 100f
+    }
+
     /** Ângulo entre a palma (pulso→base do indicador) e o indicador (base→ponta), em 3D. */
     private fun bendOf(w: FloatArray?): Float {
         if (w == null) return Float.NaN
@@ -370,7 +413,7 @@ class GestureEngine(
             p, 0.8f * p[16] + 0.2f * p[14], 0.8f * p[17] + 0.2f * p[15], thumb, pointing, palmOpen, size,
             (x(0) + x(5) + x(17)) / 3f, (y(0) + y(5) + y(17)) / 3f,
             x(5), y(5), (x(8) - x(5)) / len, (y(8) - y(5)) / len, len,
-            d(8, 0) / size, d(4, 8) / size, aspect, bendOf(world)
+            d(8, 0) / size, d(4, 8) / size, aspect, bendOf(world), pinchCmOf(world)
         )
     }
 
