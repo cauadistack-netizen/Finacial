@@ -60,9 +60,13 @@ object Prefs {
     fun pinchMode(c: Context): Boolean = sp(c).getBoolean("pinch2", false)
     fun setPinchMode(c: Context, v: Boolean) = sp(c).edit().putBoolean("pinch2", v).apply()
 
-    /** Controle remoto (gestos grandes, como o Spatial Touch) em vez de cursor. Padrão: ligado. */
-    fun remoteMode(c: Context): Boolean = sp(c).getBoolean("remote", true)
-    fun setRemoteMode(c: Context, v: Boolean) = sp(c).edit().putBoolean("remote", v).apply()
+    /** Controle remoto (gestos grandes, como o Spatial Touch) em vez de cursor. Padrão: cursor. */
+    fun remoteMode(c: Context): Boolean = sp(c).getBoolean("remote2", false)
+    fun setRemoteMode(c: Context, v: Boolean) = sp(c).edit().putBoolean("remote2", v).apply()
+
+    /** Estabilizador de tremor (tremor essencial). Vem ligado. */
+    fun tremor(c: Context): Boolean = sp(c).getBoolean("tremor", true)
+    fun setTremor(c: Context, v: Boolean) = sp(c).edit().putBoolean("tremor", v).apply()
 
     fun gpu(c: Context): Boolean = sp(c).getBoolean("gpu", false)
     fun setGpu(c: Context, v: Boolean) = sp(c).edit().putBoolean("gpu", v).apply()
@@ -162,5 +166,84 @@ class OneEuro(private val minCutoff: Float, private val beta: Float, private val
         xPrev = xHat
         dxPrev = dxHat
         return xHat
+    }
+}
+
+/**
+ * Estabilizador para TREMOR (ex.: tremor essencial).
+ *
+ * O tremor é uma vibração rápida (uns 4 a 12 vaivéns por segundo) por cima do movimento que você quer fazer,
+ * que é bem mais lento. Aqui:
+ *  1. mede o tamanho do seu tremor sozinho, o tempo todo (sem calibrar), pela "sobra" que não é movimento em linha;
+ *  2. tira a média de ~170 ms (um vaivém inteiro do tremor some na média);
+ *  3. passa por um filtro que NÃO acelera com a vibração (ele olha a velocidade já suavizada);
+ *  4. cursor "grudento": enquanto a mão só treme no lugar, o cursor fica parado.
+ */
+class TremorStabilizer {
+    private val win = ArrayDeque<FloatArray>() // t, x, y (sem filtro)
+    /** Tamanho estimado do tremor, em frações da tela. */
+    var amp = 0f
+        private set
+    private var sx = Float.NaN
+    private var sy = Float.NaN
+    private val fx = OneEuro(0.9f, 1.2f, 0.3f)
+    private val fy = OneEuro(0.9f, 1.2f, 0.3f)
+
+    fun reset() {
+        win.clear(); sx = Float.NaN; sy = Float.NaN; fx.reset(); fy.reset()
+    }
+
+    fun filter(x: Float, y: Float, t: Long): FloatArray {
+        win.addLast(floatArrayOf(t.toFloat(), x, y))
+        while (win.size > 2 && t - win.first()[0].toLong() > 450) win.removeFirst()
+
+        // 1) tremor = o quanto os pontos dos últimos ~300 ms fogem de uma linha reta (movimento intencional é ~reto)
+        val recent = win.filter { t - it[0].toLong() <= 300 }
+        if (recent.size >= 5) {
+            val t0 = recent[0][0]
+            val ts = recent.map { (it[0] - t0) / 1000f }
+            val mt = ts.average().toFloat()
+            fun resid(k: Int): Float {
+                val vs = recent.map { it[k] }
+                val mv = vs.average().toFloat()
+                var num = 0f; var den = 0f
+                for (i in ts.indices) { num += (ts[i] - mt) * (vs[i] - mv); den += (ts[i] - mt) * (ts[i] - mt) }
+                val slope = if (den > 1e-9f) num / den else 0f
+                var ss = 0f
+                for (i in ts.indices) { val r = vs[i] - (mv + slope * (ts[i] - mt)); ss += r * r }
+                return ss / ts.size
+            }
+            val rms = kotlin.math.sqrt(resid(1) + resid(2))
+            amp += (rms - amp) * 0.08f
+        }
+
+        // 2) média de ~170 ms
+        val avgWin = win.filter { t - it[0].toLong() <= 170 }
+        val ax = avgWin.map { it[1] }.average().toFloat()
+        val ay = avgWin.map { it[2] }.average().toFloat()
+
+        // 3) filtro que não acelera com a vibração
+        val ox = fx.filter(ax, t)
+        val oy = fy.filter(ay, t)
+
+        // 4) cursor grudento: só anda quando o alvo sai de um raio do tamanho do tremor
+        if (sx.isNaN()) { sx = ox; sy = oy }
+        val dz = (2.2f * amp).coerceIn(0.002f, 0.04f)
+        val d = kotlin.math.hypot(ox - sx, oy - sy)
+        if (d > dz) {
+            val k = (d - dz) / d
+            sx += (ox - sx) * k; sy += (oy - sy) * k
+        }
+        return floatArrayOf(sx, sy)
+    }
+}
+
+/** Mediana dos últimos valores (tira "picos" de uma leitura tremida). */
+class Median(private val n: Int) {
+    private val v = ArrayDeque<Float>()
+    fun reset() = v.clear()
+    fun add(x: Float): Float {
+        v.addLast(x); while (v.size > n) v.removeFirst()
+        val s = v.sorted(); return s[s.size / 2]
     }
 }

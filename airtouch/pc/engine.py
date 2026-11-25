@@ -51,6 +51,53 @@ class OneEuro:
         return self.x
 
 
+class TremorStabilizer:
+    """Estabilizador para tremor (ex.: tremor essencial). Igual ao do app Android:
+    mede o tremor sozinho (o que foge de uma linha reta em ~300 ms), tira a média de ~170 ms,
+    filtra sem acelerar com a vibração e deixa o cursor "grudento" enquanto a mão só treme."""
+
+    def __init__(self):
+        self.amp = 0.0
+        self.fx, self.fy = OneEuro(0.9, 1.2, 0.3), OneEuro(0.9, 1.2, 0.3)
+        self.reset()
+
+    def reset(self):
+        self.win = []
+        self.s = None
+        self.fx.reset(); self.fy.reset()
+
+    def filter(self, x, y, t):
+        self.win.append((t, x, y))
+        while len(self.win) > 2 and t - self.win[0][0] > 450:
+            self.win.pop(0)
+        recent = [w for w in self.win if t - w[0] <= 300]
+        if len(recent) >= 5:
+            t0 = recent[0][0]
+            ts = [(w[0] - t0) / 1000 for w in recent]
+            mt = sum(ts) / len(ts)
+            def resid(k):
+                vs = [w[k] for w in recent]
+                mv = sum(vs) / len(vs)
+                den = sum((a - mt) ** 2 for a in ts)
+                slope = sum((a - mt) * (v - mv) for a, v in zip(ts, vs)) / den if den > 1e-9 else 0
+                return sum((v - (mv + slope * (a - mt))) ** 2 for a, v in zip(ts, vs)) / len(ts)
+            rms = math.sqrt(resid(1) + resid(2))
+            self.amp += (rms - self.amp) * 0.08
+        avg = [w for w in self.win if t - w[0] <= 170]
+        ax = sum(w[1] for w in avg) / len(avg)
+        ay = sum(w[2] for w in avg) / len(avg)
+        ox, oy = self.fx.filter(ax, t), self.fy.filter(ay, t)
+        if self.s is None:
+            self.s = [ox, oy]
+        dz = min(max(2.2 * self.amp, 0.002), 0.04)
+        d = math.hypot(ox - self.s[0], oy - self.s[1])
+        if d > dz:
+            k = (d - dz) / d
+            self.s[0] += (ox - self.s[0]) * k
+            self.s[1] += (oy - self.s[1]) * k
+        return self.s[0], self.s[1]
+
+
 class DockItem:
     def __init__(self, x0, y0, x1, y1, action, icon, name):
         self.x0, self.y0, self.x1, self.y1 = x0, y0, x1, y1
@@ -116,8 +163,10 @@ EDGE_HINTS = {"bottom": "↑ SUBA = ÁREA DE TRABALHO", "left": "DESLIZE PARA DE
 
 
 class Config:
-    def __init__(self, reach=1.0, screen_hw=9 / 16, dock=None, right_edge_back=False, menu=None, pinch_mode=False):
+    def __init__(self, reach=1.0, screen_hw=9 / 16, dock=None, right_edge_back=False, menu=None, pinch_mode=False,
+                 tremor=False):
         self.reach, self.screen_hw = reach, screen_hw
+        self.tremor = tremor  # estabilizar tremor (tremor essencial); no programa vem ligado
         self.pinch_mode = pinch_mode  # tocar com a pinça em vez de dobrar o dedo
         self.right_edge_back = right_edge_back  # no PC a borda direita tem os botões
         self.dock = pc_dock() if dock is None else dock
@@ -185,6 +234,7 @@ class Presser:
         self.down_n = self.up_n = 0
         self.flex = 1.0
         self.bend = None
+        self.bend_hist = []
         self.last_bent = -10_000  # o deslize rápido não vale logo depois do dedo dobrar
 
     def update(self, h, now, pressed):
@@ -197,17 +247,24 @@ class Presser:
             return self.up_n < 2
         if h.bend is not None:
             # ângulo real em 3D: esticado < ~30°; toque = passa de 55° em menos de 0,4 s
-            self.bend = h.bend
+            if self.cfg.tremor:  # mediana dos últimos 5 quadros: o dedo vibrando não cruza o limite várias vezes
+                self.bend_hist = (self.bend_hist + [h.bend])[-5:]
+                self.bend = sorted(self.bend_hist)[len(self.bend_hist) // 2]
+            else:
+                self.bend = h.bend
             if self.bend > 45:
                 self.last_bent = now
             if self.bend < 32:
                 self.last_straight = now
                 self.base_len = h.len if self.base_len is None else self.base_len + (h.len - self.base_len) * 0.2
+            tr = self.cfg.tremor
+            press_at, release_at, need = (58, 36, 3) if tr else (55, 38, 2)
             if not pressed:
-                self.down_n = self.down_n + 1 if (self.bend > 55 and now - self.last_straight < 400) else 0
-                return self.down_n >= 2
-            self.up_n = self.up_n + 1 if self.bend < 38 else 0
-            return self.up_n < 2
+                ok = self.bend > press_at and now - self.last_straight < (500 if tr else 400)
+                self.down_n = self.down_n + 1 if ok else 0
+                return self.down_n >= need
+            self.up_n = self.up_n + 1 if self.bend < release_at else 0
+            return self.up_n < need
         r = h.len / h.size
         if self.base_ratio is None:
             self.base_ratio = r
@@ -244,6 +301,7 @@ class Engine:
         self.cur = [0.5, 0.5]
         self.hist = []
         self.fx, self.fy = OneEuro(1.0, 3.0), OneEuro(1.0, 3.0)
+        self.stab = TremorStabilizer()
         self.last_t = 0
         self.hand_since = 0
         self.last_tip = None
@@ -367,7 +425,7 @@ class Engine:
             self.raw_hist = []
             self.palm_since = 0
             self.last_tip = None
-            self.fx.reset(); self.fy.reset()
+            self.fx.reset(); self.fy.reset(); self.stab.reset()
             self._hud(False, status="MOSTRE O INDICADOR PARA A CÂMERA")
             return
         if self.hand_since == 0:
@@ -393,8 +451,12 @@ class Engine:
         ptx, pty = self.presser.point(prim)
         rx = min(max((ptx - b[0]) / (b[2] - b[0]), -0.05), 1.05)
         ry = min(max((pty - b[1]) / (b[3] - b[1]), -0.05), 1.05)
-        fx = min(max(self.fx.filter(rx, now), 0), 1)
-        fy = min(max(self.fy.filter(ry, now), 0), 1)
+        if self.cfg.tremor:
+            fx, fy = self.stab.filter(rx, ry, now)
+            fx, fy = min(max(fx, 0), 1), min(max(fy, 0), 1)
+        else:
+            fx = min(max(self.fx.filter(rx, now), 0), 1)
+            fy = min(max(self.fy.filter(ry, now), 0), 1)
         if now >= self.frozen_until and not self.zooming:
             self.cur = [fx, fy]
         self.hist.append((now, self.cur[0], self.cur[1]))
@@ -472,6 +534,10 @@ class Engine:
             self.touching = True
             best = min(self.hist, key=lambda h: abs(h[0] - (now - 120)), default=None)
             self.anchor = [best[1], best[2]] if best else list(self.cur)
+            if self.cfg.tremor:  # o clique cai na MÉDIA de onde o mouse esteve um pouco antes
+                w = [h for h in self.hist if 100 <= now - h[0] <= 450]
+                if w:
+                    self.anchor = [sum(h[1] for h in w) / len(w), sum(h[2] for h in w) / len(w)]
             self.cur = list(self.anchor)
             self.frozen_until = now + 180
             self.touch_start = now
@@ -503,7 +569,8 @@ class Engine:
                     progress = min((now - self.edge_moved_at) / 450, 1.0)
             elif not self.dragging and not self.long_fired:
                 # fora da área de tolerância por 2 quadros seguidos = arrastar de verdade (tremida não conta)
-                far = self._dist(self.cur[0] - self.anchor[0], self.cur[1] - self.anchor[1]) > 0.05
+                slop = max(0.05, 3.5 * self.stab.amp) if self.cfg.tremor else 0.05  # cresce com o tremor
+                far = self._dist(self.cur[0] - self.anchor[0], self.cur[1] - self.anchor[1]) > slop
                 self.slop_n = self.slop_n + 1 if far else 0
                 if self.slop_n >= 2:
                     if self.edge:

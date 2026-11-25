@@ -1,4 +1,4 @@
-# AirTouch 10.0
+# AirTouch 10.1
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -8,7 +8,21 @@ Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com
 | `pc/` | Código do programa do PC (o `AirTouch.exe` fica em Releases) |
 | `android/` | Código do app Android |
 
-## Controle remoto (padrão no celular)
+## Estabilizador de tremor (ligado por padrão)
+
+Feito para quem tem **tremor essencial** (ou qualquer tremor):
+
+- **Mede o tremor sozinho, o tempo todo,** sem precisar calibrar. Ele separa a vibração rápida (4 a 12 vaivéns por segundo) do movimento que você quer fazer.
+- **Cursor "grudento":** enquanto a mão só treme, o cursor fica parado. Movimentos de verdade passam normalmente.
+- **Toques:** a dobra do dedo é suavizada (mediana de 5 quadros), com uma margem maior entre tocar e soltar. O dedo vibrando não toca sozinho.
+- **O toque cai na média** de onde o cursor estava um pouco antes, não num ponto só.
+- **Tolerância para arrastar** cresce com o tamanho do seu tremor. Segurar parado vira toque longo, não arrasto.
+- **Itens do menu maiores.**
+- Liga e desliga nos ajustes, no celular e no PC.
+
+Num teste com tremor simulado (6 vaivéns por segundo, na mão e no dedo), o cursor ficou totalmente parado com o estabilizador. Toques, toque longo e arrastar continuaram funcionando.
+
+## Controle remoto (opção nos ajustes)
 
 Igual à ideia do Spatial Touch: **poucos gestos grandes, sem mirar nada**, de até uns 2 metros. Feito para vídeos e redes sociais (Reels, TikTok, Shorts, YouTube).
 
@@ -103,6 +117,11 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 10.1
+
+- Estabilizador de tremor (tremor essencial), ligado por padrão no celular e no PC.
+- O modo cursor, com todas as opções, voltou a ser o principal. O controle remoto fica nos ajustes.
 
 ## O que mudou na 10.0
 

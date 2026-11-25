@@ -225,6 +225,23 @@ class T(unittest.TestCase):
             e.on_hand(hand(0.5, 0.45, bend=1 - squash), 1.0, self.t, world(0.05)); self.t += 33
         self.assertEqual(o.log, [])
 
+    def test_tremor_stabilizer(self):
+        def run(tremor):
+            o = Fake(); e = Engine(o, Config(reach=2 / 3, screen_hw=0.56, tremor=tremor))
+            xs = []
+            for i in range(120):
+                ph = 2 * math.pi * 6 * self.t / 1000
+                p = hand(0.5 + 0.008 * math.sin(ph), 0.45 + 0.0056 * math.cos(ph * 1.07))
+                e.on_hand(p, 1.0, self.t, world(max(0.0, (8 + 12 * math.sin(ph * 0.93)) / 80)))
+                self.t += 33
+                if i > 30:
+                    xs.append(o.last[0])
+            return max(xs) - min(xs), o.log
+        s_on, log_on = run(True)
+        s_off, _ = run(False)
+        self.assertEqual(log_on, [])               # dedo vibrando não toca sozinho
+        self.assertLess(s_on * 4, s_off)           # cursor bem mais parado com o estabilizador
+
     def test_noise(self):
         rnd = random.Random(7)
         o = Fake(); e = self.eng(o)

@@ -53,7 +53,8 @@ class EngineConfig(
     @Volatile var rightEdgeBack: Boolean = true,  // no PC a borda direita tem os botões
     @Volatile var menu: List<MenuItem> = emptyList(),
     @Volatile var pinchMode: Boolean = false,      // tocar com a pinça em vez de dobrar o dedo
-    @Volatile var remoteMode: Boolean = false      // controle remoto: gestos grandes, sem cursor
+    @Volatile var remoteMode: Boolean = false,     // controle remoto: gestos grandes, sem cursor
+    @Volatile var tremor: Boolean = false          // estabilizar tremor (tremor essencial); no app vem ligado
 )
 
 /**
@@ -121,7 +122,7 @@ class GestureEngine(
         var upN = 0
         var flex = 1f
 
-        fun reset() { baseRatio = Float.NaN; baseLen = Float.NaN; downN = 0; upN = 0; flex = 1f; bend = Float.NaN }
+        fun reset() { baseRatio = Float.NaN; baseLen = Float.NaN; downN = 0; upN = 0; flex = 1f; bend = Float.NaN; bendMed.reset() }
 
         fun update(h: HandInfo, now: Long, pressed: Boolean): Boolean {
             if (cfg.pinchMode) {
@@ -137,18 +138,22 @@ class GestureEngine(
             if (!h.bend.isNaN()) {
                 // Ângulo real do dedo em 3D: não muda quando você abaixa, inclina ou gira a mão.
                 // Esticado fica abaixo de ~30°; um toque dobra para mais de 55° em menos de 0,4 s.
-                bend = h.bend
+                // com tremor: mediana dos últimos 5 quadros (o dedo vibrando não cruza o limite várias vezes)
+                bend = if (cfg.tremor) bendMed.add(h.bend) else h.bend
                 if (bend > 45f) lastBent = now
                 if (bend < 32f) {
                     lastStraight = now
                     baseLen = if (baseLen.isNaN()) h.len else baseLen + (h.len - baseLen) * 0.2f
                 }
+                val pressAt = if (cfg.tremor) 58f else 55f
+                val releaseAt = if (cfg.tremor) 36f else 38f
+                val need = if (cfg.tremor) 3 else 2
                 return if (!pressed) {
-                    downN = if (bend > 55f && now - lastStraight < 400) downN + 1 else 0
-                    downN >= 2
+                    downN = if (bend > pressAt && now - lastStraight < (if (cfg.tremor) 500 else 400)) downN + 1 else 0
+                    downN >= need
                 } else {
-                    upN = if (bend < 38f) upN + 1 else 0
-                    upN < 2
+                    upN = if (bend < releaseAt) upN + 1 else 0
+                    upN < need
                 }
             }
             val r = h.len / h.size
@@ -169,6 +174,7 @@ class GestureEngine(
             }
         }
 
+        private val bendMed = Median(5)
         var bend = Float.NaN
         var lastBent = -10_000L   // última vez que o dedo estava dobrado (o deslize rápido não vale logo depois)
 
@@ -194,6 +200,12 @@ class GestureEngine(
     private val hist = ArrayList<FloatArray>() // t, x, y
     private val fxF = OneEuro(1.0f, 3f)
     private val fyF = OneEuro(1.0f, 3f)
+    private val stab = TremorStabilizer()
+    /** Tamanho do tremor medido agora (frações da tela). */
+    val tremorAmp get() = stab.amp
+
+    /** Área de tolerância para virar arrasto: cresce com o tamanho do tremor. */
+    private fun slop() = if (cfg.tremor) max(0.05f, 3.5f * stab.amp) else 0.05f
     private var lastT = 0L
     private var handSince = 0L
     private var lastTipX = Float.NaN
@@ -337,7 +349,8 @@ class GestureEngine(
         val r = 0.34f
         return items.mapIndexed { i, it ->
             val a = -PI / 2 + 2 * PI * i / items.size
-            MenuSlot(it, 0.5f + (r * cos(a)).toFloat() * ux, 0.5f + (r * sin(a)).toFloat() * uy, 0.095f * ux, 0.095f * uy)
+            val rr = if (cfg.tremor) 0.108f else 0.095f   // com tremor, itens maiores
+            MenuSlot(it, 0.5f + (r * cos(a)).toFloat() * ux, 0.5f + (r * sin(a)).toFloat() * uy, rr * ux, rr * uy)
         }
     }
 
@@ -396,7 +409,7 @@ class GestureEngine(
             rawHist.clear()
             palmSince = 0L
             lastTipX = Float.NaN
-            fxF.reset(); fyF.reset()
+            fxF.reset(); fyF.reset(); stab.reset()
             hud(state(false, 0f, null, null, "MOSTRE O INDICADOR PARA A CÂMERA$pc"))
             return
         }
@@ -430,8 +443,15 @@ class GestureEngine(
         val pt = presser.point(prim)
         val rx = ((pt[0] - b[0]) / (b[2] - b[0])).coerceIn(-0.05f, 1.05f)
         val ry = ((pt[1] - b[1]) / (b[3] - b[1])).coerceIn(-0.05f, 1.05f)
-        val fx = fxF.filter(rx, now).coerceIn(0f, 1f)
-        val fy = fyF.filter(ry, now).coerceIn(0f, 1f)
+        val fx: Float
+        val fy: Float
+        if (cfg.tremor) {
+            val st = stab.filter(rx, ry, now)
+            fx = st[0].coerceIn(0f, 1f); fy = st[1].coerceIn(0f, 1f)
+        } else {
+            fx = fxF.filter(rx, now).coerceIn(0f, 1f)
+            fy = fyF.filter(ry, now).coerceIn(0f, 1f)
+        }
         if (now >= frozenUntil && !zooming) {
             curX = fx; curY = fy
         }
@@ -524,6 +544,13 @@ class GestureEngine(
             }
             anchorX = best?.get(1) ?: curX
             anchorY = best?.get(2) ?: curY
+            if (cfg.tremor) {
+                // com tremor: o toque cai na MÉDIA de onde o cursor esteve um pouco antes (não num ponto só)
+                val w = hist.filter { now - it[0].toLong() in 100..450 }
+                if (w.isNotEmpty()) {
+                    anchorX = w.map { it[1] }.average().toFloat(); anchorY = w.map { it[2] }.average().toFloat()
+                }
+            }
             curX = anchorX; curY = anchorY
             frozenUntil = now + 180
             touchStart = now
@@ -562,7 +589,7 @@ class GestureEngine(
                 progress = if (edgeAction == EdgeAction.HOME) ((now - edgeMovedAt) / 450f).coerceIn(0f, 1f) else 0f
             } else if (native) {
                 // fora da área de tolerância por 2 quadros seguidos = a mão quer arrastar de verdade
-                slopN = if (dist(curX - anchorX, curY - anchorY) > 0.05f) slopN + 1 else 0
+                slopN = if (dist(curX - anchorX, curY - anchorY) > slop()) slopN + 1 else 0
                 if (!nativeMoved && slopN >= 2) {
                     nativeMoved = true
                     exceedX = curX; exceedY = curY
@@ -588,7 +615,7 @@ class GestureEngine(
                     label = if (progress >= 1f) "TOQUE LONGO (pode arrastar)" else "SEGURE = TOQUE LONGO"
                 }
             } else if (!dragging && !longFired) {
-                slopN = if (dist(curX - anchorX, curY - anchorY) > 0.05f) slopN + 1 else 0
+                slopN = if (dist(curX - anchorX, curY - anchorY) > slop()) slopN + 1 else 0
                 if (slopN >= 2) {
                     if (edge != Edge.NONE) {
                         // começou na borda e deslizou: é gesto de navegação, não arrastar
@@ -632,13 +659,15 @@ class GestureEngine(
             sec != null -> "● DUAS MÃOS"
             else -> "● APONTANDO"
         }
-        hud(state(true, progress, label, prim.p, status + pc, sec?.p))
+        val steady = if (cfg.tremor && stab.amp > 0.004f) " · ESTABILIZANDO" else ""
+        hud(state(true, progress, label, prim.p, status + steady + pc, sec?.p))
     }
 
     // ==================================================================
     // CONTROLE REMOTO (como o Spatial Touch): gestos grandes, cada um faz uma ação pronta
     // ==================================================================
 
+    private val rTipMed = Median(5)
     private val rHist = ArrayList<FloatArray>()   // t, x, y do centro da palma (na imagem), tamanho da mão
     private var rLastSwipe = -10_000L
     private var rLastDir = 0
@@ -667,14 +696,15 @@ class GestureEngine(
         while (rHist.isNotEmpty() && now - rHist[0][0].toLong() > 320) rHist.removeAt(0)
 
         // ---- pinça (polegar na ponta do indicador)
-        val pinchNow = h.tipRatio < 0.32f && h.tipOut > 0.9f
+        val tr = if (cfg.tremor) rTipMed.add(h.tipRatio) else h.tipRatio
+        val pinchNow = tr < 0.32f && h.tipOut > 0.9f
         if (!rPinch) {
             rPinchN = if (pinchNow) rPinchN + 1 else 0
             if (rPinchN >= 2 && now - handSince > 300) {
                 rPinch = true; rPinchStart = now; rPinchY = uy; rVolSteps = 0
             }
         } else {
-            rOpenN = if (h.tipRatio > 0.48f) rOpenN + 1 else 0
+            rOpenN = if (tr > 0.48f) rOpenN + 1 else 0
             val held = now - rPinchStart
             if (held > 450) {
                 // pinça segurando: subir/descer a mão = volume (um passo a cada 0,6 mão)

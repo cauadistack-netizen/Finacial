@@ -182,6 +182,7 @@ class TrackingService : LifecycleService() {
         cfg.reach = Prefs.reach(this)
         cfg.pinchMode = Prefs.pinchMode(this)
         cfg.remoteMode = Prefs.remoteMode(this)
+        cfg.tremor = Prefs.tremor(this)
         updateScreenShape()
     }
 
