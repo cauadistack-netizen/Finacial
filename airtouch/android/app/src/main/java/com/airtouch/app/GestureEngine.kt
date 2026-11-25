@@ -105,7 +105,8 @@ class GestureEngine(
         val tipRatio: Float,                 // polegar→ponta do indicador (pinça)
         val aspect: Float,
         val bend: Float,                     // dobra REAL do indicador em graus (3D), NaN se não tiver 3D
-        val pinchCm: Float                   // distância REAL polegar→ponta do indicador em cm (3D), NaN se não tiver
+        val pinchCm: Float,                  // distância polegar→ponta em cm (3D) — NÃO usada na pinça (a IA erra a profundidade)
+        val thumbBase: Float                 // polegar→base do indicador ÷ palma (na pinça fica longe; no punho, perto)
     )
 
     /**
@@ -132,19 +133,19 @@ class GestureEngine(
             lastPressed = pressed
             if (cfg.pinchMode) {
                 flex = 1f
-                if (!h.pinchCm.isNaN()) {
-                    // Pinça medida em 3D (cm): não muda quando você inclina ou gira a mão.
-                    // Junta abaixo de 2,5 cm, solta acima de 4 cm. Punho (dedo todo dobrado) não conta.
-                    pinch = if (cfg.tremor) pinchMed.add(h.pinchCm) else h.pinchCm
-                    val need = if (cfg.tremor) 3 else 2
-                    val notFist = h.bend.isNaN() || h.bend < 100f
-                    return if (!pressed) {
-                        downN = if (pinch < 2.5f && notFist) downN + 1 else 0
-                        downN >= need
-                    } else {
-                        upN = if (pinch > 4.0f) upN + 1 else 0
-                        upN < need
-                    }
+                // Pinça medida NA IMAGEM, relativa ao tamanho da palma (funciona em qualquer ângulo).
+                // Medido em fotos reais giradas, inclinadas e de longe:
+                //   pinça: polegar→ponta 0,12–0,21 | polegar→base do indicador 0,40–0,70 | ponta→pulso 1,11–1,31
+                //   punho: polegar→ponta 0,16–0,23 | polegar→base 0,10–0,18           | ponta→pulso 0,92–0,95
+                //   outras poses: polegar→ponta ≥ 0,37
+                pinch = if (cfg.tremor) pinchMed.add(h.tipRatio) else h.tipRatio
+                val need = if (cfg.tremor) 3 else 2
+                return if (!pressed) {
+                    downN = if (isPinch(pinch, h.thumbBase, h.tipOut)) downN + 1 else 0
+                    downN >= need
+                } else {
+                    upN = if (pinch > PINCH_OPEN) upN + 1 else 0
+                    upN < need
                 }
                 return if (!pressed) {
                     downN = if (h.tipRatio < 0.30f && h.tipOut > 1.05f) downN + 1 else 0
@@ -204,7 +205,7 @@ class GestureEngine(
 
         /** Quanto falta para tocar (0..1), para o anel do cursor. */
         fun progress(): Float = when {
-            cfg.pinchMode && !pinch.isNaN() -> ((6f - pinch) / 3.5f).coerceIn(0f, 1f)  // anel enche ao aproximar os dedos
+            cfg.pinchMode && !pinch.isNaN() -> ((0.62f - pinch) / (0.62f - PINCH_CLOSE)).coerceIn(0f, 1f)  // anel enche ao aproximar os dedos
             cfg.pinchMode -> 0f
             !bend.isNaN() -> ((bend - 25f) / 30f).coerceIn(0f, 1f)
             else -> ((1f - flex) / 0.28f).coerceIn(0f, 1f)
@@ -216,7 +217,7 @@ class GestureEngine(
                 // Pinça: o cursor fica preso na junta da base do indicador (quase não mexe ao juntar os dedos)
                 // + a distância até a ponta medida com a pinça ABERTA. Juntar os dedos não tira o cursor do lugar.
                 val mx = h.mcpX / h.aspect; val my = h.mcpY
-                val closing = lastPressed || (!pinch.isNaN() && pinch < 4.5f)
+                val closing = lastPressed || (!pinch.isNaN() && pinch < 0.45f)
                 if (offX.isNaN() || !closing) {
                     val ox = h.tipX - mx; val oy = h.tipY - my
                     if (offX.isNaN()) { offX = ox; offY = oy } else { offX += (ox - offX) * 0.35f; offY += (oy - offY) * 0.35f }
@@ -413,7 +414,8 @@ class GestureEngine(
             p, 0.8f * p[16] + 0.2f * p[14], 0.8f * p[17] + 0.2f * p[15], thumb, pointing, palmOpen, size,
             (x(0) + x(5) + x(17)) / 3f, (y(0) + y(5) + y(17)) / 3f,
             x(5), y(5), (x(8) - x(5)) / len, (y(8) - y(5)) / len, len,
-            d(8, 0) / size, d(4, 8) / size, aspect, bendOf(world), pinchCmOf(world)
+            d(8, 0) / size, d(4, 8) / size, aspect, bendOf(world), pinchCmOf(world),
+            minOf(d(4, 5), d(4, 6)) / size
         )
     }
 
@@ -744,14 +746,14 @@ class GestureEngine(
 
         // ---- pinça (polegar na ponta do indicador)
         val tr = if (cfg.tremor) rTipMed.add(h.tipRatio) else h.tipRatio
-        val pinchNow = tr < 0.32f && h.tipOut > 0.9f
+        val pinchNow = isPinch(tr, h.thumbBase, h.tipOut)
         if (!rPinch) {
             rPinchN = if (pinchNow) rPinchN + 1 else 0
             if (rPinchN >= 2 && now - handSince > 300) {
                 rPinch = true; rPinchStart = now; rPinchY = uy; rVolSteps = 0
             }
         } else {
-            rOpenN = if (tr > 0.48f) rOpenN + 1 else 0
+            rOpenN = if (tr > PINCH_OPEN) rOpenN + 1 else 0
             val held = now - rPinchStart
             if (held > 450) {
                 // pinça segurando: subir/descer a mão = volume (um passo a cada 0,6 mão)
@@ -972,6 +974,20 @@ class GestureEngine(
     }
 
     companion object {
+        const val PINCH_CLOSE = 0.28f   // polegar→ponta do indicador ÷ palma: abaixo disso junta
+        const val PINCH_OPEN = 0.36f    // acima disso solta
+
+        /** Pinça: polegar na PONTA do indicador, longe da BASE dele, com o indicador para fora (não é punho). */
+        fun isPinch(tipRatio: Float, thumbBase: Float, tipOut: Float) =
+            tipRatio < PINCH_CLOSE && thumbBase > 0.28f && tipOut > 1.02f
+
+        /** Para testes: classifica uma mão (21 pontos x,y) como pinça ou não. */
+        fun pinchPose(p: FloatArray, aspect: Float): Boolean {
+            fun d(a: Int, b: Int) = hypot((p[a * 2] - p[b * 2]) * aspect, p[a * 2 + 1] - p[b * 2 + 1])
+            val s = max(d(0, 9), 0.02f)
+            return isPinch(d(4, 8) / s, minOf(d(4, 5), d(4, 6)) / s, d(8, 0) / s)
+        }
+
         /** Barra lateral do PC (direita da tela). Igual no programa do PC. */
         fun pcDock(): List<DockItem> = stack(
             0.962f, 0.998f, 0.075f,

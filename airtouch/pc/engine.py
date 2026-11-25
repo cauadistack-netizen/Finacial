@@ -202,6 +202,16 @@ def pinch_cm_of(w):
     return math.sqrt(sum((w[4][k] - w[8][k]) ** 2 for k in range(3))) * 100
 
 
+PINCH_CLOSE, PINCH_OPEN = 0.28, 0.36
+
+
+def is_pinch(tip_ratio, thumb_base, tip_out):
+    """Pinça medida na imagem (÷ palma), vale em qualquer ângulo. Medido em fotos reais:
+    pinça: polegar→ponta 0,12–0,21, polegar→base do indicador 0,40–0,70, ponta→pulso 1,11–1,31;
+    punho: 0,16–0,23 / 0,10–0,18 / 0,92–0,95; outras poses: polegar→ponta ≥ 0,37."""
+    return tip_ratio < PINCH_CLOSE and thumb_base > 0.28 and tip_out > 1.02
+
+
 class HandInfo:
     def __init__(self, p, aspect, world=None):
         self.bend = bend_of(world)
@@ -225,6 +235,7 @@ class HandInfo:
         self.dir = ((X(8) - X(5)) / self.len, (Y(8) - Y(5)) / self.len)
         self.tip_out = d(8, 0) / self.size                # ponta longe do pulso (no punho fica perto)
         self.tip_ratio = d(4, 8) / self.size              # pinça
+        self.thumb_base = min(d(4, 5), d(4, 6)) / self.size  # polegar→base do indicador (longe na pinça)
 
 
 class Presser:
@@ -253,20 +264,18 @@ class Presser:
         self.last_pressed = pressed
         if self.cfg.pinch_mode:
             self.flex = 1.0
-            if h.pinch_cm is not None:
-                # pinça em 3D (cm): junta < 2,5 cm, solta > 4 cm; punho não conta
-                if self.cfg.tremor:
-                    self.pinch_hist = (self.pinch_hist + [h.pinch_cm])[-5:]
-                    self.pinch = sorted(self.pinch_hist)[len(self.pinch_hist) // 2]
-                else:
-                    self.pinch = h.pinch_cm
-                need = 3 if self.cfg.tremor else 2
-                not_fist = h.bend is None or h.bend < 100
-                if not pressed:
-                    self.down_n = self.down_n + 1 if (self.pinch < 2.5 and not_fist) else 0
-                    return self.down_n >= need
-                self.up_n = self.up_n + 1 if self.pinch > 4.0 else 0
-                return self.up_n < need
+            # (a medida 3D da IA erra quando os dedos se encostam: usamos a da imagem, que vale em qualquer ângulo)
+            if self.cfg.tremor:
+                self.pinch_hist = (self.pinch_hist + [h.tip_ratio])[-5:]
+                self.pinch = sorted(self.pinch_hist)[len(self.pinch_hist) // 2]
+            else:
+                self.pinch = h.tip_ratio
+            need = 3 if self.cfg.tremor else 2
+            if not pressed:
+                self.down_n = self.down_n + 1 if is_pinch(self.pinch, h.thumb_base, h.tip_out) else 0
+                return self.down_n >= need
+            self.up_n = self.up_n + 1 if self.pinch > PINCH_OPEN else 0
+            return self.up_n < need
             if not pressed:
                 self.down_n = self.down_n + 1 if (h.tip_ratio < 0.30 and h.tip_out > 1.05) else 0
                 return self.down_n >= 2
@@ -309,7 +318,7 @@ class Presser:
 
     def progress(self):
         if self.cfg.pinch_mode:
-            return 0.0 if self.pinch is None else min(max((6 - self.pinch) / 3.5, 0), 1)
+            return 0.0 if self.pinch is None else min(max((0.62 - self.pinch) / (0.62 - PINCH_CLOSE), 0), 1)
         if self.bend is not None:
             return min(max((self.bend - 25) / 30, 0), 1)
         return min(max((1 - self.flex) / 0.28, 0), 1)
@@ -319,7 +328,7 @@ class Presser:
             # cursor preso na junta da base do indicador + distância até a ponta medida com a pinça aberta:
             # juntar os dedos não tira o mouse do lugar
             mx, my = h.mcp[0] / h.aspect, h.mcp[1]
-            closing = self.last_pressed or (self.pinch is not None and self.pinch < 4.5)
+            closing = self.last_pressed or (self.pinch is not None and self.pinch < 0.45)
             if self.off is None or not closing:
                 ox, oy = h.tip_x - mx, h.tip_y - my
                 self.off = (ox, oy) if self.off is None else (self.off[0] + (ox - self.off[0]) * 0.35,

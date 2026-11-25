@@ -1,4 +1,4 @@
-# AirTouch 11.0
+# AirTouch 11.1
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -49,7 +49,7 @@ Para mexer em tudo com um cursor, ligue o **Modo cursor** nos ajustes. Ele está
   - **apertar e mover a mão** = arrastar / rolar (a tela anda quase o dobro da mão)
   - no celular: segurar e depois mover = toque longo e arrastar, por exemplo para mover um ícone
 - **Juntar os dedos não tira o cursor do lugar.** O cursor fica preso na junta da base do indicador mais a distância até a ponta, medida com os dedos abertos.
-- **A pinça é medida em 3D, em centímetros:** junta abaixo de 2,5 cm e solta acima de 4 cm. Inclinar ou girar a mão não muda isso, e o punho não conta. O anel do cursor enche conforme os dedos se aproximam.
+- **Funciona em qualquer ângulo:** a pinça é medida na imagem, em relação ao tamanho da palma. O polegar precisa estar na **ponta** do indicador e longe da base dele, por isso o punho não conta. Em fotos reais (sinal de "OK" girado em 8 direções, inclinado, de lado e de longe), a pinça foi reconhecida em 22 de 22 casos, e nenhuma das 76 outras poses (punho, apontando, V, joinha, mão relaxada) foi confundida com ela. O anel do cursor enche conforme os dedos se aproximam.
 - Prefere tocar dobrando o dedo? Desligue a pinça nos ajustes.
 - ⚡ **Dedo rápido para cima = próximo** (feed, reels). **Rápido para baixo = anterior.**
 
@@ -90,6 +90,11 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 11.1
+
+- Corrigido: a pinça não funcionava. A medida 3D da IA erra quando os dedos se encostam: numa pinça real ela marcava de 3,3 a 6 cm, e eu exigia menos de 2,5 cm.
+- Agora a pinça é medida na imagem, em relação à palma. Funciona em qualquer ângulo, testado em fotos reais (22 de 22 pinças reconhecidas e 0 de 76 outras poses confundidas).
 
 ## O que mudou na 11.0
 

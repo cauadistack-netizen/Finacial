@@ -242,7 +242,22 @@ class T(unittest.TestCase):
         self.assertEqual(log_on, [])               # dedo vibrando não toca sozinho
         self.assertLess(s_on * 4, s_off)           # cursor bem mais parado com o estabilizador
 
-    def test_pinch_3d(self):
+    def test_pinch_real_photos_all_angles(self):
+        import json, os
+        from engine import is_pinch
+        path = os.path.join(os.path.dirname(__file__), "..", "android", "app", "src", "test", "resources", "real", "poses_reais.json")
+        poses = json.load(open(path))
+        def classify(o):
+            p, a = o["p"], o["aspect"]
+            d = lambda i, j: math.hypot((p[2*i] - p[2*j]) * a, p[2*i+1] - p[2*j+1])
+            s = d(0, 9)
+            return is_pinch(d(4, 8) / s, min(d(4, 5), d(4, 6)) / s, d(8, 0) / s)
+        misses = [o["variacao"] for o in poses if o["tipo"] == "pinca" and not classify(o)]
+        falses = [o["foto"] + " " + o["variacao"] for o in poses if o["tipo"] != "pinca" and classify(o)]
+        self.assertEqual(misses, [])
+        self.assertEqual(falses, [])
+
+    def test_pinch_squeeze(self):
         def w(pc):
             ww = list(world(0.4 * pc))
             d = 0.08 - 0.072 * pc
@@ -252,7 +267,10 @@ class T(unittest.TestCase):
         def feed(ms, pc):
             start = self.t
             while self.t - start < ms:
-                e.on_hand(hand(0.5, 0.45), 1.0, self.t, w(pc)); self.t += 33
+                p = list(hand(0.5, 0.45))
+                tip = p[8]
+                p[4] = (p[4][0] + (tip[0] - p[4][0]) * pc, p[4][1] + (tip[1] - p[4][1]) * pc)  # polegar vai até a ponta
+                e.on_hand(p, 1.0, self.t, w(pc)); self.t += 33
         feed(900, 0); x = o.last[0]
         feed(150, 1); feed(500, 0)
         self.assertEqual(o.log, ["tap"])                # apertadinha = clique
