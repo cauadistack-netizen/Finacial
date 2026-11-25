@@ -68,7 +68,7 @@ class EngineConfig(
  *  • Mão ABERTA parada (meio segundo) → abre/fecha o menu de comandos prontos
  *  • DUAS mãos em L, feche os dois polegares e afaste/aproxime → zoom
  *
- * Navegação igual à do celular com gestos (HyperOS): feche o polegar NA BORDA e deslize:
+ * Navegação igual à do celular com gestos (HyperOS): toque NA BORDA e deslize:
  *        de baixo para cima          → início   (subir e segurar → apps recentes)
  *        na borda de baixo, de lado  → trocar de app
  *        da esquerda/direita p/ dentro → voltar
@@ -455,7 +455,7 @@ class GestureEngine(
 
         if (wantTouch && !touching) {
             touching = true
-            // o lugar do cursor um instante antes (fechar o polegar balança um pouco a mão)
+            // o lugar do cursor um instante antes (tocar balança um pouco a mão)
             var best: FloatArray? = null
             var bestDiff = Long.MAX_VALUE
             for (h in hist) {

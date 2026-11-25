@@ -25,7 +25,7 @@ Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com
 
 ### Comandos prontos (mão aberta)
 
-Mostre a **mão aberta parada por meio segundo**: abre um menu em roda. Leve o cursor até o item e feche o polegar. Os itens com ▸ abrem outra roda, e o meio da roda volta. Mão aberta de novo fecha o menu.
+Mostre a **mão aberta parada por meio segundo**: abre um menu em roda. Leve o cursor até o item e toque (dobre o dedo). Os itens com ▸ abrem outra roda, e o meio da roda volta. Mão aberta de novo fecha o menu.
 
 **Celular**
 - **📱 APPS ▸** Câmera, YouTube, Instagram, WhatsApp, TikTok, Spotify, Navegador, Galeria, Ajustes

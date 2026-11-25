@@ -320,9 +320,9 @@ class MainActivity : Activity() {
                     "     MÍDIA ▸ (tocar/pausar, próxima, anterior, volume, mudo)\n" +
                     "     SISTEMA ▸ (lanterna, Wi-Fi, notificações, central, recentes, bloquear)\n" +
                     "     + curtir ❤, print e tocar/pausar direto.\n" +
-                    "     Leve o cursor até o item e feche o polegar. O meio da roda volta. Mão aberta de novo fecha.\n\n" +
+                    "     Leve o cursor até o item e toque (dobre o dedo). O meio da roda volta. Mão aberta de novo fecha.\n\n" +
                     "🙌 DUAS MÃOS em L: feche os dois polegares e afaste = zoom (aproxime = diminuir)\n\n" +
-                    "NAVEGAÇÃO IGUAL AO SEU CELULAR (feche o polegar na borda e deslize):\n" +
+                    "NAVEGAÇÃO IGUAL AO SEU CELULAR (dobre o dedo na borda e deslize):\n" +
                     "     • de baixo para cima = início (segurar = apps recentes)\n" +
                     "     • embaixo, para o lado = trocar de app\n" +
                     "     • da esquerda ou direita para dentro = voltar\n" +
