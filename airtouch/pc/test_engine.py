@@ -27,6 +27,16 @@ class Fake:
     def menu_shown(self, o): pass
 
 
+def world(bend, index_up=True):
+    """A mão em 3D: o que importa é o ângulo do indicador (bend 0..1 = 0°..80°; punho = 135°)."""
+    ang = math.radians(80 * bend if index_up else 135)
+    w = [(0.0, 0.0, 0.0)] * 21
+    w[5] = (-0.02, -0.08, 0.0)
+    for k, j in ((6, 0.03), (7, 0.05), (8, 0.07)):
+        w[k] = (-0.02, -0.08 - math.cos(ang) * j, -math.sin(ang) * j)
+    return w
+
+
 def hand(tx, ty, closed=False, index_up=True, palm=False, bend=None):
     """Mão apontando; ponta do indicador esticado em (tx, ty); closed = dedo dobrado "tocando"."""
     bend = (1.0 if closed else 0.0) if bend is None else bend
@@ -64,8 +74,9 @@ class T(unittest.TestCase):
         start = self.t
         while self.t - start < ms:
             k = (self.t - start) / ms
-            e.on_hand(hand(tx + (to_x - tx) * k, ty + (to_y - ty) * k, closed, index_up, palm,
-                           bend + (to_bend - bend) * k), 1.0, self.t)
+            b = bend + (to_bend - bend) * k
+            e.on_hand(hand(tx + (to_x - tx) * k, ty + (to_y - ty) * k, closed, index_up, palm, b), 1.0, self.t,
+                      world(b, index_up))
             self.t += 33
 
     def close(self, e, tx=0.5, ty=0.45, hold=150):
@@ -146,7 +157,8 @@ class T(unittest.TestCase):
         start = self.t
         while self.t - start < ms:
             k = (self.t - start) / ms
-            e.on_hands([hand(ax + (to_ax - ax) * k, 0.4, ca), hand(bx + (to_bx - bx) * k, 0.4, cb)], 1.0, self.t)
+            e.on_hands([hand(ax + (to_ax - ax) * k, 0.4, ca), hand(bx + (to_bx - bx) * k, 0.4, cb)], 1.0, self.t,
+                       [world(1.0 if ca else 0.0), world(1.0 if cb else 0.0)])
             self.t += 33
 
     def test_zoom(self):
@@ -202,9 +214,16 @@ class T(unittest.TestCase):
         self.feed(e, 600)
         for _ in range(40):
             p = [(x + rnd.gauss(0, 0.002), y + rnd.gauss(0, 0.002)) for x, y in hand(0.5, 0.45, closed=True)]
-            e.on_hand(p, 1.0, self.t); self.t += 33
+            e.on_hand(p, 1.0, self.t, world(1.0)); self.t += 33
         self.feed(e, 400)
         self.assertEqual(o.log, ["long"])
+
+    def test_lowering_hand_is_not_a_touch(self):
+        o = Fake(); e = self.eng(o)
+        for i in range(90):
+            squash = abs(((i % 30) / 15.0) - 1)
+            e.on_hand(hand(0.5, 0.45, bend=1 - squash), 1.0, self.t, world(0.05)); self.t += 33
+        self.assertEqual(o.log, [])
 
     def test_noise(self):
         rnd = random.Random(7)

@@ -1,4 +1,4 @@
-# AirTouch 9.1
+# AirTouch 9.2
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -20,7 +20,7 @@ Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com
   - no celular: segurar e depois mover = toque longo e arrastar, por exemplo para mover um ícone
 - **No celular é um toque de verdade.** O dedo virtual encosta, segue a mão e sai, e quem decide entre toque, toque longo e arrastar é o próprio Android. Enquanto a mão só treme, o dedo virtual fica parado no lugar.
 - O cursor **não pula** quando o dedo dobra: ele usa a junta da base do dedo e o tamanho do dedo esticado.
-- Não toca sem querer: dobrar devagar (girar a mão) não conta, e fechar a mão em punho cancela.
+- Não toca sem querer: a IA mede o **ângulo real do dedo em 3D**. Abaixar, inclinar ou girar a mão não muda esse ângulo, só dobrar o dedo de verdade. Dobra lenta não conta, e fechar a mão em punho cancela.
 - O anel do cursor enche conforme o dedo dobra.
 - Prefere pinça (polegar na ponta do indicador)? Ligue a opção nos ajustes.
 - ⚡ **Dedo rápido para cima = próximo** (feed, reels). **Rápido para baixo = anterior.**
@@ -85,6 +85,17 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 9.2
+
+- O toque agora usa o ângulo real do dedo em 3D, e não o tamanho do dedo na imagem. Isso acaba com:
+  - os toques sem parar;
+  - o "ficar pressionado" depois de arrastar;
+  - o toque falso ao abaixar ou inclinar a mão.
+- Fechar a mão em punho não dispara mais o "deslize rápido".
+- Testado com fotos reais pela IA:
+  - girar e abaixar a mão por 6 segundos: nenhum toque (dobra medida de 9° a 38°; o toque começa em 55°);
+  - apontando → punho → apontando: nenhuma ação.
 
 ## O que mudou na 9.1
 

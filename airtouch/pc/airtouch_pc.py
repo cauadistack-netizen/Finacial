@@ -144,7 +144,8 @@ class CameraWorker(threading.Thread):
                 frame_no += 1
                 res = hand.detect_for_video(image, ts)
                 hands = [[(lm.x, lm.y) for lm in hl] for hl in res.hand_landmarks]
-                engine.on_hands(hands, w / h, now)
+                worlds = [[(lm.x, lm.y, lm.z) for lm in wl] for wl in res.hand_world_landmarks]
+                engine.on_hands(hands, w / h, now, worlds)
 
                 # prévia pequena com o esqueleto da mão
                 small = cv2.resize(frame, (320, 240))

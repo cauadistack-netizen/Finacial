@@ -67,15 +67,31 @@ class GestureEngineTest {
         return p
     }
 
+    /**
+     * A mesma mão em 3D (metros), como a IA entrega: o que importa é o ÂNGULO do indicador.
+     * bend 0..1 = 0°..80° de dobra; punho = 135°.
+     */
+    private fun world(bend: Float, indexUp: Boolean = true): FloatArray {
+        val w = FloatArray(63)
+        fun set(i: Int, x: Float, y: Float, z: Float) { w[i * 3] = x; w[i * 3 + 1] = y; w[i * 3 + 2] = z }
+        set(0, 0f, 0f, 0f); set(5, -0.02f, -0.08f, 0f)
+        val ang = Math.toRadians((if (indexUp) 80.0 * bend else 135.0)).toFloat()
+        val dy = -kotlin.math.cos(ang); val dz = -kotlin.math.sin(ang)
+        for ((k, j) in listOf(6 to 0.03f, 7 to 0.05f, 8 to 0.07f)) set(k, -0.02f, -0.08f + dy * j, dz * j)
+        return w
+    }
+
     private var t = 1000L
 
     private fun feed(e: GestureEngine, ms: Long, tx: Float = 0.5f, ty: Float = 0.45f, toX: Float = tx, toY: Float = ty,
                      closed: Boolean = false, indexUp: Boolean = true, palm: Boolean = false,
-                     bend: Float = if (closed) 1f else 0f, toBend: Float = bend) {
+                     bend: Float = if (closed) 1f else 0f, toBend: Float = bend, with3d: Boolean = true) {
         val start = t
         while (t - start < ms) {
             val k = (t - start).toFloat() / ms
-            e.onHand(hand(tx + (toX - tx) * k, ty + (toY - ty) * k, closed, indexUp, palm, bend + (toBend - bend) * k), 1f, t)
+            val b = bend + (toBend - bend) * k
+            e.onHand(hand(tx + (toX - tx) * k, ty + (toY - ty) * k, closed, indexUp, palm, b), 1f, t,
+                if (with3d) world(b, indexUp) else null)
             t += 33
         }
     }
@@ -89,7 +105,8 @@ class GestureEngineTest {
         val start = t
         while (t - start < ms) {
             val k = (t - start).toFloat() / ms
-            e.onHands(listOf(hand(ax + (toAx - ax) * k, ay, closedA), hand(bx + (toBx - bx) * k, by, closedB)), 1f, t)
+            e.onHands(listOf(hand(ax + (toAx - ax) * k, ay, closedA), hand(bx + (toBx - bx) * k, by, closedB)), 1f, t,
+                listOf(world(if (closedA) 1f else 0f), world(if (closedB) 1f else 0f)))
             t += 33
         }
     }
@@ -415,7 +432,7 @@ class GestureEngineTest {
         repeat(40) {                                   // ~1,3 s dobrado, mão tremendo
             val p = hand(0.5f, 0.45f, closed = true)
             for (i in p.indices) p[i] += (rnd.nextGaussian() * 0.002).toFloat()
-            e.onHand(p, 1f, t); t += 33
+            e.onHand(p, 1f, t, world(1f)); t += 33
         }
         feed(e, 400)
         assertEquals("o Android vê um dedo parado = toque longo", listOf("down", "up"), o.log)
@@ -446,5 +463,46 @@ class GestureEngineTest {
         val first = o.moves.first(); val d = o.down!!
         assertTrue("sem pulo: ${first.toList()} vs ${d.toList()}", abs(first[0] - d[0]) < 0.02f && abs(first[1] - d[1]) < 0.03f)
         assertTrue("arrastou para cima", o.moves.last()[1] < d[1] - 0.2f)
+    }
+
+    // ---------------------------------------------------------------- dobra real (3D)
+
+    @Test
+    fun loweringOrTiltingTheHandIsNotATouch() {
+        // na imagem o dedo encolhe (mão abaixando/inclinando), mas em 3D ele continua ESTICADO
+        val o = Fake(native = true); val e = engine(o)
+        val start = t
+        while (t - start < 3000) {
+            val k = ((t - start) % 1000) / 1000f
+            val squash = if (k < 0.5f) k * 2 else (1 - k) * 2   // vai e volta
+            e.onHand(hand(0.5f, 0.45f, bend = squash), 1f, t, world(0.05f)); t += 33
+        }
+        assertTrue(o.log.toString(), o.log.isEmpty())
+    }
+
+    @Test
+    fun afterDraggingItReleasesEvenWithTheHandLowered() {
+        val o = Fake(native = true); val e = engine(o)
+        feed(e, 600); feed(e, 150, closed = true)
+        feed(e, 500, toY = 0.3f, closed = true)
+        // estica o dedo, mas a mão está abaixada: na imagem o dedo ainda parece curto
+        repeat(10) { e.onHand(hand(0.5f, 0.3f, bend = 0.9f), 1f, t, world(0f)); t += 33 }
+        assertEquals("soltou sozinho", "up", o.log.last())
+        val n = o.log.size
+        repeat(30) { e.onHand(hand(0.5f, 0.3f, bend = 0.9f), 1f, t, world(0f)); t += 33 }
+        assertEquals("não toca de novo sozinho", n, o.log.size)
+    }
+
+    @Test
+    fun noEndlessTappingWithShakyCamera() {
+        val rnd = java.util.Random(11)
+        val o = Fake(native = true); val e = engine(o)
+        repeat(450) {                                   // 15 s apontando, imagem e 3D tremendo
+            val p = hand(0.5f, 0.45f)
+            for (i in p.indices) p[i] += (rnd.nextGaussian() * 0.003).toFloat()
+            val w = world((rnd.nextGaussian() * 0.12).toFloat().coerceIn(0f, 0.35f))
+            e.onHand(p, 1f, t, w); t += 33
+        }
+        assertTrue(o.log.toString(), o.log.isEmpty())
     }
 }

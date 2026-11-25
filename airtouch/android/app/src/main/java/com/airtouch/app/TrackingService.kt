@@ -299,7 +299,17 @@ class TrackingService : LifecycleService() {
                 }
             }
         }
-        e.onHands(hands, aspect, now)
+        // os mesmos pontos em 3D (metros): medem a dobra real do dedo, sem depender de como a mão está virada
+        val worlds = res.worldLandmarks().map { wl ->
+            FloatArray(63).also { w ->
+                for (i in 0 until minOf(21, wl.size)) {
+                    w[i * 3] = wl[i].x()
+                    w[i * 3 + 1] = wl[i].y()
+                    w[i * 3 + 2] = wl[i].z()
+                }
+            }
+        }
+        e.onHands(hands, aspect, now, worlds)
     }
 
     override fun onDestroy() {

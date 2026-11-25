@@ -101,7 +101,8 @@ class GestureEngine(
         val len: Float,                      // tamanho visível do indicador (encolhe quando dobra)
         val tipOut: Float,                   // ponta longe do pulso (no punho fica perto)
         val tipRatio: Float,                 // polegar→ponta do indicador (pinça)
-        val aspect: Float
+        val aspect: Float,
+        val bend: Float                      // dobra REAL do indicador em graus (3D), NaN se não tiver 3D
     )
 
     /**
@@ -119,7 +120,7 @@ class GestureEngine(
         var upN = 0
         var flex = 1f
 
-        fun reset() { baseRatio = Float.NaN; baseLen = Float.NaN; downN = 0; upN = 0; flex = 1f }
+        fun reset() { baseRatio = Float.NaN; baseLen = Float.NaN; downN = 0; upN = 0; flex = 1f; bend = Float.NaN }
 
         fun update(h: HandInfo, now: Long, pressed: Boolean): Boolean {
             if (cfg.pinchMode) {
@@ -132,6 +133,23 @@ class GestureEngine(
                     upN < 2
                 }
             }
+            if (!h.bend.isNaN()) {
+                // Ângulo real do dedo em 3D: não muda quando você abaixa, inclina ou gira a mão.
+                // Esticado fica abaixo de ~30°; um toque dobra para mais de 55° em menos de 0,4 s.
+                bend = h.bend
+                if (bend > 45f) lastBent = now
+                if (bend < 32f) {
+                    lastStraight = now
+                    baseLen = if (baseLen.isNaN()) h.len else baseLen + (h.len - baseLen) * 0.2f
+                }
+                return if (!pressed) {
+                    downN = if (bend > 55f && now - lastStraight < 400) downN + 1 else 0
+                    downN >= 2
+                } else {
+                    upN = if (bend < 38f) upN + 1 else 0
+                    upN < 2
+                }
+            }
             val r = h.len / h.size
             if (baseRatio.isNaN()) baseRatio = r
             if (!pressed) baseRatio = if (r > baseRatio) r else baseRatio + (r - baseRatio) * 0.01f
@@ -141,7 +159,7 @@ class GestureEngine(
                 baseLen = if (baseLen.isNaN()) h.len else baseLen + (h.len - baseLen) * 0.2f
             }
             return if (!pressed) {
-                // só vale dobrada RÁPIDA a partir do dedo esticado (virar a mão devagar não toca)
+                // (sem 3D) só vale dobrada RÁPIDA a partir do dedo esticado
                 downN = if (flex < 0.72f && now - lastStraight < 350) downN + 1 else 0
                 downN >= 2
             } else {
@@ -150,8 +168,15 @@ class GestureEngine(
             }
         }
 
+        var bend = Float.NaN
+        var lastBent = -10_000L   // última vez que o dedo estava dobrado (o deslize rápido não vale logo depois)
+
         /** Quanto falta para tocar (0..1), para o anel do cursor. */
-        fun progress(): Float = if (cfg.pinchMode) 0f else ((1f - flex) / 0.28f).coerceIn(0f, 1f)
+        fun progress(): Float = when {
+            cfg.pinchMode -> 0f
+            !bend.isNaN() -> ((bend - 25f) / 30f).coerceIn(0f, 1f)
+            else -> ((1f - flex) / 0.28f).coerceIn(0f, 1f)
+        }
 
         /** Ponto do cursor na imagem (x normal, não em unidades de y). */
         fun point(h: HandInfo): FloatArray {
@@ -239,12 +264,28 @@ class GestureEngine(
     }
 
     /** Uma mão só (ou nenhuma). p = 21 pontos (x,y) já espelhados. aspect = largura/altura da imagem. */
-    fun onHand(p: FloatArray?, aspect: Float, now: Long) =
-        onHands(if (p == null) emptyList() else listOf(p), aspect, now)
+    fun onHand(p: FloatArray?, aspect: Float, now: Long, world: FloatArray? = null) =
+        onHands(if (p == null) emptyList() else listOf(p), aspect, now, if (world == null) null else listOf(world))
 
-    /** Todas as mãos que a câmera viu (0, 1 ou 2). */
-    fun onHands(hands: List<FloatArray>, aspect: Float, now: Long) = synchronized(lock) {
-        frame(hands.filter { it.size >= 42 }, aspect, now)
+    /**
+     * Todas as mãos que a câmera viu (0, 1 ou 2).
+     * worlds = os mesmos 21 pontos em 3D (x, y, z em metros), um por mão, para medir a dobra real do dedo.
+     */
+    fun onHands(hands: List<FloatArray>, aspect: Float, now: Long, worlds: List<FloatArray>? = null) = synchronized(lock) {
+        val ok = hands.indices.filter { hands[it].size >= 42 }
+        frame(ok.map { hands[it] }, aspect, now, ok.map { worlds?.getOrNull(it)?.takeIf { w -> w.size >= 63 } })
+    }
+
+    /** Ângulo entre a palma (pulso→base do indicador) e o indicador (base→ponta), em 3D. */
+    private fun bendOf(w: FloatArray?): Float {
+        if (w == null) return Float.NaN
+        fun v(a: Int, b: Int) = floatArrayOf(w[b * 3] - w[a * 3], w[b * 3 + 1] - w[a * 3 + 1], w[b * 3 + 2] - w[a * 3 + 2])
+        val a = v(0, 5); val b = v(5, 8)
+        val na = kotlin.math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
+        val nb = kotlin.math.sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2])
+        if (na < 1e-6f || nb < 1e-6f) return Float.NaN
+        val c = ((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (na * nb)).coerceIn(-1f, 1f)
+        return Math.toDegrees(kotlin.math.acos(c).toDouble()).toFloat()
     }
 
     private fun flash(text: String, now: Long) {
@@ -299,7 +340,7 @@ class GestureEngine(
         }
     }
 
-    private fun analyze(p: FloatArray, aspect: Float): HandInfo {
+    private fun analyze(p: FloatArray, aspect: Float, world: FloatArray? = null): HandInfo {
         fun x(i: Int) = p[i * 2] * aspect   // x em unidades iguais às de y (para medir distâncias)
         fun y(i: Int) = p[i * 2 + 1]
         fun d(a: Int, b: Int) = hypot(x(a) - x(b), y(a) - y(b))
@@ -313,7 +354,7 @@ class GestureEngine(
             p, 0.8f * p[16] + 0.2f * p[14], 0.8f * p[17] + 0.2f * p[15], thumb, pointing, palmOpen, size,
             (x(0) + x(5) + x(17)) / 3f, (y(0) + y(5) + y(17)) / 3f,
             x(5), y(5), (x(8) - x(5)) / len, (y(8) - y(5)) / len, len,
-            d(8, 0) / size, d(4, 8) / size, aspect
+            d(8, 0) / size, d(4, 8) / size, aspect, bendOf(world)
         )
     }
 
@@ -333,7 +374,7 @@ class GestureEngine(
             dragFrom = if (dragging || nativeMoved) floatArrayOf(anchorX, anchorY) else null
         )
 
-    private fun frame(hands: List<FloatArray>, aspect: Float, now: Long) {
+    private fun frame(hands: List<FloatArray>, aspect: Float, now: Long, worlds: List<FloatArray?>) {
         lastT = now
         val pc = if (out.isPc) " → PC" else ""
         if (paused) {
@@ -361,7 +402,7 @@ class GestureEngine(
         lastHandAt = now
 
         // ---------- qual mão é a do cursor: a que continua de onde o dedo estava
-        val infos = hands.map { analyze(it, aspect) }
+        val infos = hands.mapIndexed { i, h -> analyze(h, aspect, worlds.getOrNull(i)) }
         val prim = if (infos.size == 1 || lastTipX.isNaN()) {
             infos.firstOrNull { it.pointing } ?: infos[0]
         } else {
@@ -374,7 +415,7 @@ class GestureEngine(
         val pressed = presser.update(prim, now, touching || zooming)
         // um toque NOVO só começa com o dedo para fora (num punho a ponta fica perto do pulso)
         val wantTouch = pressed && now - handSince > 250 &&
-            (touching || zooming || cfg.pinchMode || prim.tipOut > 1.0f)
+            (touching || zooming || cfg.pinchMode || (prim.tipOut > 1.0f && !(prim.bend > 110f)))
         val pressProgress = presser.progress()
 
         // ---------- cursor = onde a ponta do indicador estaria com o dedo esticado
@@ -399,7 +440,7 @@ class GestureEngine(
         var progress = if (touching) 0f else pressProgress
 
         // fechou a mão em punho no meio de um toque (sem arrastar): cancela, não é toque
-        if (touching && !dragging && !cfg.pinchMode && prim.tipOut < 0.95f) {
+        if (touching && !dragging && !nativeMoved && !cfg.pinchMode && (prim.tipOut < 0.95f || prim.bend > 110f)) {
             endTouch(cancel = true)
             presser.lastStraight = -10_000L // só toca de novo depois de esticar o dedo
         }
@@ -462,7 +503,8 @@ class GestureEngine(
         if (menu != null && !touching && now - menuOpenedAt > 10_000) closeMenu()
 
         // ---------- deslizar rápido para cima/baixo (só com o polegar aberto, sem menu)
-        if (!touching && presser.flex > 0.85f && menu == null && !prim.palmOpen) checkFling(now)
+        val fingerStraight = if (presser.bend.isNaN()) presser.flex > 0.85f else presser.bend < 35f && now - presser.lastBent > 400
+        if (!touching && fingerStraight && menu == null && !prim.palmOpen) checkFling(now)
 
         if (wantTouch && !touching) {
             touching = true

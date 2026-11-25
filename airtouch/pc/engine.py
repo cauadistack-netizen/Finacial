@@ -132,8 +132,23 @@ class Hud:
         self.hand2, self.menu, self.menu_hover, self.zoom, self.touching = hand2, menu, menu_hover, zoom, touching
 
 
+def bend_of(w):
+    """Ângulo (graus) entre a palma (pulso→base do indicador) e o indicador (base→ponta), em 3D.
+    Não muda quando a mão abaixa, inclina ou gira — só quando o dedo dobra de verdade."""
+    if not w or len(w) < 21:
+        return None
+    a = [w[5][k] - w[0][k] for k in range(3)]
+    b = [w[8][k] - w[5][k] for k in range(3)]
+    na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(x * x for x in b))
+    if na < 1e-6 or nb < 1e-6:
+        return None
+    c = max(-1.0, min(1.0, sum(x * y for x, y in zip(a, b)) / (na * nb)))
+    return math.degrees(math.acos(c))
+
+
 class HandInfo:
-    def __init__(self, p, aspect):
+    def __init__(self, p, aspect, world=None):
+        self.bend = bend_of(world)
         def X(i): return p[i][0] * aspect
         def Y(i): return p[i][1]
         def d(a, b): return math.hypot(X(a) - X(b), Y(a) - Y(b))
@@ -169,6 +184,8 @@ class Presser:
         self.last_straight = -10_000
         self.down_n = self.up_n = 0
         self.flex = 1.0
+        self.bend = None
+        self.last_bent = -10_000  # o deslize rápido não vale logo depois do dedo dobrar
 
     def update(self, h, now, pressed):
         if self.cfg.pinch_mode:
@@ -177,6 +194,19 @@ class Presser:
                 self.down_n = self.down_n + 1 if (h.tip_ratio < 0.30 and h.tip_out > 1.05) else 0
                 return self.down_n >= 2
             self.up_n = self.up_n + 1 if h.tip_ratio > 0.45 else 0
+            return self.up_n < 2
+        if h.bend is not None:
+            # ângulo real em 3D: esticado < ~30°; toque = passa de 55° em menos de 0,4 s
+            self.bend = h.bend
+            if self.bend > 45:
+                self.last_bent = now
+            if self.bend < 32:
+                self.last_straight = now
+                self.base_len = h.len if self.base_len is None else self.base_len + (h.len - self.base_len) * 0.2
+            if not pressed:
+                self.down_n = self.down_n + 1 if (self.bend > 55 and now - self.last_straight < 400) else 0
+                return self.down_n >= 2
+            self.up_n = self.up_n + 1 if self.bend < 38 else 0
             return self.up_n < 2
         r = h.len / h.size
         if self.base_ratio is None:
@@ -194,7 +224,11 @@ class Presser:
         return self.up_n < 2
 
     def progress(self):
-        return 0.0 if self.cfg.pinch_mode else min(max((1 - self.flex) / 0.28, 0), 1)
+        if self.cfg.pinch_mode:
+            return 0.0
+        if self.bend is not None:
+            return min(max((self.bend - 25) / 30, 0), 1)
+        return min(max((1 - self.flex) / 0.28, 0), 1)
 
     def point(self, h):
         if self.cfg.pinch_mode or self.base_len is None:
@@ -252,12 +286,15 @@ class Engine:
             self._end_touch(cancel=True)
             self._close_menu()
 
-    def on_hand(self, p, aspect, now):
-        self.on_hands([] if p is None else [p], aspect, now)
+    def on_hand(self, p, aspect, now, world=None):
+        self.on_hands([] if p is None else [p], aspect, now, None if world is None else [world])
 
-    def on_hands(self, hands, aspect, now):
+    def on_hands(self, hands, aspect, now, worlds=None):
+        """worlds = os mesmos 21 pontos em 3D (metros), um por mão: medem a dobra real do dedo."""
         with self.lock:
-            self._frame([h for h in hands if h and len(h) >= 21], aspect, now)
+            ok = [i for i, h in enumerate(hands) if h and len(h) >= 21]
+            self._frame([hands[i] for i in ok], aspect, now,
+                        [worlds[i] if worlds and i < len(worlds) else None for i in ok])
 
     # ------------------------------------------------------------ ajudas
     def _flash(self, text):
@@ -313,7 +350,7 @@ class Engine:
                      self.zoom_scale if self.zooming else 0.0, self.touching or self.zooming))
 
     # ------------------------------------------------------------ cada quadro
-    def _frame(self, hands, aspect, now):
+    def _frame(self, hands, aspect, now, worlds=None):
         self.last_t = now
         if self.paused:
             self._stop_zoom()
@@ -337,7 +374,7 @@ class Engine:
             self.hand_since = now
         self.last_hand_at = now
 
-        infos = [HandInfo(h, aspect) for h in hands]
+        infos = [HandInfo(h, aspect, (worlds or [None] * len(hands))[i]) for i, h in enumerate(hands)]
         if len(infos) == 1 or self.last_tip is None:
             prim = next((i for i in infos if i.pointing), infos[0])
         else:
@@ -348,7 +385,7 @@ class Engine:
         # toque: dobrar o dedo (ou pinça); um toque NOVO só começa com o dedo para fora (punho não toca)
         pressed = self.presser.update(prim, now, self.touching or self.zooming)
         want = pressed and now - self.hand_since > 250 and (
-            self.touching or self.zooming or self.cfg.pinch_mode or prim.tip_out > 1.0)
+            self.touching or self.zooming or self.cfg.pinch_mode or (prim.tip_out > 1.0 and not (prim.bend or 0) > 110))
         press_progress = self.presser.progress()
 
         # mouse = onde a ponta do indicador estaria com o dedo esticado (não pula ao dobrar)
@@ -376,7 +413,7 @@ class Engine:
         progress = 0.0 if self.touching else press_progress
 
         # fechou a mão em punho no meio de um toque (sem arrastar): cancela
-        if self.touching and not self.dragging and not self.cfg.pinch_mode and prim.tip_out < 0.95:
+        if self.touching and not self.dragging and not self.cfg.pinch_mode and (prim.tip_out < 0.95 or (prim.bend or 0) > 110):
             self._end_touch(cancel=True)
             self.presser.last_straight = -10_000
 
@@ -426,7 +463,9 @@ class Engine:
         if self.menu and not self.touching and now - self.menu_opened_at > 10_000:
             self._close_menu()
 
-        if not self.touching and self.presser.flex > 0.85 and not self.menu and not prim.palm_open:
+        p = self.presser
+        straight = p.flex > 0.85 if p.bend is None else (p.bend < 35 and now - p.last_bent > 400)
+        if not self.touching and straight and not self.menu and not prim.palm_open:
             self._check_fling(now)
 
         if want and not self.touching:
