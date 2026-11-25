@@ -265,12 +265,10 @@ class PhoneReceiver(threading.Thread):
             out.drag_move(*xy)
         elif cmd == "up" and xy:
             out.drag_end(*xy)
-        elif cmd == "sbegin" and xy:
-            out.scroll_begin(*xy)
-        elif cmd == "smove" and xy:
-            out.scroll_move(*xy)
-        elif cmd == "send" and xy:
-            out.scroll_end(*xy)
+        elif cmd == "ascroll" and f:
+            out.auto_scroll(f[0])
+        elif cmd == "aend":
+            out.auto_scroll_end()
         elif cmd == "step" and f:
             out.scroll_step(int(f[0]))
         elif cmd == "cal" and xy:
@@ -338,13 +336,13 @@ class App:
         card.pack(fill="x", pady=4)
         ttk.Label(card, text="Como quer controlar?", style="Head.TLabel").pack(anchor="w")
         self.mode = tk.StringVar(value=HAND)
-        for text, val in (("Só as mãos", HAND), ("Só os olhos", EYES), ("Mãos e olhos", BOTH)):
+        for text, val in (("Só as mãos", HAND), ("Só os olhos", EYES), ("Mãos e olhos juntos (olhos levam o cursor, mão faz as ações)", BOTH)):
             ttk.Radiobutton(card, text=text, value=val, variable=self.mode).pack(anchor="w")
         self.dwell = tk.BooleanVar(value=False)
-        ttk.Checkbutton(card, text="Olhos: clicar olhando parado num ponto", variable=self.dwell,
+        ttk.Checkbutton(card, text="Só olhos: clicar olhando parado (em vez de piscar)", variable=self.dwell,
                         command=self._apply).pack(anchor="w", pady=(6, 0))
         self.edge = tk.BooleanVar(value=False)
-        ttk.Checkbutton(card, text="Olhos: rolar olhando para o topo ou o fim da tela", variable=self.edge,
+        ttk.Checkbutton(card, text="Só olhos: rolar olhando para o topo ou o fim da tela", variable=self.edge,
                         command=self._apply).pack(anchor="w")
         ttk.Label(card, text="Alcance da mão (maior = mexe menos a mão)").pack(anchor="w", pady=(8, 0))
         self.hand_gain = tk.DoubleVar(value=1.0)
@@ -384,16 +382,17 @@ class App:
         help_.pack(fill="x", pady=4)
         ttk.Label(help_, text="Gestos", style="Head.TLabel").pack(anchor="w")
         ttk.Label(help_, justify="left", wraplength=360, text=(
-            "• Mexer a mão: mexe o mouse\n"
+            "Cada gesto faz uma coisa só.\n"
+            "MÃO: mexer = mouse (como um mouse de verdade)\n"
             "• Polegar + indicador, juntar e soltar: clique\n"
             "• Juntar e segurar parado: clique direito\n"
             "• Juntar e mover: arrastar\n"
-            "• Polegar + dedo do meio e mover: rolar\n"
-            "• Punho fechado parado: voltar\n"
-            "• V com dois dedos parado: área de trabalho\n"
-            "• Três dedos parado: janelas abertas\n"
-            "• Chifrinho (indicador + mindinho): notificações\n"
-            "• Olhos: aponte o rosto e olhe para a bolinha na calibração;\n   virar o rosto/olhar mexe o mouse; fechar os olhos meio segundo = clique"
+            "• Polegar + dedo do meio e subir/descer: rolagem automática\n"
+            "• Punho parado: voltar · V parado: área de trabalho\n"
+            "• Três dedos parado: janelas · Chifrinho: notificações\n"
+            "OLHOS: aponte o rosto e olhe a bolinha na calibração.\n"
+            "• Só olhos: fechar ½ s = clique; fechar mais de 1,3 s = voltar\n"
+            "• Mãos e olhos: olhos levam o mouse, a mão ajusta e clica"
         )).pack(anchor="w")
 
     def _build_overlays(self):

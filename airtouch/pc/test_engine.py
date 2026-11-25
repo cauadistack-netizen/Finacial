@@ -2,7 +2,7 @@
 import math
 import unittest
 
-from engine import EYES, HAND, Config, Engine
+from engine import BOTH, EYES, HAND, Config, Engine
 
 
 class Fake:
@@ -15,10 +15,10 @@ class Fake:
     def drag_move(self, x, y):
         if not self.log or self.log[-1] != "dragMove": self.log.append("dragMove")
     def drag_end(self, x, y): self.log.append("dragEnd")
-    def scroll_begin(self, x, y): self.log.append("scrollBegin")
-    def scroll_move(self, x, y):
-        if not self.log or self.log[-1] != "scrollMove": self.log.append("scrollMove")
-    def scroll_end(self, x, y): self.log.append("scrollEnd")
+    def auto_scroll(self, v):
+        e = "auto-" if v < 0 else ("auto+" if v > 0 else "auto0")
+        if not self.log or self.log[-1] != e: self.log.append(e)
+    def auto_scroll_end(self): self.log.append("autoEnd")
     def scroll_step(self, d): self.log.append(f"step{d}")
     def nav(self, n): self.log.append("nav:" + n)
 
@@ -45,6 +45,18 @@ def hand(cx, cy, h):
         s(11, -0.18, -0.55); s(12, -0.2, -0.6); s(4, -0.22, -0.58)
     elif h == "fist":
         s(4, -0.25, 0.0)
+    return p
+
+
+def face(tx, ty):
+    p = [(0.5, 0.5)] * 478
+    h, v = 0.3 + 0.4 * tx, 0.35 + 0.3 * ty
+    pts = {33: (0.40, 0.46), 133: (0.46, 0.46), 468: (0.40 + 0.06 * h, 0.45 + 0.02 * v),
+           159: (0.43, 0.45), 145: (0.43, 0.47), 362: (0.54, 0.46), 263: (0.60, 0.46),
+           473: (0.54 + 0.06 * h, 0.45 + 0.02 * v), 386: (0.57, 0.45), 374: (0.57, 0.47), 1: (0.5, 0.55),
+           234: (0.35, 0.5), 454: (0.65, 0.5), 10: (0.5, 0.35), 152: (0.5, 0.75)}
+    for i, xy in pts.items():
+        p[i] = xy
     return p
 
 
@@ -82,7 +94,7 @@ class T(unittest.TestCase):
     def test_scroll(self):
         o = Fake(); e = self.eng(o)
         self.feed(e, 600); self.feed(e, 400, h="mid", ty=0.3); self.feed(e, 300, cy=0.3)
-        self.assertEqual(o.log, ["scrollBegin", "scrollMove", "scrollEnd"])
+        self.assertEqual(o.log, ["auto0", "auto-", "autoEnd"])
 
     def test_fist_back(self):
         o = Fake(); e = self.eng(o)
@@ -101,17 +113,33 @@ class T(unittest.TestCase):
         self.feed(e, 600, cx=0.85, cy=0.85, tx=0.75, ty=0.75)
         self.assertTrue(o.last[0] < 0.4 and o.last[1] < 0.4, o.last)
 
+    def _calibrate(self, e):
+        order = [(0.5, 0.5), (0.12, 0.12), (0.88, 0.12), (0.88, 0.88), (0.12, 0.88)]
+        start = self.t
+        while self.t - start < 1600 * 5 + 100:
+            e.on_face(face(*order[min((self.t - start) // 1600, 4)]), 0, 0, self.t); self.t += 33
+
+    def test_both_complement(self):
+        o = Fake()
+        e = Engine(o, Config(mode=BOTH, screen_hw=0.56))
+        self._calibrate(e)
+
+        def both(ms, gaze, h=None, blink=0.0):
+            start = self.t
+            while self.t - start < ms:
+                e.on_hand(None if h is None else hand(0.5, 0.5, h), 1.0, self.t)
+                e.on_face(face(*gaze), blink, blink, self.t)
+                self.t += 33
+        both(1500, (0.8, 0.3))
+        self.assertLess(abs(o.last[0] - 0.8), 0.07)
+        both(700, (0.8, 0.3), blink=0.9); both(300, (0.8, 0.3))
+        self.assertEqual(o.log, [])                       # piscar não clica com a mão junto
+        both(600, (0.8, 0.3), "open"); both(200, (0.8, 0.3), "pinch"); both(300, (0.8, 0.3), "open")
+        self.assertEqual(o.log, ["tap"])
+        both(1200, (0.15, 0.8), "open")                   # olhou longe: o cursor vai
+        self.assertTrue(o.last[0] < 0.25 and o.last[1] > 0.7, o.last)
+
     def test_eyes(self):
-        def face(tx, ty):
-            p = [(0.5, 0.5)] * 478
-            h, v = 0.3 + 0.4 * tx, 0.35 + 0.3 * ty
-            pts = {33: (0.40, 0.46), 133: (0.46, 0.46), 468: (0.40 + 0.06 * h, 0.45 + 0.02 * v),
-                   159: (0.43, 0.45), 145: (0.43, 0.47), 362: (0.54, 0.46), 263: (0.60, 0.46),
-                   473: (0.54 + 0.06 * h, 0.45 + 0.02 * v), 386: (0.57, 0.45), 374: (0.57, 0.47), 1: (0.5, 0.55),
-                   234: (0.35, 0.5), 454: (0.65, 0.5), 10: (0.5, 0.35), 152: (0.5, 0.75)}
-            for i, xy in pts.items():
-                p[i] = xy
-            return p
         o = Fake()
         e = Engine(o, Config(mode=EYES))
         order = [(0.5, 0.5), (0.12, 0.12), (0.88, 0.12), (0.88, 0.88), (0.12, 0.88)]

@@ -27,9 +27,10 @@ interface Output {
     fun dragStart(x: Float, y: Float)
     fun dragMove(x: Float, y: Float)
     fun dragEnd(x: Float, y: Float)
-    fun scrollBegin(x: Float, y: Float)
-    fun scrollMove(x: Float, y: Float)
-    fun scrollEnd(x: Float, y: Float)
+
+    /** Rolagem automática enquanto a pinça do dedo do meio dura. v de -1 (sobe rápido) a +1 (desce rápido). */
+    fun autoScroll(v: Float)
+    fun autoScrollEnd() {}
 
     /** Rolagem de um "passo". dir = -1 sobe, +1 desce. */
     fun scrollStep(dir: Int)
@@ -51,10 +52,17 @@ class PhoneOutput : Output {
     override fun dragMove(x: Float, y: Float) { s?.dragMove(x, y) }
     override fun dragEnd(x: Float, y: Float) { s?.dragEnd(x, y) }
 
-    // No celular, rolar é arrastar o conteúdo com o dedo.
-    override fun scrollBegin(x: Float, y: Float) = dragStart(x, y)
-    override fun scrollMove(x: Float, y: Float) = dragMove(x, y)
-    override fun scrollEnd(x: Float, y: Float) = dragEnd(x, y)
+    // Rolagem automática: uma deslizada a cada ~0,3s, maior quanto mais longe a mão foi.
+    private var lastAuto = 0L
+    override fun autoScroll(v: Float) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (kotlin.math.abs(v) < 0.1f || now - lastAuto < 320) return
+        lastAuto = now
+        val half = (0.10f + 0.18f * kotlin.math.min(kotlin.math.abs(v), 1f))
+        // mão para cima = ver o que está acima = o dedo desliza para baixo
+        if (v < 0) s?.swipe(0.5f, 0.5f - half, 0.5f, 0.5f + half, 260)
+        else s?.swipe(0.5f, 0.5f + half, 0.5f, 0.5f - half, 260)
+    }
 
     override fun scrollStep(dir: Int) {
         if (dir < 0) s?.swipe(0.5f, 0.35f, 0.5f, 0.70f, 300)
@@ -100,9 +108,14 @@ class PcOutput(host: String, private val code: String) : Output {
     override fun dragStart(x: Float, y: Float) = send("down ${f(x)} ${f(y)}")
     override fun dragMove(x: Float, y: Float) = send("drag ${f(x)} ${f(y)}")
     override fun dragEnd(x: Float, y: Float) = send("up ${f(x)} ${f(y)}")
-    override fun scrollBegin(x: Float, y: Float) = send("sbegin ${f(x)} ${f(y)}")
-    override fun scrollMove(x: Float, y: Float) = send("smove ${f(x)} ${f(y)}")
-    override fun scrollEnd(x: Float, y: Float) = send("send ${f(x)} ${f(y)}")
+    private var lastAuto = 0L
+    override fun autoScroll(v: Float) {
+        val now = System.currentTimeMillis()
+        if (now - lastAuto < 30) return
+        lastAuto = now
+        send("ascroll ${f(v)}")
+    }
+    override fun autoScrollEnd() = send("aend")
     override fun scrollStep(dir: Int) = send("step $dir")
     override fun nav(n: Nav) = send("nav ${n.name.lowercase(Locale.US)}")
     override fun showCalibration(x: Float, y: Float, active: Boolean) =

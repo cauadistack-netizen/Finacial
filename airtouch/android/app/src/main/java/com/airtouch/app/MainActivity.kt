@@ -278,7 +278,7 @@ class MainActivity : Activity() {
         // modo
         val c4 = card("Como quer controlar?")
         radios = RadioGroup(this).apply { orientation = LinearLayout.VERTICAL }
-        val names = listOf("Só as mãos", "Só os olhos", "Mãos e olhos (a mão manda quando aparece)")
+        val names = listOf("Só as mãos", "Só os olhos", "Mãos e olhos juntos: os olhos levam o cursor, a mão ajusta e faz as ações")
         val modes = listOf(Mode.HAND, Mode.EYES, Mode.BOTH)
         names.forEachIndexed { i, n ->
             radios.addView(RadioButton(this).apply {
@@ -293,7 +293,7 @@ class MainActivity : Activity() {
         c4.addView(radios)
 
         val dwell = Switch(this).apply {
-            text = "Olhos: clicar olhando parado num ponto"
+            text = "Só olhos: clicar olhando parado (em vez de piscar)"
             setTextColor(Color.WHITE)
             isChecked = Prefs.dwell(this@MainActivity)
             setOnCheckedChangeListener { _: CompoundButton, v: Boolean ->
@@ -302,7 +302,7 @@ class MainActivity : Activity() {
         }
         c4.addView(dwell)
         c4.addView(Switch(this).apply {
-            text = "Olhos: rolar olhando para o topo ou o fim da tela"
+            text = "Só olhos: rolar olhando para o topo ou o fim da tela"
             setTextColor(Color.WHITE)
             isChecked = Prefs.edgeScroll(this@MainActivity)
             setOnCheckedChangeListener { _: CompoundButton, v: Boolean ->
@@ -338,22 +338,27 @@ class MainActivity : Activity() {
         val help = card("Como usar")
         help.addView(
             text(
-                "MÃO (funciona como um mouse)\n" +
+                "Cada gesto faz uma coisa só.\n\n" +
+                    "SÓ MÃOS (funciona como um mouse)\n" +
                     "• Mexer a mão: o cursor anda junto, em qualquer parte da câmera\n" +
                     "• Tirar a mão da câmera: o cursor fica parado onde está\n" +
-                    "• Juntar polegar e indicador e soltar: toque / clique\n" +
+                    "• Polegar + indicador, juntar e soltar: toque / clique\n" +
                     "• Juntar e segurar parado: toque longo / clique direito\n" +
-                    "• Juntar e mover: arrastar (o dedo segue a mão)\n" +
-                    "• Juntar polegar e dedo do meio e mover: rolar a tela\n" +
+                    "• Juntar e mover: arrastar\n" +
+                    "• Polegar + dedo do meio, juntar e subir/descer a mão: rolagem automática\n" +
                     "• Punho fechado parado: voltar\n" +
-                    "• Dois dedos em V parado: tela inicial (no PC: área de trabalho)\n" +
-                    "• Três dedos parado: apps recentes (no PC: janelas)\n" +
-                    "• Indicador e mindinho (chifrinho) parado: notificações\n\n" +
-                    "OLHOS\n" +
-                    "• Ao ligar, aponte o rosto e olhe para a bolinha (5 pontos): é a calibração\n" +
+                    "• V com dois dedos parado: tela inicial (PC: área de trabalho)\n" +
+                    "• Três dedos parado: recentes (PC: janelas)\n" +
+                    "• Indicador + mindinho parado: notificações\n\n" +
+                    "SÓ OLHOS\n" +
+                    "• Ao ligar, aponte o rosto e olhe para a bolinha (5 pontos)\n" +
                     "• Virar levemente o rosto e o olhar mexem o cursor\n" +
-                    "• Fechar os dois olhos por meio segundo e abrir: toque / clique\n" +
-                    "• (opcional) Olhar no topo ou no fim da tela: rolar\n\n" +
+                    "• Fechar os olhos meio segundo e abrir: toque / clique\n" +
+                    "• Fechar os olhos mais de 1,3 segundo e abrir: voltar\n\n" +
+                    "MÃOS E OLHOS JUNTOS (um completa o outro)\n" +
+                    "• Os olhos levam o cursor até onde você olha\n" +
+                    "• A mão faz o ajuste fino e TODAS as ações (os gestos da mão acima)\n" +
+                    "• Piscar não clica neste modo; olhe longe do cursor para ele pular até lá\n\n" +
                     "Pausar: pela notificação ou pelo botão aqui. " +
                     "Dica: deixe o aparelho parado na sua frente, com o rosto bem iluminado.",
                 13f, Color.WHITE

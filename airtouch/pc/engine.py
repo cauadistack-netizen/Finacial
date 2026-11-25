@@ -4,7 +4,7 @@ O "cérebro" dos gestos do AirTouch PC.
 
 Recebe os pontos da mão/rosto e chama um objeto "out" com:
   move(x, y), tap(x, y), long_press(x, y), drag_start/drag_move/drag_end(x, y),
-  scroll_begin/scroll_move/scroll_end(x, y), scroll_step(dir), nav(nome)
+  auto_scroll(v), auto_scroll_end(), scroll_step(dir), nav(nome)
 Coordenadas de 0..1 (0,0 = canto de cima à esquerda).
 """
 import math
@@ -73,6 +73,9 @@ class Engine:
         self.cur = [0.5, 0.5]
         self.hx, self.hy = OneEuro(2.0, 25.0), OneEuro(2.0, 25.0)
         self.palm = None  # posição anterior da palma (o cursor anda pela diferença, como um mouse)
+        self.last_hand_move = -10_000
+        self.scroll_start_y = 0.0
+        self.gaze_follow = False
         self.gx, self.gy = OneEuro(0.6, 2.5), OneEuro(0.6, 2.5)
         self.hist = []
         # mão
@@ -175,8 +178,10 @@ class Engine:
             dt = max((now - self.palm[2]) / 1000, 0.001)
             accel = 0.55 + 0.9 * min(math.hypot(dx, dy) / dt, 1.5)
             g = 2.6 * self.cfg.hand_gain * accel
-            if math.hypot(dx, dy) > 0.0012:
+            if math.hypot(dx, dy) > 0.0012 and self.active_pinch != 2:
                 self.cur = [min(max(self.cur[0] + dx * g, 0), 1), min(max(self.cur[1] + dy * g * 1.1, 0), 1)]
+                if math.hypot(dx, dy) > 0.004:
+                    self.last_hand_move = now
         self.palm = (fx, fy, now)
         self.hist.append((now, self.cur[0], self.cur[1]))
         del self.hist[:-20]
@@ -217,8 +222,14 @@ class Engine:
             elif not self.long_fired:
                 label = "SEGURANDO"
         elif self.pinch == 2:
-            self.out.scroll_move(*self.cur)
-            label = "ROLANDO"
+            # rolagem automática: suba ou desça a mão a partir de onde começou (como um joystick)
+            sv = min(max((self.palm[1] - self.scroll_start_y) / 0.10, -1), 1)
+            if abs(sv) < 0.15:
+                sv = 0.0
+            self.out.auto_scroll(sv)
+            label = "ROLANDO ↑" if sv < 0 else ("ROLANDO ↓" if sv > 0 else "ROLAR: SUBA OU DESÇA A MÃO")
+        if self.pinch:
+            self.last_hand_move = now
 
         if self.pinch != 2:
             if self.pinch == 1 and not self.dragging:
@@ -268,7 +279,8 @@ class Engine:
         self.dragging = False
         self.long_fired = False
         if self.pinch == 2:
-            self.out.scroll_begin(*self.anchor)
+            self.scroll_start_y = self.palm[1] if self.palm else 0.5
+            self.cur = list(self.anchor)
 
     def _end_pinch(self, cancel):
         kind = self.active_pinch
@@ -281,7 +293,7 @@ class Engine:
                 self.out.tap(*self.anchor)
                 self._flash("CLIQUE")
         elif kind == 2:
-            self.out.scroll_end(*self.cur)
+            self.out.auto_scroll_end()
         self.dragging = False
         self.long_fired = False
 
@@ -342,11 +354,18 @@ class Engine:
             self.gx.reset(); self.gy.reset()
             self.dwell_fired = True
 
-        if self.cfg.mode == BOTH and now - self.last_hand_seen < 600:
+        # mãos e olhos se completam: olhos levam o cursor, a mão ajusta e faz as ações
+        hand_here = self.cfg.mode == BOTH and now - self.last_hand_seen < 300
+        if hand_here and (self.active_pinch or now - self.last_hand_move < 450):
             return
         self.last_face_use = now
+        eyes_only = self.cfg.mode == EYES
+        if not eyes_only:
+            self.eyes_closed = False
+            if closed > 0.5:
+                return
 
-        if not self.eyes_closed and closed > 0.6:
+        if eyes_only and not self.eyes_closed and closed > 0.6:
             self.eyes_closed = True
             self.close_start = now
             best = min(self.gaze_hist, key=lambda g: abs(g[0] - (now - 180)), default=None)
@@ -356,14 +375,19 @@ class Engine:
             if closed < 0.35:
                 self.eyes_closed = False
                 dur = now - self.close_start
-                if 400 <= dur <= 1600:
+                if 400 <= dur < 1300 and not self.cfg.dwell:
                     self.out.tap(*self.cur)
                     self._flash("CLIQUE")
                     self.dwell_p, self.dwell_since, self.dwell_fired = list(self.cur), now, True
+                elif 1300 <= dur <= 3000:
+                    self.out.nav("back")
+                    self._flash("VOLTAR")
                 self.gx.reset(); self.gy.reset()
             else:
-                prog = min((now - self.close_start) / 400, 1.0)
-                lab = "ABRA O OLHO" if now - self.close_start > 1600 else ("SOLTE = CLIQUE" if prog >= 1 else None)
+                held = now - self.close_start
+                prog = min(held / 1300, 1.0)
+                lab = ("ABRA O OLHO (CANCELADO)" if held > 3000 else "ABRA = VOLTAR" if held >= 1300
+                       else "ABRA = CLIQUE" if held >= 400 and not self.cfg.dwell else None)
                 self.hud(Hud(True, self.cur[0], self.cur[1], 2, prog, lab, "● OLHOS"))
                 return
 
@@ -378,13 +402,25 @@ class Engine:
             dy = gy - 1.02 if gy > 1.02 else (gy + 0.02 if gy < -0.02 else 0)
             self.model_x = mx = (mx[0] - dx * k, mx[1], mx[2])
             self.model_y = my = (my[0] - dy * k, my[1], my[2])
-        self.cur = [min(max(self.gx.filter(gx, now), 0), 1), min(max(self.gy.filter(gy, now), 0), 1)]
-        self.gaze_hist.append((now, self.cur[0], self.cur[1]))
+        gz = [min(max(self.gx.filter(gx, now), 0), 1), min(max(self.gy.filter(gy, now), 0), 1)]
+        self.gaze_hist.append((now, gz[0], gz[1]))
         del self.gaze_hist[:-20]
+        if hand_here:
+            far = self._dist(gz[0] - self.cur[0], gz[1] - self.cur[1])
+            if far > 0.22:
+                self.gaze_follow = True
+            elif far < 0.06:
+                self.gaze_follow = False
+            if not self.gaze_follow:
+                self.hud(Hud(True, self.cur[0], self.cur[1], 1, 0.0, None, "● OLHOS + MÃO"))
+                return
+        else:
+            self.gaze_follow = False
+        self.cur = gz
         self.out.move(*self.cur)
 
         progress, label = 0.0, None
-        if self.cfg.dwell:
+        if eyes_only and self.cfg.dwell:
             if self._dist(self.cur[0] - self.dwell_p[0], self.cur[1] - self.dwell_p[1]) > 0.12:
                 self.dwell_p, self.dwell_since, self.dwell_fired = list(self.cur), now, False
             if not self.dwell_fired:
@@ -395,7 +431,7 @@ class Engine:
                     self._flash("CLIQUE")
                     progress = 0.0
 
-        edge = 0 if not self.cfg.edge_scroll else (-1 if self.cur[1] < 0.06 else (1 if self.cur[1] > 0.94 else 0))
+        edge = 0 if not (self.cfg.edge_scroll and eyes_only) else (-1 if self.cur[1] < 0.06 else (1 if self.cur[1] > 0.94 else 0))
         if edge:
             if self.edge_dir != edge:
                 self.edge_dir, self.edge_since = edge, now

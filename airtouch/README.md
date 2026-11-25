@@ -1,4 +1,4 @@
-# AirTouch 2.2
+# AirTouch 2.3
 
 Controle o **celular** ou o **computador** inteiro com as mãos e os olhos, pela câmera.
 
@@ -37,7 +37,9 @@ Pausar a qualquer momento: **Ctrl + Alt + P**.
 
 ## Gestos
 
-**Mão** (funciona como um mouse: o cursor anda o quanto a mão anda, em qualquer parte da câmera; tirou a mão, o cursor fica parado)
+Cada gesto faz uma coisa só, e mão e olhos se completam.
+
+**Só mãos** (funciona como um mouse: o cursor anda o quanto a mão anda; tirou a mão, o cursor fica parado)
 
 | Gesto | Celular | PC |
 |---|---|---|
@@ -45,18 +47,32 @@ Pausar a qualquer momento: **Ctrl + Alt + P**.
 | Juntar polegar + indicador e soltar | toque | clique |
 | Juntar e segurar parado | toque longo | clique direito |
 | Juntar e mover | arrastar | arrastar |
-| Juntar polegar + dedo do meio e mover | rolar | rolar |
+| Juntar polegar + dedo do meio e subir/descer a mão | rolagem automática | rolagem automática |
 | Punho fechado, parado | voltar | voltar (Alt+←) |
 | V com dois dedos, parado | tela inicial | área de trabalho |
 | Três dedos, parado | apps recentes | janelas abertas |
 | Indicador + mindinho, parado | notificações | notificações |
 
-**Olhos**
+**Só olhos**
 - Ao ligar (ou em **Recalibrar olhos**), **aponte o rosto e olhe** para a bolinha nos 5 pontos.
-- Virar levemente o rosto e o olhar mexem o cursor. Feche os dois olhos por meio segundo e abra: toque/clique.
-- Opcional (nos ajustes): rolar olhando para o topo ou o fim da tela, e clicar olhando parado num ponto.
+- Virar levemente o rosto e o olhar mexem o cursor.
+- Fechar os olhos por meio segundo e abrir: toque/clique. Fechar por mais de 1,3 s e abrir: voltar.
+- Opcional nos ajustes: clicar olhando parado (substitui a piscada) e rolar olhando para a borda.
+
+**Mãos e olhos juntos** (um completa o outro)
+- Os **olhos levam** o cursor até onde você olha.
+- A **mão faz o ajuste fino e todas as ações** (os mesmos gestos de "Só mãos").
+- Neste modo, piscar não clica e a borda não rola: quem age é a mão. Para o cursor pular, olhe longe dele.
 
 Dica: deixe a câmera parada na sua frente, com o rosto e a mão bem iluminados. A mão é bem mais precisa que os olhos.
+
+## O que mudou na 2.3
+
+- Nenhuma função repetida: mão e olhos se completam.
+  - No modo "mãos e olhos", os olhos levam o cursor e a mão ajusta e faz as ações. Piscar não clica mais nesse modo.
+  - A pinça do dedo do meio, que fazia a mesma coisa que arrastar, agora é a rolagem automática.
+  - Clicar olhando parado substitui a piscada em vez de existir junto com ela.
+  - Só olhos ganhou "voltar" (fechar os olhos por mais tempo).
 
 ## O que mudou na 2.2
 

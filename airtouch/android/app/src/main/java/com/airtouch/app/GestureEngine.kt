@@ -44,6 +44,9 @@ class GestureEngine(
     private var palmX = Float.NaN
     private var palmY = Float.NaN
     private var palmT = 0L
+    private var lastHandMove = 0L     // última vez que a mão mexeu o cursor ou fez pinça
+    private var scrollStartY = 0f     // onde a palma estava ao começar a rolagem
+    private var gazeFollow = false    // modo mãos+olhos: o cursor está indo para onde você olha
     private val gxF = OneEuro(0.6f, 2.5f)
     private val gyF = OneEuro(0.6f, 2.5f)
     private val hist = ArrayList<FloatArray>() // t, x, y (só da mão)
@@ -187,9 +190,10 @@ class GestureEngine(
             val speed = hypot(dx, dy) / dt                        // em "câmeras por segundo"
             val accel = 0.55f + 0.9f * min(speed, 1.5f)            // devagar = preciso, rápido = longe
             val g = 2.6f * cfg.handGain * accel
-            if (hypot(dx, dy) > 0.0012f) {                         // ignora tremidinha
+            if (hypot(dx, dy) > 0.0012f && activePinch != 2) {   // ignora tremidinha; parado ao rolar
                 curX = (curX + dx * g).coerceIn(0f, 1f)
                 curY = (curY + dy * g * 1.1f).coerceIn(0f, 1f)
+                if (hypot(dx, dy) > 0.004f) lastHandMove = now
             }
         }
         palmX = fx; palmY = fy; palmT = now
@@ -236,9 +240,13 @@ class GestureEngine(
                 label = "SEGURANDO"
             }
         } else if (pinch == 2) {
-            out.scrollMove(curX, curY)
-            label = "ROLANDO"
+            // rolagem automática: suba ou desça a mão a partir de onde começou (como um joystick)
+            var sv = ((palmY - scrollStartY) / 0.10f).coerceIn(-1f, 1f)
+            if (abs(sv) < 0.15f) sv = 0f
+            out.autoScroll(sv)
+            label = if (sv < 0f) "ROLANDO ↑" else if (sv > 0f) "ROLANDO ↓" else "ROLAR: SUBA OU DESÇA A MÃO"
         }
+        if (pinch != 0) lastHandMove = now
 
         if (pinch != 2) out.move(if (pinch == 1 && !dragging) anchorX else curX, if (pinch == 1 && !dragging) anchorY else curY)
 
@@ -308,7 +316,10 @@ class GestureEngine(
         activePinch = pinch
         dragging = false
         longFired = false
-        if (pinch == 2) out.scrollBegin(anchorX, anchorY)
+        if (pinch == 2) {
+            scrollStartY = palmY
+            curX = anchorX; curY = anchorY
+        }
     }
 
     private fun endPinch(x: Float, y: Float, cancel: Boolean) {
@@ -323,7 +334,7 @@ class GestureEngine(
                     flash(if (out.isPc) "CLIQUE" else "TOQUE", flashNow())
                 }
             }
-            2 -> out.scrollEnd(x, y)
+            2 -> out.autoScrollEnd()
         }
         dragging = false
         longFired = false
@@ -408,12 +419,18 @@ class GestureEngine(
             dwellFired = true
         }
 
-        // quando a mão está em uso, os olhos descansam
-        if (cfg.mode == Mode.BOTH && now - lastHandSeen < 600) return
+        // Mãos e olhos se completam: os olhos levam o cursor até o lugar,
+        // a mão faz o ajuste fino e todas as ações (clicar, arrastar, rolar, voltar...).
+        val both = cfg.mode == Mode.BOTH
+        val handHere = both && now - lastHandSeen < 300
+        if (handHere && (activePinch != 0 || now - lastHandMove < 450)) return // a mão está trabalhando
         lastFaceUse = now
+        val eyesOnly = cfg.mode == Mode.EYES
 
-        // ---- piscar de propósito = toque
-        if (!eyesClosed && closed > 0.6f) {
+        // ---- só olhos: fechar os olhos e abrir = toque (meio segundo) ou voltar (segurando mais)
+        if (!eyesOnly) eyesClosed = false
+        if (!eyesOnly && closed > 0.5f) return // piscando: o olhar fica impreciso, ignora
+        if (eyesOnly && !eyesClosed && closed > 0.6f) {
             eyesClosed = true
             closeStart = now
             // volta o cursor para onde estava antes de começar a fechar o olho
@@ -429,15 +446,24 @@ class GestureEngine(
             if (closed < 0.35f) {
                 eyesClosed = false
                 val dur = now - closeStart
-                if (dur in 400L..1600L) {
+                if (dur in 400L until 1300L && !cfg.dwell) {
                     out.tap(curX, curY)
                     flash(if (out.isPc) "CLIQUE" else "TOQUE", now)
                     dwellX = curX; dwellY = curY; dwellSince = now; dwellFired = true
+                } else if (dur in 1300L..3000L) {
+                    out.nav(Nav.BACK)
+                    flash("VOLTAR", now)
                 }
                 gxF.reset(); gyF.reset()
             } else {
-                val prog = ((now - closeStart) / 400f).coerceIn(0f, 1f)
-                val lab = if (now - closeStart > 1600) "ABRA O OLHO" else if (prog >= 1f) "SOLTE = TOQUE" else null
+                val held = now - closeStart
+                val prog = if (held < 1300) (held / 1300f).coerceIn(0f, 1f) else 1f
+                val lab = when {
+                    held > 3000 -> "ABRA O OLHO (CANCELADO)"
+                    held >= 1300 -> "ABRA = VOLTAR"
+                    held >= 400 && !cfg.dwell -> if (out.isPc) "ABRA = CLIQUE" else "ABRA = TOQUE"
+                    else -> null
+                }
                 push(HudState(true, curX, curY, 2, false, prog, lab, null, eyeStatus(), false, showCursor = !out.isPc))
                 return
             }
@@ -457,17 +483,30 @@ class GestureEngine(
             if (gx > 1.02f) mx[0] -= (gx - 1.02f) * k else if (gx < -0.02f) mx[0] -= (gx + 0.02f) * k
             if (gy > 1.02f) my[0] -= (gy - 1.02f) * k else if (gy < -0.02f) my[0] -= (gy + 0.02f) * k
         }
-        curX = gxF.filter(gx, now).coerceIn(0f, 1f)
-        curY = gyF.filter(gy, now).coerceIn(0f, 1f)
-        gazeHist.add(floatArrayOf(now.toFloat(), curX, curY))
+        val gzX = gxF.filter(gx, now).coerceIn(0f, 1f)
+        val gzY = gyF.filter(gy, now).coerceIn(0f, 1f)
+        gazeHist.add(floatArrayOf(now.toFloat(), gzX, gzY))
         while (gazeHist.size > 20) gazeHist.removeAt(0)
+        if (handHere) {
+            // mão parada na câmera: o cursor só pula se você olhar para longe dele
+            val far = dist(gzX - curX, gzY - curY)
+            if (far > 0.22f) gazeFollow = true else if (far < 0.06f) gazeFollow = false
+            if (!gazeFollow) {
+                push(HudState(true, curX, curY, 1, false, 0f, null, null, "● OLHOS + MÃO", false, showCursor = !out.isPc))
+                return
+            }
+        } else {
+            gazeFollow = false
+        }
+        curX = gzX
+        curY = gzY
         out.move(curX, curY)
 
         var progress = 0f
         var label: String? = null
 
-        // ---- clicar olhando parado (opcional)
-        if (cfg.dwell) {
+        // ---- só olhos: clicar olhando parado (opcional, substitui a piscada)
+        if (eyesOnly && cfg.dwell) {
             if (dist(curX - dwellX, curY - dwellY) > 0.12f) {
                 dwellX = curX; dwellY = curY; dwellSince = now; dwellFired = false
             }
@@ -483,7 +522,7 @@ class GestureEngine(
         }
 
         // ---- olhar no topo ou no rodapé rola a tela
-        val edge = if (!cfg.edgeScroll) 0 else when {
+        val edge = if (!cfg.edgeScroll || !eyesOnly) 0 else when {
             curY < 0.06f -> -1
             curY > 0.94f -> 1
             else -> 0
@@ -504,7 +543,7 @@ class GestureEngine(
         push(HudState(true, curX, curY, 2, false, progress, label, null, eyeStatus(), false, showCursor = !out.isPc))
     }
 
-    private fun eyeStatus() = if (out.isPc) "● OLHOS → PC" else "● OLHOS"
+    private fun eyeStatus() = (if (cfg.mode == Mode.BOTH) "● OLHOS + MÃO" else "● OLHOS") + if (out.isPc) " → PC" else ""
 
     private fun calPoint(): FloatArray {
         if (!calibrating || calStart < 0) return calPoints[0]

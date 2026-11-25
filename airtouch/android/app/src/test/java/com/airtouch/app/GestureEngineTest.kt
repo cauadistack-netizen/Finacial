@@ -16,9 +16,11 @@ class GestureEngineTest {
         override fun dragStart(x: Float, y: Float) { log.add("dragStart") }
         override fun dragMove(x: Float, y: Float) { if (log.lastOrNull() != "dragMove") log.add("dragMove") }
         override fun dragEnd(x: Float, y: Float) { log.add("dragEnd") }
-        override fun scrollBegin(x: Float, y: Float) { log.add("scrollBegin") }
-        override fun scrollMove(x: Float, y: Float) { if (log.lastOrNull() != "scrollMove") log.add("scrollMove") }
-        override fun scrollEnd(x: Float, y: Float) { log.add("scrollEnd") }
+        override fun autoScroll(v: Float) {
+            val e = if (v < 0) "auto-" else if (v > 0) "auto+" else "auto0"
+            if (log.lastOrNull() != e) log.add(e)
+        }
+        override fun autoScrollEnd() { log.add("autoEnd") }
         override fun scrollStep(dir: Int) { log.add("step$dir") }
         override fun nav(n: Nav) { log.add("nav:$n") }
     }
@@ -104,9 +106,9 @@ class GestureEngineTest {
     fun middlePinchScrolls() {
         val o = Fake(); val e = engine(o)
         feed(e, 600)
-        feed(e, 400, h = H.MID_PINCH, toY = 0.3f)
+        feed(e, 400, h = H.MID_PINCH, toY = 0.3f)   // pinça do meio e sobe a mão
         feed(e, 300, cy = 0.3f)
-        assertEquals(listOf("scrollBegin", "scrollMove", "scrollEnd"), o.log)
+        assertEquals(listOf("auto0", "auto-", "autoEnd"), o.log)
     }
 
     @Test
@@ -252,5 +254,62 @@ class GestureEngineTest {
         repeat(10) { e.onHand(null, 1f, t); t += 33 }
         feed(e, 800, cx = 0.2f, cy = 0.8f)             // volta em outro lugar da câmera
         assertTrue("${o.lastMove[0]} vs $x", abs(o.lastMove[0] - x) < 0.03f)
+    }
+
+    // ------------------------------------------------------------ mãos + olhos se completam
+
+    private fun bothFeed(e: GestureEngine, ms: Long, gaze: Pair<Float, Float>, h: H? = null, cx: Float = 0.5f,
+                         toX: Float = cx, blink: Float = 0f) {
+        val start = t
+        while (t - start < ms) {
+            val k = (t - start).toFloat() / ms
+            e.onHand(if (h == null) null else hand(cx + (toX - cx) * k, 0.5f, h), 1f, t)
+            e.onFace(face(gaze.first, gaze.second), blink, blink, t)
+            t += 33
+        }
+    }
+
+    @Test
+    fun bothModeEyesPointHandClicks() {
+        val o = Fake(true)
+        val e = GestureEngine(o, EngineConfig(mode = Mode.BOTH, screenHW = 0.56f)) {}
+        calibrate(e)
+        bothFeed(e, 1500, 0.8f to 0.3f)                    // sem mão: o olhar leva o cursor
+        assertTrue("${o.lastMove.toList()}", abs(o.lastMove[0] - 0.8f) < 0.06f)
+        bothFeed(e, 700, 0.8f to 0.3f, blink = 0.9f)       // piscar NÃO clica neste modo
+        bothFeed(e, 300, 0.8f to 0.3f)
+        assertTrue(o.log.toString(), o.log.isEmpty())
+        bothFeed(e, 600, 0.8f to 0.3f, H.OPEN)             // mão aparece parada
+        bothFeed(e, 200, 0.8f to 0.3f, H.PINCH)            // pinça = clique onde o olhar levou
+        bothFeed(e, 300, 0.8f to 0.3f, H.OPEN)
+        assertEquals(listOf("tap"), o.log)
+        assertTrue("${o.lastMove.toList()}", abs(o.lastMove[0] - 0.8f) < 0.08f)
+    }
+
+    @Test
+    fun bothModeHandFineTunesAndFarLookJumps() {
+        val o = Fake(true)
+        val e = GestureEngine(o, EngineConfig(mode = Mode.BOTH, screenHW = 0.56f)) {}
+        calibrate(e)
+        bothFeed(e, 1000, 0.5f to 0.5f)
+        bothFeed(e, 600, 0.5f to 0.5f, H.OPEN)
+        bothFeed(e, 500, 0.5f to 0.5f, H.OPEN, cx = 0.5f, toX = 0.53f) // mão ajusta um pouco
+        val x = o.lastMove[0]
+        assertTrue("x=$x", x > 0.52f)
+        bothFeed(e, 600, 0.5f to 0.5f, H.OPEN, cx = 0.53f)              // olhar perto: o ajuste fica
+        assertTrue("${o.lastMove[0]} vs $x", abs(o.lastMove[0] - x) < 0.02f)
+        bothFeed(e, 1200, 0.15f to 0.8f, H.OPEN, cx = 0.53f)            // olhou longe: o cursor vai
+        assertTrue("${o.lastMove.toList()}", o.lastMove[0] < 0.25f && o.lastMove[1] > 0.7f)
+    }
+
+    @Test
+    fun eyesOnlyLongCloseGoesBack() {
+        val o = Fake()
+        val e = GestureEngine(o, EngineConfig(mode = Mode.EYES)) {}
+        calibrate(e)
+        repeat(20) { e.onFace(face(0.5f, 0.5f), 0f, 0f, t); t += 33 }
+        repeat(55) { e.onFace(face(0.5f, 0.5f), 0.9f, 0.9f, t); t += 33 } // ~1,8s
+        repeat(5) { e.onFace(face(0.5f, 0.5f), 0f, 0f, t); t += 33 }
+        assertEquals(listOf("nav:BACK"), o.log)
     }
 }
