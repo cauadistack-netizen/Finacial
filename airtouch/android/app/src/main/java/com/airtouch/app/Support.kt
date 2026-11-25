@@ -60,8 +60,11 @@ object Prefs {
 
 
     /** Tocar com a pinça (polegar na ponta do indicador). Padrão: ligado. Desligado = dobrar o dedo. */
-    fun pinchMode(c: Context): Boolean = sp(c).getBoolean("pinch3", true)
-    fun setPinchMode(c: Context, v: Boolean) = sp(c).edit().putBoolean("pinch3", v).apply()
+    /** Como tocar: "push" = aproximar a mão (padrão), "pinch" = pinça, "bend" = dobrar o dedo. */
+    fun touchMode(c: Context): String = sp(c).getString("touch", "push") ?: "push"
+    fun setTouchMode(c: Context, v: String) = sp(c).edit().putString("touch", v).apply()
+    fun pinchMode(c: Context): Boolean = touchMode(c) == "pinch"
+    fun pushMode(c: Context): Boolean = touchMode(c) == "push"
 
     /** Controle remoto (gestos grandes, como o Spatial Touch) em vez de cursor. Padrão: cursor. */
     fun remoteMode(c: Context): Boolean = sp(c).getBoolean("remote2", false)

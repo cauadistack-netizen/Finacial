@@ -55,7 +55,8 @@ class EngineConfig(
     @Volatile var pinchMode: Boolean = false,      // tocar com a pinça em vez de dobrar o dedo
     @Volatile var remoteMode: Boolean = false,     // controle remoto: gestos grandes, sem cursor
     @Volatile var tremor: Boolean = false,         // estabilizar tremor (tremor essencial); no app vem ligado
-    @Volatile var height: Float = 0f               // altura da "tela no ar": 0 = mão alta, 1 = mão bem baixa (sentado)
+    @Volatile var height: Float = 0f,              // altura da "tela no ar": 0 = mão alta, 1 = mão bem baixa (sentado)
+    @Volatile var pushMode: Boolean = false        // tocar APROXIMANDO a mão da câmera (afastar solta); vence a pinça
 )
 
 /**
@@ -108,7 +109,9 @@ class GestureEngine(
         val bend: Float,                     // dobra REAL do indicador em graus (3D), NaN se não tiver 3D
         val pinchCm: Float,                  // distância polegar→ponta em cm (3D) — NÃO usada na pinça (a IA erra a profundidade)
         val thumbBase: Float,                // polegar→base do indicador ÷ palma (na pinça fica longe; no punho, perto)
-        val idx3d: Float = Float.NaN         // ponta→base do indicador em cm (3D): punho 1,7–2,0 | pinça 6–7
+        val idx3d: Float = Float.NaN,        // ponta→base do indicador em cm (3D): punho 1,7–2,0 | pinça 6–7
+        val palm: Float = 0f,                // tamanho da palma na imagem (cresce quando a mão chega perto)
+        val lShape: Boolean = false          // "L": indicador para cima, polegar para o lado, outros fechados
     )
 
     /**
@@ -129,10 +132,54 @@ class GestureEngine(
         fun reset() {
             baseRatio = Float.NaN; baseLen = Float.NaN; downN = 0; upN = 0; flex = 1f; bend = Float.NaN; bendMed.reset()
             pinch = Float.NaN; pinchMed.reset(); offX = Float.NaN; offY = Float.NaN; lastPressed = false
+            sizeHist.clear(); pushMed.reset(); push = 1f; pressBase = Float.NaN; scale = 1f
+        }
+
+        // ---- aproximar: a palma fica maior na imagem quando a mão chega perto da câmera
+        private val sizeHist = ArrayDeque<FloatArray>()  // t, tamanho da palma
+        private val pushMed = Median(3)
+        var push = 1f              // tamanho agora ÷ tamanho de antes (1 = parado)
+        private var pressBase = Float.NaN
+        private var scale = 1f     // para tirar o "escorregar" do cursor quando a mão chega perto
+
+        /** Tamanho da palma de um instante antes (0,5 a 1,2 s atrás): aproximar devagar não conta. */
+        private fun baseSize(now: Long): Float {
+            var sum = 0f; var n = 0
+            for (e in sizeHist) { val age = now - e[0].toLong(); if (age in 500..1200) { sum += e[1]; n++ } }
+            if (n > 0) return sum / n
+            val first = sizeHist.firstOrNull() ?: return Float.NaN
+            return if (now - first[0].toLong() >= 250) first[1] else Float.NaN
+        }
+
+        private fun pushUpdate(h: HandInfo, now: Long, pressed: Boolean): Boolean {
+            sizeHist.addLast(floatArrayOf(now.toFloat(), h.palm))
+            while (sizeHist.size > 2 && now - sizeHist.first()[0].toLong() > 1300) sizeHist.removeFirst()
+            if (!pressed) {
+                val base = baseSize(now)
+                if (base.isNaN() || base <= 0f) { push = 1f; scale = 1f; downN = 0; return false }
+                val r = h.palm / base
+                push = if (cfg.tremor) pushMed.add(r) else r
+                scale = r
+                downN = if (push > PUSH_IN) downN + 1 else 0
+                if (downN >= 2) { pressBase = base; upN = 0; return true }
+                return false
+            }
+            val r = h.palm / pressBase
+            push = if (cfg.tremor) pushMed.add(r) else r
+            scale = r
+            upN = if (push < PUSH_OUT) upN + 1 else 0
+            if (upN >= 2) {
+                // soltou: começa a medir de novo a partir de agora (a mão está mais longe)
+                sizeHist.clear(); sizeHist.addLast(floatArrayOf(now.toFloat(), h.palm)); pushMed.reset()
+                downN = 0; push = 1f; scale = 1f
+                return false
+            }
+            return true
         }
 
         fun update(h: HandInfo, now: Long, pressed: Boolean): Boolean {
             lastPressed = pressed
+            if (cfg.pushMode) { flex = 1f; return pushUpdate(h, now, pressed) }
             if (cfg.pinchMode) {
                 flex = 1f
                 // Pinça medida NA IMAGEM, relativa ao tamanho da palma (funciona em qualquer ângulo).
@@ -212,6 +259,7 @@ class GestureEngine(
 
         /** Quanto falta para tocar (0..1), para o anel do cursor. */
         fun progress(): Float = when {
+            cfg.pushMode -> ((push - 1f) / (PUSH_IN - 1f)).coerceIn(0f, 1f)   // anel enche ao aproximar
             cfg.pinchMode && !pinch.isNaN() -> ((0.62f - pinch) / (0.62f - PINCH_CLOSE)).coerceIn(0f, 1f)  // anel enche ao aproximar os dedos
             cfg.pinchMode -> 0f
             !bend.isNaN() -> ((bend - 25f) / 30f).coerceIn(0f, 1f)
@@ -220,6 +268,11 @@ class GestureEngine(
 
         /** Ponto do cursor na imagem (x normal, não em unidades de y). */
         fun point(h: HandInfo): FloatArray {
+            if (cfg.pushMode) {
+                // chegar perto da câmera "abre" a imagem a partir do meio: desfaz isso, para o cursor não escorregar
+                val k = scale.coerceIn(0.7f, 1.6f)
+                return floatArrayOf(0.5f + (h.tipX - 0.5f) / k, 0.5f + (h.tipY - 0.5f) / k)
+            }
             if (cfg.pinchMode) {
                 // Pinça: o cursor fica preso na junta da base do indicador (quase não mexe ao juntar os dedos)
                 // + a distância até a ponta medida com a pinça ABERTA. Juntar os dedos não tira o cursor do lugar.
@@ -434,7 +487,9 @@ class GestureEngine(
             (x(0) + x(5) + x(17)) / 3f, (y(0) + y(5) + y(17)) / 3f,
             x(5), y(5), (x(8) - x(5)) / len, (y(8) - y(5)) / len, len,
             d(8, 0) / size, d(4, 8) / size, aspect, bendOf(world), pinchCmOf(world),
-            d(4, 5) / size, idxCmOf(world)
+            d(4, 5) / size, idxCmOf(world),
+            (d(0, 5) + d(0, 17) + d(5, 17)) / 3f,
+            pointing && !ext(12, 10) && !ext(16, 14) && !ext(20, 18) && thumb > 0.55f
         )
     }
 
@@ -501,7 +556,7 @@ class GestureEngine(
         val pressed = presser.update(prim, now, touching || zooming)
         // um toque NOVO só começa com o dedo para fora (num punho a ponta fica perto do pulso)
         val wantTouch = pressed && now - handSince > 250 &&
-            (touching || zooming || cfg.pinchMode || (prim.tipOut > 1.0f && !(prim.bend > 110f)))
+            (touching || zooming || cfg.pinchMode || cfg.pushMode || (prim.tipOut > 1.0f && !(prim.bend > 110f)))
         val pressProgress = presser.progress()
 
         // ---------- cursor = onde a ponta do indicador estaria com o dedo esticado
@@ -536,7 +591,7 @@ class GestureEngine(
         var progress = if (touching) 0f else pressProgress
 
         // fechou a mão em punho no meio de um toque (sem arrastar): cancela, não é toque
-        if (touching && !dragging && !nativeMoved && !cfg.pinchMode && (prim.tipOut < 0.95f || prim.bend > 110f)) {
+        if (touching && !dragging && !nativeMoved && !cfg.pinchMode && !cfg.pushMode && (prim.tipOut < 0.95f || prim.bend > 110f)) {
             endTouch(cancel = true)
             presser.lastStraight = -10_000L // só toca de novo depois de esticar o dedo
         }
@@ -573,14 +628,14 @@ class GestureEngine(
             return
         }
 
-        // ---------- menu: mão aberta parada abre/fecha
-        if (!touching && prim.palmOpen) {
+        // ---------- menu: um "L" em cada mão (parado meio segundo) abre/fecha
+        if (!touching && sec != null && prim.lShape && sec.lShape) {
             if (palmSince == 0L || hypot(prim.cx - palmX, prim.cy - palmY) > prim.size * 0.35f) {
                 palmSince = now; palmX = prim.cx; palmY = prim.cy
             }
             if (!palmFired) {
                 progress = ((now - palmSince) / 650f).coerceIn(0f, 1f)
-                label = if (menu == null) "MENU" else "FECHAR MENU"
+                label = if (menu == null) "MENU (L + L)" else "FECHAR MENU"
                 if (progress >= 1f && cfg.menu.isNotEmpty()) {
                     palmFired = true
                     if (menu == null) {
@@ -719,7 +774,7 @@ class GestureEngine(
         }
 
         // pinça quase fechada mas não contou: diz o porquê (ajuda a acertar o gesto)
-        if (cfg.pinchMode && !touching && menu == null && label == null && prim.tipRatio < 0.5f) {
+        if (cfg.pinchMode && !cfg.pushMode && !touching && menu == null && label == null && prim.tipRatio < 0.5f) {
             label = when {
                 prim.tipRatio >= PINCH_CLOSE -> "JUNTE MAIS O POLEGAR NA PONTA"
                 !isPinch(prim.tipRatio, prim.thumbBase, prim.tipOut, prim.idx3d) -> "PARECE PUNHO: ABRA UM POUCO O INDICADOR"
@@ -1002,6 +1057,8 @@ class GestureEngine(
     }
 
     companion object {
+        const val PUSH_IN = 1.12f      // palma 12% maior que um instante antes = encostou
+        const val PUSH_OUT = 1.05f     // voltou para perto do tamanho de antes = soltou
         const val PINCH_CLOSE = 0.32f   // polegar→ponta do indicador ÷ palma: abaixo disso junta
         const val PINCH_OPEN = 0.40f    // acima disso solta
 

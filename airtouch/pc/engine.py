@@ -182,11 +182,12 @@ EDGE_HINTS = {"bottom": "↑ SUBA = ÁREA DE TRABALHO", "left": "DESLIZE PARA DE
 
 class Config:
     def __init__(self, reach=1.0, screen_hw=9 / 16, dock=None, right_edge_back=False, menu=None, pinch_mode=False,
-                 tremor=False, height=0.0):
+                 tremor=False, height=0.0, push_mode=False):
         self.reach, self.screen_hw = reach, screen_hw
         self.height = height  # altura da "tela no ar": 0 = mão alta, 1 = mão bem baixa (sentado)
         self.tremor = tremor  # estabilizar tremor (tremor essencial); no programa vem ligado
         self.pinch_mode = pinch_mode  # tocar com a pinça em vez de dobrar o dedo
+        self.push_mode = push_mode    # tocar APROXIMANDO a mão da câmera (afastar solta); vence a pinça
         self.right_edge_back = right_edge_back  # no PC a borda direita tem os botões
         self.dock = pc_dock() if dock is None else dock
         self.menu = pc_menu() if menu is None else menu
@@ -230,6 +231,7 @@ def idx_cm_of(w):
 
 
 PINCH_CLOSE, PINCH_OPEN = 0.32, 0.40
+PUSH_IN, PUSH_OUT = 1.12, 1.05  # palma 12% maior que um instante antes = encostou; volta a 5% = soltou
 
 
 def is_pinch(tip_ratio, thumb_base, tip_out, idx_cm=None):
@@ -268,6 +270,9 @@ class HandInfo:
         self.tip_out = d(8, 0) / self.size                # ponta longe do pulso (no punho fica perto)
         self.tip_ratio = d(4, 8) / self.size              # pinça
         self.thumb_base = d(4, 5) / self.size  # polegar→base do indicador (longe na pinça)
+        self.palm = (d(0, 5) + d(0, 17) + d(5, 17)) / 3   # tamanho da palma (cresce quando a mão chega perto)
+        # "L": indicador para cima, polegar para o lado, outros dedos fechados
+        self.l_shape = self.pointing and not ext(12, 10) and not ext(16, 14) and not ext(20, 18) and self.thumb > 0.55
 
 
 class Presser:
@@ -291,9 +296,59 @@ class Presser:
         self.last_pressed = False
         self.off = None  # ponta do indicador − junta da base, medido com a pinça ABERTA
         self.last_bent = -10_000  # o deslize rápido não vale logo depois do dedo dobrar
+        self.size_hist = []       # (t, tamanho da palma) para o modo aproximar
+        self.push_hist = []
+        self.push = 1.0
+        self.press_base = None
+        self.scale = 1.0
+
+    def _base_size(self, now):
+        """Tamanho da palma de um instante antes (0,5 a 1,2 s atrás): aproximar devagar não conta."""
+        w = [sz for (tt, sz) in self.size_hist if 500 <= now - tt <= 1200]
+        if w:
+            return sum(w) / len(w)
+        if self.size_hist and now - self.size_hist[0][0] >= 250:
+            return self.size_hist[0][1]
+        return None
+
+    def _push_val(self, r):
+        if not self.cfg.tremor:
+            return r
+        self.push_hist = (self.push_hist + [r])[-3:]
+        return sorted(self.push_hist)[len(self.push_hist) // 2]
+
+    def _push_update(self, h, now, pressed):
+        self.size_hist.append((now, h.palm))
+        while len(self.size_hist) > 2 and now - self.size_hist[0][0] > 1300:
+            self.size_hist.pop(0)
+        if not pressed:
+            base = self._base_size(now)
+            if not base:
+                self.push = self.scale = 1.0
+                self.down_n = 0
+                return False
+            r = h.palm / base
+            self.push, self.scale = self._push_val(r), r
+            self.down_n = self.down_n + 1 if self.push > PUSH_IN else 0
+            if self.down_n >= 2:
+                self.press_base, self.up_n = base, 0
+                return True
+            return False
+        r = h.palm / self.press_base
+        self.push, self.scale = self._push_val(r), r
+        self.up_n = self.up_n + 1 if self.push < PUSH_OUT else 0
+        if self.up_n >= 2:
+            self.size_hist = [(now, h.palm)]
+            self.push_hist = []
+            self.down_n, self.push, self.scale = 0, 1.0, 1.0
+            return False
+        return True
 
     def update(self, h, now, pressed):
         self.last_pressed = pressed
+        if self.cfg.push_mode:
+            self.flex = 1.0
+            return self._push_update(h, now, pressed)
         if self.cfg.pinch_mode:
             self.flex = 1.0
             # (a medida 3D da IA erra quando os dedos se encostam: usamos a da imagem, que vale em qualquer ângulo)
@@ -351,6 +406,8 @@ class Presser:
         return self.up_n < 2
 
     def progress(self):
+        if self.cfg.push_mode:
+            return min(max((self.push - 1) / (PUSH_IN - 1), 0), 1)
         if self.cfg.pinch_mode:
             return 0.0 if self.pinch is None else min(max((0.62 - self.pinch) / (0.62 - PINCH_CLOSE), 0), 1)
         if self.bend is not None:
@@ -358,6 +415,10 @@ class Presser:
         return min(max((1 - self.flex) / 0.28, 0), 1)
 
     def point(self, h):
+        if self.cfg.push_mode:
+            # chegar perto "abre" a imagem a partir do meio: desfaz isso para o mouse não escorregar
+            k = min(max(self.scale, 0.7), 1.6)
+            return 0.5 + (h.tip_x - 0.5) / k, 0.5 + (h.tip_y - 0.5) / k
         if self.cfg.pinch_mode:
             # cursor preso na junta da base do indicador + distância até a ponta medida com a pinça aberta:
             # juntar os dedos não tira o mouse do lugar
@@ -527,7 +588,7 @@ class Engine:
         # toque: dobrar o dedo (ou pinça); um toque NOVO só começa com o dedo para fora (punho não toca)
         pressed = self.presser.update(prim, now, self.touching or self.zooming)
         want = pressed and now - self.hand_since > 250 and (
-            self.touching or self.zooming or self.cfg.pinch_mode or (prim.tip_out > 1.0 and not (prim.bend or 0) > 110))
+            self.touching or self.zooming or self.cfg.pinch_mode or self.cfg.push_mode or (prim.tip_out > 1.0 and not (prim.bend or 0) > 110))
         press_progress = self.presser.progress()
 
         # mouse = onde a ponta do indicador estaria com o dedo esticado (não pula ao dobrar)
@@ -561,7 +622,7 @@ class Engine:
         progress = 0.0 if self.touching else press_progress
 
         # fechou a mão em punho no meio de um toque (sem arrastar): cancela
-        if self.touching and not self.dragging and not self.cfg.pinch_mode and (prim.tip_out < 0.95 or (prim.bend or 0) > 110):
+        if self.touching and not self.dragging and not self.cfg.pinch_mode and not self.cfg.push_mode and (prim.tip_out < 0.95 or (prim.bend or 0) > 110):
             self._end_touch(cancel=True)
             self.presser.last_straight = -10_000
 
@@ -589,13 +650,13 @@ class Engine:
             self._hud(True, 0.0, "ZOOM", prim.p, "● ZOOM", sec.p)
             return
 
-        # menu: mão aberta parada abre/fecha
-        if not self.touching and prim.palm_open:
+        # menu: um "L" em cada mão (parado meio segundo) abre/fecha
+        if not self.touching and sec is not None and prim.l_shape and sec.l_shape:
             if self.palm_since == 0 or math.hypot(prim.cx - self.palm_at[0], prim.cy - self.palm_at[1]) > prim.size * 0.35:
                 self.palm_since, self.palm_at = now, (prim.cx, prim.cy)
             if not self.palm_fired:
                 progress = min((now - self.palm_since) / 650, 1.0)
-                label = "MENU" if self.menu is None else "FECHAR MENU"
+                label = "MENU (L + L)" if self.menu is None else "FECHAR MENU"
                 if progress >= 1 and self.cfg.menu:
                     self.palm_fired = True
                     if self.menu is None:

@@ -37,7 +37,7 @@ def world(bend, index_up=True):
     return w
 
 
-def hand(tx, ty, closed=False, index_up=True, palm=False, bend=None):
+def hand(tx, ty, closed=False, index_up=True, palm=False, bend=None, thumb_out=False, near=1.0):
     """Mão apontando; ponta do indicador esticado em (tx, ty); closed = dedo dobrado "tocando"."""
     bend = (1.0 if closed else 0.0) if bend is None else bend
     u = 0.1
@@ -54,11 +54,14 @@ def hand(tx, ty, closed=False, index_up=True, palm=False, bend=None):
         else:
             s(b + 1, mx, my - 0.3); s(b + 2, mx, my - 0.15); s(b + 3, mx, my + 0.1)
     s(1, -0.35, 0.5); s(2, -0.6, 0.35)
-    if palm:
+    if palm or thumb_out:
         s(3, -0.8, 0.15); s(4, -1.0, 0.0)
     else:
         s(3, -0.55, 0.1); s(4, -0.5, -0.1)
-    return p
+    # perspectiva: mais perto da câmera (k > 1) tudo se afasta do meio da imagem
+    if near == 1.0:
+        return p
+    return [(0.5 + (x - 0.5) * near, 0.5 + (y - 0.5) * near) for (x, y) in p]
 
 
 class T(unittest.TestCase):
@@ -77,6 +80,13 @@ class T(unittest.TestCase):
             b = bend + (to_bend - bend) * k
             e.on_hand(hand(tx + (to_x - tx) * k, ty + (to_y - ty) * k, closed, index_up, palm, b), 1.0, self.t,
                       world(b, index_up))
+            self.t += 33
+
+    def feed_ll(self, e, ms):
+        start = self.t
+        while self.t - start < ms:
+            e.on_hands([hand(0.5, 0.45, thumb_out=True), hand(0.75, 0.45, thumb_out=True)], 1.0, self.t,
+                       [world(0, True), world(0, True)])
             self.t += 33
 
     def close(self, e, tx=0.5, ty=0.45, hold=150):
@@ -174,13 +184,13 @@ class T(unittest.TestCase):
 
     def test_menu(self):
         o = Fake(); e = self.eng(o)
-        self.feed(e, 600); self.feed(e, 900, palm=True)
+        self.feed(e, 600); self.feed_ll(e, 900)
         slot = next(s for s in e.layout_menu() if s.item.id == "browser")
         fx, fy = slot.cx * 0.6 + 0.2, slot.cy * 0.6 + 0.15
         self.feed(e, 500, 0.5, 0.45, to_x=fx, to_y=fy); self.feed(e, 400, fx, fy); self.close(e, fx, fy)
         self.assertEqual(o.log, ["menu:browser"])
         o = Fake(); e = self.eng(o)
-        self.feed(e, 600); self.feed(e, 900, palm=True); self.feed(e, 600); self.close(e)
+        self.feed(e, 600); self.feed_ll(e, 900); self.feed(e, 600); self.close(e)
         self.assertEqual(o.log, [])
         self.close(e)
         self.assertEqual(o.log, ["tap"])
@@ -305,6 +315,45 @@ class CurledPinchTest(unittest.TestCase):
         self.assertTrue(is_pinch(0.17, 0.67, 1.26, 6.9))
         self.assertFalse(is_pinch(0.18, 0.13, 0.95, 1.7))
         self.assertFalse(is_pinch(0.22, 0.12, 0.91, 2.0))
+
+
+class PushTest(unittest.TestCase):
+    """Aproximar a mão = clicar; afastar = soltar."""
+
+    def setUp(self):
+        self.t = 1000
+
+    def feed(self, e, ms, k=1.0, to_k=None, y=0.35, to_y=None):
+        to_k = k if to_k is None else to_k
+        to_y = y if to_y is None else to_y
+        start = self.t
+        while self.t - start < ms:
+            a = (self.t - start) / ms
+            e.on_hand(hand(0.6, y + (to_y - y) * a, near=k + (to_k - k) * a), 1.0, self.t)
+            self.t += 33
+
+    def eng(self, o, tremor=False):
+        return Engine(o, Config(reach=2 / 3, screen_hw=0.56, push_mode=True, tremor=tremor))
+
+    def test_quick_push_clicks(self):
+        for tremor in (False, True):
+            o = Fake(); e = self.eng(o, tremor)
+            self.feed(e, 1200)
+            self.feed(e, 130, 1.0, 1.2); self.feed(e, 100, 1.2); self.feed(e, 130, 1.2, 1.0); self.feed(e, 700)
+            self.assertEqual(o.log, ["tap"], f"tremor={tremor}")
+
+    def test_slow_approach_does_nothing(self):
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 1200); self.feed(e, 4000, 1.0, 1.35); self.feed(e, 4000, 1.35, 1.0)
+        self.assertEqual(o.log, [])
+
+    def test_push_and_move_drags(self):
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 1200)
+        self.feed(e, 130, 1.0, 1.2); self.feed(e, 300, 1.2)
+        self.feed(e, 600, 1.2, y=0.35, to_y=0.2); self.feed(e, 130, 1.2, 1.0, y=0.2); self.feed(e, 600, y=0.2)
+        self.assertEqual(o.log[0], "dragStart", o.log)
+        self.assertEqual(o.log[-1], "dragEnd", o.log)
 
 if __name__ == "__main__":
     unittest.main()

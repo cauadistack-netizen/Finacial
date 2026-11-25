@@ -292,7 +292,7 @@ class App:
 
         from pc_output import PcOutput
         self.output = PcOutput(self.sw, self.sh)
-        self.cfg = Config(screen_hw=self.sh / self.sw, tremor=True, pinch_mode=True, height=0.6)
+        self.cfg = Config(screen_hw=self.sh / self.sw, tremor=True, pinch_mode=False, height=0.6, push_mode=True)
         self.engine = Engine(self.output, self.cfg, self.on_hud)
 
         self._build()
@@ -347,9 +347,12 @@ class App:
         self.tremor = tk.BooleanVar(value=True)
         ttk.Checkbutton(card, text="Estabilizar tremor (tremor essencial)", variable=self.tremor,
                         command=self._apply).pack(anchor="w", pady=(6, 0))
-        self.pinch = tk.BooleanVar(value=True)
-        ttk.Checkbutton(card, text="Tocar com a pinça (desligado = dobrar o dedo)", variable=self.pinch,
-                        command=self._apply).pack(anchor="w", pady=(6, 0))
+        ttk.Label(card, text="Como clicar").pack(anchor="w", pady=(6, 0))
+        self.touch = tk.StringVar(value="push")
+        for val, txt in (("push", "✋ Aproximar a mão da câmera (afastar solta)"),
+                         ("pinch", "🤏 Pinça (polegar na ponta do indicador)"),
+                         ("bend", "☝️ Dobrar o dedo indicador")):
+            ttk.Radiobutton(card, text=txt, value=val, variable=self.touch, command=self._apply).pack(anchor="w")
         row = ttk.Frame(card, style="Card.TFrame")
         row.pack(anchor="w", pady=(8, 0))
         ttk.Label(row, text="Webcam número: ").pack(side="left")
@@ -382,13 +385,13 @@ class App:
         ttk.Label(help_, justify="left", wraplength=360, text=(
             "É como uma tela de toque no ar:\n"
             "☝️ APONTE COM O INDICADOR = o mouse fica na ponta do dedo\n"
-            "🤏 PINÇA (polegar na ponta do indicador): apertadinha = clique\n"
-            "    (apertar e segurar = clique direito · apertar e mover = arrastar)\n"
+            "✋ APROXIMAR a mão da câmera rapidinho = clique (afastar = soltar)\n"
+            "    (aproximar e segurar = clique direito · aproximar e mover = arrastar)\n"
             "⚡ Dedo RÁPIDO para cima/baixo = rolar a página\n"
-            "🖐 MÃO ABERTA parada = menu de comandos (navegador, YouTube, print, volume…)\n"
-            "🙌 DUAS MÃOS: pinça com as duas e afaste/aproxime = zoom\n"
+            "🤟🤟 UM \"L\" EM CADA MÃO, parado = menu de comandos (navegador, YouTube, print, volume…)\n"
+            "🙌 DUAS MÃOS: clique com as duas e afaste/junte = zoom\n"
             "⌨ Botão ⌨ na direita (ou no menu) = teclado holográfico\n"
-            "BORDAS (pinça na borda e deslize): de baixo = área de trabalho,\n"
+            "BORDAS (clique na borda e deslize): de baixo = área de trabalho,\n"
             "    embaixo de lado = trocar janela, da esquerda = voltar, de cima = notificações"
         )).pack(anchor="w")
 
@@ -450,7 +453,8 @@ class App:
     def _apply(self):
         self.cfg.reach = float(self.reach.get())
         self.cfg.height = float(self.height.get())
-        self.cfg.pinch_mode = bool(self.pinch.get())
+        self.cfg.pinch_mode = self.touch.get() == "pinch"
+        self.cfg.push_mode = self.touch.get() == "push"
         self.cfg.tremor = bool(self.tremor.get())
 
     # ------------------------------------------------------------ ações

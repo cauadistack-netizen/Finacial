@@ -43,7 +43,7 @@ class GestureEngineTest {
      * A "tela no ar" dos testes vai de 0.2 a 0.8 em x e de 0.03 a 0.63 em y.
      */
     private fun hand(tx: Float, ty: Float, closed: Boolean = false, indexUp: Boolean = true, palm: Boolean = false,
-                     bend: Float = if (closed) 1f else 0f): FloatArray {
+                     bend: Float = if (closed) 1f else 0f, thumbOut: Boolean = false): FloatArray {
         val u = 0.1f
         val wx = tx + 0.3f * u; val wy = ty - 0.12f + 1.81f * u
         val p = FloatArray(42)
@@ -62,7 +62,7 @@ class GestureEngineTest {
             }
         }
         set(1, -0.35f, 0.5f); set(2, -0.6f, 0.35f)
-        if (palm) { set(3, -0.8f, 0.15f); set(4, -1.0f, 0.0f) }
+        if (palm || thumbOut) { set(3, -0.8f, 0.15f); set(4, -1.0f, 0.0f) }
         else { set(3, -0.55f, 0.1f); set(4, -0.5f, -0.1f) }        // polegar relaxado
         return p
     }
@@ -92,6 +92,16 @@ class GestureEngineTest {
             val b = bend + (toBend - bend) * k
             e.onHand(hand(tx + (toX - tx) * k, ty + (toY - ty) * k, closed, indexUp, palm, b), 1f, t,
                 if (with3d) world(b, indexUp) else null)
+            t += 33
+        }
+    }
+
+    /** Um "L" em cada mão (indicador para cima, polegar para o lado, outros dedos fechados). */
+    private fun feedLL(e: GestureEngine, ms: Long) {
+        val start = t
+        while (t - start < ms) {
+            e.onHands(listOf(hand(0.5f, 0.45f, thumbOut = true), hand(0.75f, 0.45f, thumbOut = true)), 1f, t,
+                listOf(world(0f), world(0f)))
             t += 33
         }
     }
@@ -297,10 +307,10 @@ class GestureEngineTest {
     }
 
     @Test
-    fun openPalmOpensMenuAndSubmenuRunsTheCommand() {
+    fun twoLsOpenMenuAndSubmenuRunsTheCommand() {
         val o = Fake(); val e = engine(o)
         feed(e, 600)
-        feed(e, 900, palm = true)                         // mão aberta parada: abre o menu
+        feedLL(e, 900)                                    // L nas duas mãos, parado: abre o menu
         goTo(e, e.layoutMenu().first { it.item.id == "apps" })        // APPS ▸ abre outra roda
         assertTrue(o.log.toString(), o.log.isEmpty())
         val apps = GestureEngine.phoneMenu().first { it.id == "apps" }.children
@@ -311,7 +321,7 @@ class GestureEngineTest {
     @Test
     fun centerOfSubmenuGoesBack() {
         val o = Fake(); val e = engine(o)
-        feed(e, 600); feed(e, 900, palm = true)
+        feed(e, 600); feedLL(e, 900)
         goTo(e, e.layoutMenu().first { it.item.id == "media" })
         feed(e, 300); close(e)                            // toque no meio = voltar
         goTo(e, e.layoutMenu().first { it.item.id == "like" })        // de novo na roda principal
@@ -321,10 +331,21 @@ class GestureEngineTest {
     @Test
     fun tappingOutsideTheMenuJustClosesIt() {
         val o = Fake(); val e = engine(o)
-        feed(e, 600); feed(e, 900, palm = true); feed(e, 600)
+        feed(e, 600); feedLL(e, 900); feed(e, 600)
         close(e)                                          // toque no meio (fora dos itens)
         assertTrue(o.log.toString(), o.log.isEmpty())
         close(e)                                          // agora sem menu: toque normal
+        assertEquals(listOf("tap"), o.log)
+    }
+
+    @Test
+    fun openPalmOrOneLDoesNotOpenTheMenu() {
+        val o = Fake(); val e = engine(o)
+        feed(e, 600); feed(e, 1500, palm = true)          // mão aberta: não é mais o menu
+        val start = t
+        while (t - start < 1500) { e.onHand(hand(0.5f, 0.45f, thumbOut = true), 1f, t, world(0f)); t += 33 }  // um L só
+        feed(e, 300)
+        close(e)                                          // sem menu aberto: toque normal
         assertEquals(listOf("tap"), o.log)
     }
 

@@ -1,4 +1,4 @@
-# AirTouch 11.5
+# AirTouch 12.0
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -90,6 +90,16 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 12.0
+
+- **Novo jeito de tocar (padrão): APROXIMAR a mão da câmera.** Chegar perto rapidinho (uns 3 a 5 cm) = encostar; afastar = soltar.
+  - aproximar e afastar = toque · aproximar e ficar parado = toque longo · aproximar e mover = arrastar/rolar
+  - chegar perto **devagar** não toca (o app compara com o tamanho da mão de meio segundo antes)
+  - o cursor não escorrega quando a mão chega perto: o app desfaz o efeito da perspectiva
+  - a pinça e dobrar o dedo continuam como opção em Ajustes → "Como tocar"
+- **Menu em roda: um "L" em cada mão** (indicador para cima, polegar para o lado, outros dedos fechados), parado meio segundo. Abre e fecha. A mão aberta não abre mais o menu (para não repetir função).
+- Igual no PC.
 
 ## O que mudou na 11.5
 

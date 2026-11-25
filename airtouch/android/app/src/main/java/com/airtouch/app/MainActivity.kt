@@ -305,14 +305,27 @@ class MainActivity : Activity() {
         c4.addView(slider("Altura da mão (para a direita = mão mais baixa, bom para trabalhar sentado)", Prefs.height(this), 0f, 1f) {
             Prefs.setHeight(this, it)
         })
-        c4.addView(Switch(this).apply {
-            text = "Tocar com a PINÇA (polegar na ponta do indicador). Desligado = tocar dobrando o dedo"
-            setTextColor(Color.WHITE)
-            isChecked = Prefs.pinchMode(this@MainActivity)
-            setOnCheckedChangeListener { _: CompoundButton, v: Boolean ->
-                Prefs.setPinchMode(this@MainActivity, v); TrackingService.settingsChanged(this@MainActivity)
+        c4.addView(text("Como tocar", 13f, dim).also { margin(it, 0, 12, 0, 0) })
+        val modes = listOf(
+            "push" to "✋ APROXIMAR a mão da câmera (afastar solta)",
+            "pinch" to "🤏 PINÇA (polegar na ponta do indicador)",
+            "bend" to "☝️ DOBRAR o dedo indicador"
+        )
+        c4.addView(RadioGroup(this).apply {
+            val cur = Prefs.touchMode(this@MainActivity)
+            modes.forEachIndexed { i, (id, label) ->
+                addView(RadioButton(this@MainActivity).apply {
+                    this.id = 7000 + i
+                    text = label
+                    setTextColor(Color.WHITE)
+                    isChecked = id == cur
+                })
             }
-        }.also { margin(it, 0, 8, 0, 0) })
+            setOnCheckedChangeListener { _, checked ->
+                val m = modes.getOrNull(checked - 7000)?.first ?: return@setOnCheckedChangeListener
+                Prefs.setTouchMode(this@MainActivity, m); TrackingService.settingsChanged(this@MainActivity)
+            }
+        })
         root.addView(c4)
 
         // ligar
@@ -330,22 +343,21 @@ class MainActivity : Activity() {
                     "enquanto a mão só treme. Movimentos de verdade passam normalmente.\n\n" +
                 "É como uma tela de toque no ar:\n\n" +
                     "☝️ APONTE COM O INDICADOR = o cursor fica na ponta do dedo\n\n" +
-                    "🤏 PINÇA = encostar o polegar na ponta do indicador\n" +
-                    "     • juntar e soltar = toque\n" +
-                    "     • juntar e manter PARADO = toque longo (o dedo virtual não treme)\n" +
-                    "     • juntar e mover a mão = arrastar / rolar (a tela anda quase o dobro)\n" +
-                    "     • segurar e depois mover = toque longo e arrastar (ex.: mover um ícone)\n" +
-                    "     Juntar os dedos não tira o cursor do lugar. O anel enche conforme os dedos se aproximam.\n" +
-                    "     (Prefere dobrar o dedo? Desligue a pinça nos ajustes.)\n\n" +
+                    "✋ TOCAR = aproximar a mão da câmera rapidinho (uns 3 a 5 cm); afastar = soltar\n" +
+                    "     • aproximar e afastar = toque\n" +
+                    "     • aproximar e manter PARADO = toque longo (o dedo virtual não treme)\n" +
+                    "     • aproximar e mover a mão = arrastar / rolar (a tela anda quase o dobro)\n" +
+                    "     Chegar perto devagar não toca. O anel enche conforme a mão se aproxima.\n" +
+                    "     (Prefere a pinça ou dobrar o dedo? Escolha em \"Como tocar\" nos ajustes.)\n\n" +
                     "⚡ DEDO RÁPIDO para cima = próximo (feed, reels) · para baixo = anterior\n\n" +
-                    "🖐 MÃO ABERTA parada (meio segundo) = MENU EM RODA\n" +
+                    "🤟🤟 UM \"L\" EM CADA MÃO (indicador para cima, polegar para o lado), meio segundo = MENU EM RODA\n" +
                     "     APPS ▸ (câmera, YouTube, Instagram, WhatsApp, TikTok, Spotify, navegador, galeria, ajustes)\n" +
                     "     MÍDIA ▸ (tocar/pausar, próxima, anterior, volume, mudo)\n" +
                     "     SISTEMA ▸ (lanterna, Wi-Fi, notificações, central, recentes, bloquear)\n" +
                     "     + curtir ❤, print e tocar/pausar direto.\n" +
-                    "     Leve o cursor até o item e faça a pinça. O meio da roda volta. Mão aberta de novo fecha.\n\n" +
-                    "🙌 DUAS MÃOS: faça a pinça com as duas e afaste = zoom (aproxime = diminuir)\n\n" +
-                    "NAVEGAÇÃO IGUAL AO SEU CELULAR (faça a pinça na borda e deslize):\n" +
+                    "     Leve o cursor até o item e toque. O meio da roda volta. L + L de novo fecha.\n\n" +
+                    "🙌 DUAS MÃOS: toque com as duas e afaste uma da outra = zoom (junte = diminuir)\n\n" +
+                    "NAVEGAÇÃO IGUAL AO SEU CELULAR (toque na borda e deslize):\n" +
                     "     • de baixo para cima = início (segurar = apps recentes)\n" +
                     "     • embaixo, para o lado = trocar de app\n" +
                     "     • da esquerda ou direita para dentro = voltar\n" +
