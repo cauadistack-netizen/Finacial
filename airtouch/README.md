@@ -1,4 +1,4 @@
-# AirTouch 11.1
+# AirTouch 11.2
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -13,8 +13,8 @@ Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com
 Feito para quem tem **tremor essencial** (ou qualquer tremor):
 
 - **Mede o tremor sozinho, o tempo todo,** sem precisar calibrar. Ele separa a vibração rápida (4 a 12 vaivéns por segundo) do movimento que você quer fazer.
-- **Cursor "grudento":** enquanto a mão só treme, o cursor fica parado. Movimentos de verdade passam normalmente.
-- **Toques:** a dobra do dedo é suavizada (mediana de 5 quadros), com uma margem maior entre tocar e soltar. O dedo vibrando não toca sozinho.
+- **Zona macia:** tremidas pequenas quase não mexem o cursor, e movimentos de verdade passam na hora. O cursor nunca "gruda e pula".
+- **Toques:** a pinça encosta em 2 quadros (uma apertadinha rápida já conta). Para soltar, o app usa a mediana de 5 quadros, então a mão vibrando não solta sem querer.
 - **O toque cai na média** de onde o cursor estava um pouco antes, não num ponto só.
 - **Tolerância para arrastar** cresce com o tamanho do seu tremor. Segurar parado vira toque longo, não arrasto.
 - **Itens do menu maiores.**
@@ -90,6 +90,13 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 11.2
+
+- **Cursor sem travar nem teleportar:** o estabilizador antigo segurava o cursor e depois pulava. O novo usa uma zona macia. No teste com tremor, o cursor ficou 3× mais perto da mão (atraso de 0,097 para 0,033 da tela).
+- **Leitura errada da IA ignorada:** se um único quadro marcar a mão longe, ele é descartado. Se o quadro seguinte confirmar, o cursor vai.
+- **Pinça sem salto** ao abrir os dedos depois de tocar.
+- **Toque com pinça reconhece bem mais rápido** (antes, com o modo tremor, precisava segurar ~0,3 s) e aceita pinças um pouco mais abertas. Punho fechado continua não tocando.
 
 ## O que mudou na 11.1
 

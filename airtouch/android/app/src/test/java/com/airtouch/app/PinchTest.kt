@@ -77,6 +77,21 @@ class PinchTest {
     }
 
     @Test
+    fun veryQuickSqueezeWithTremorStillTaps() {
+        // apertadinha bem rápida (dedos juntos só ~100 ms), com o modo tremor ligado e a mão tremendo,
+        // e também no celular de verdade (toque nativo)
+        for (native in listOf(false, true)) {
+            val o = GestureEngineTest.Fake(native = native); val e = engine(o, tremor = true)
+            feed(e, 900, 0.6f, 0.35f, tremor = 0.006f)
+            feed(e, 66, 0.6f, 0.35f, pinch = 0f, toPinch = 1f, tremor = 0.006f)
+            feed(e, 100, 0.6f, 0.35f, pinch = 1f, tremor = 0.006f)
+            feed(e, 66, 0.6f, 0.35f, pinch = 1f, toPinch = 0f, tremor = 0.006f)
+            feed(e, 600, 0.6f, 0.35f, tremor = 0.006f)
+            assertTrue("native=$native ${o.log}", o.log == listOf("tap") || o.log == listOf("down", "up"))
+        }
+    }
+
+    @Test
     fun quickSqueezeIsATapRightWhereTheCursorWas() {
         val o = GestureEngineTest.Fake(); val e = engine(o)
         feed(e, 900, 0.6f, 0.35f)

@@ -53,12 +53,12 @@ class OneEuro:
 
 class TremorStabilizer:
     """Estabilizador para tremor (ex.: tremor essencial). Igual ao do app Android:
-    mede o tremor sozinho (o que foge de uma linha reta em ~300 ms), tira a média de ~170 ms,
-    filtra sem acelerar com a vibração e deixa o cursor "grudento" enquanto a mão só treme."""
+    mede o tremor (o "vai e volta" rápido de cada ponto em relação aos vizinhos), tira a média de ~100 ms,
+    filtra de forma adaptativa e usa uma zona MACIA (nunca gruda e pula)."""
 
     def __init__(self):
         self.amp = 0.0
-        self.fx, self.fy = OneEuro(0.9, 1.2, 0.3), OneEuro(0.9, 1.2, 0.3)
+        self.fx, self.fy = OneEuro(0.8, 6.0, 1.0), OneEuro(0.8, 6.0, 1.0)
         self.reset()
 
     def reset(self):
@@ -68,34 +68,52 @@ class TremorStabilizer:
 
     def filter(self, x, y, t):
         self.win.append((t, x, y))
-        while len(self.win) > 2 and t - self.win[0][0] > 450:
+        while len(self.win) > 2 and t - self.win[0][0] > 400:
             self.win.pop(0)
-        recent = [w for w in self.win if t - w[0] <= 300]
-        if len(recent) >= 5:
-            t0 = recent[0][0]
-            ts = [(w[0] - t0) / 1000 for w in recent]
-            mt = sum(ts) / len(ts)
-            def resid(k):
-                vs = [w[k] for w in recent]
-                mv = sum(vs) / len(vs)
-                den = sum((a - mt) ** 2 for a in ts)
-                slope = sum((a - mt) * (v - mv) for a, v in zip(ts, vs)) / den if den > 1e-9 else 0
-                return sum((v - (mv + slope * (a - mt))) ** 2 for a, v in zip(ts, vs)) / len(ts)
-            rms = math.sqrt(resid(1) + resid(2))
+        w = self.win
+        if len(w) >= 5:
+            ss = 0.0
+            for i in range(1, len(w) - 1):
+                ex = w[i][1] - (w[i - 1][1] + w[i + 1][1]) / 2
+                ey = w[i][2] - (w[i - 1][2] + w[i + 1][2]) / 2
+                ss += ex * ex + ey * ey
+            rms = math.sqrt(ss / (len(w) - 2))
             self.amp += (rms - self.amp) * 0.08
-        avg = [w for w in self.win if t - w[0] <= 170]
-        ax = sum(w[1] for w in avg) / len(avg)
-        ay = sum(w[2] for w in avg) / len(avg)
+        avg = [p for p in w if t - p[0] <= 100]
+        ax = sum(p[1] for p in avg) / len(avg)
+        ay = sum(p[2] for p in avg) / len(avg)
         ox, oy = self.fx.filter(ax, t), self.fy.filter(ay, t)
         if self.s is None:
             self.s = [ox, oy]
-        dz = min(max(2.2 * self.amp, 0.002), 0.04)
+        dz = min(max(1.5 * self.amp, 0.001), 0.015)
         d = math.hypot(ox - self.s[0], oy - self.s[1])
-        if d > dz:
-            k = (d - dz) / d
-            self.s[0] += (ox - self.s[0]) * k
-            self.s[1] += (oy - self.s[1]) * k
+        k = min((d / dz) ** 2, 1.0)
+        self.s[0] += (ox - self.s[0]) * k
+        self.s[1] += (oy - self.s[1]) * k
         return self.s[0], self.s[1]
+
+
+class JumpGuard:
+    """Ignora uma leitura errada da IA que aparece por um quadro só, longe da mão
+    (aceita se o quadro seguinte confirmar)."""
+
+    def __init__(self, max_jump=0.2):
+        self.max_jump = max_jump
+        self.reset()
+
+    def reset(self):
+        self.last = None
+        self.pend = None
+
+    def filter(self, x, y):
+        if self.last is None or math.hypot(x - self.last[0], y - self.last[1]) <= self.max_jump:
+            self.last, self.pend = (x, y), None
+            return x, y
+        if self.pend is not None and math.hypot(x - self.pend[0], y - self.pend[1]) <= self.max_jump:
+            self.last, self.pend = (x, y), None
+            return x, y
+        self.pend = (x, y)
+        return self.last
 
 
 class DockItem:
@@ -202,14 +220,14 @@ def pinch_cm_of(w):
     return math.sqrt(sum((w[4][k] - w[8][k]) ** 2 for k in range(3))) * 100
 
 
-PINCH_CLOSE, PINCH_OPEN = 0.28, 0.36
+PINCH_CLOSE, PINCH_OPEN = 0.32, 0.40
 
 
 def is_pinch(tip_ratio, thumb_base, tip_out):
     """Pinça medida na imagem (÷ palma), vale em qualquer ângulo. Medido em fotos reais:
     pinça: polegar→ponta 0,12–0,21, polegar→base do indicador 0,40–0,70, ponta→pulso 1,11–1,31;
     punho: 0,16–0,23 / 0,10–0,18 / 0,92–0,95; outras poses: polegar→ponta ≥ 0,37."""
-    return tip_ratio < PINCH_CLOSE and thumb_base > 0.28 and tip_out > 1.02
+    return tip_ratio < PINCH_CLOSE and thumb_base > 0.22 and tip_out > 0.98
 
 
 class HandInfo:
@@ -265,17 +283,19 @@ class Presser:
         if self.cfg.pinch_mode:
             self.flex = 1.0
             # (a medida 3D da IA erra quando os dedos se encostam: usamos a da imagem, que vale em qualquer ângulo)
-            if self.cfg.tremor:
-                self.pinch_hist = (self.pinch_hist + [h.tip_ratio])[-5:]
-                self.pinch = sorted(self.pinch_hist)[len(self.pinch_hist) // 2]
-            else:
-                self.pinch = h.tip_ratio
-            need = 3 if self.cfg.tremor else 2
+            # encostar: valor cru, 2 quadros seguidos (apertadinha rápida já conta);
+            # soltar: com tremor usa a mediana de 5 (vibrar não solta sem querer)
+            self.pinch_hist = (self.pinch_hist + [h.tip_ratio])[-5:]
+            med = sorted(self.pinch_hist)[len(self.pinch_hist) // 2]
+            self.pinch = h.tip_ratio
             if not pressed:
-                self.down_n = self.down_n + 1 if is_pinch(self.pinch, h.thumb_base, h.tip_out) else 0
-                return self.down_n >= need
-            self.up_n = self.up_n + 1 if self.pinch > PINCH_OPEN else 0
-            return self.up_n < need
+                self.up_n = 0
+                self.down_n = self.down_n + 1 if is_pinch(h.tip_ratio, h.thumb_base, h.tip_out) else 0
+                return self.down_n >= 2
+            self.down_n = 0
+            v = med if self.cfg.tremor else h.tip_ratio
+            self.up_n = self.up_n + 1 if v > PINCH_OPEN else 0
+            return self.up_n < 2
             if not pressed:
                 self.down_n = self.down_n + 1 if (h.tip_ratio < 0.30 and h.tip_out > 1.05) else 0
                 return self.down_n >= 2
@@ -331,8 +351,8 @@ class Presser:
             closing = self.last_pressed or (self.pinch is not None and self.pinch < 0.45)
             if self.off is None or not closing:
                 ox, oy = h.tip_x - mx, h.tip_y - my
-                self.off = (ox, oy) if self.off is None else (self.off[0] + (ox - self.off[0]) * 0.35,
-                                                              self.off[1] + (oy - self.off[1]) * 0.35)
+                self.off = (ox, oy) if self.off is None else (self.off[0] + (ox - self.off[0]) * 0.15,
+                                                              self.off[1] + (oy - self.off[1]) * 0.15)
             return mx + self.off[0], my + self.off[1]
         if self.base_len is None:
             return h.tip_x, h.tip_y
@@ -346,7 +366,8 @@ class Engine:
         self.paused = False
         self.cur = [0.5, 0.5]
         self.hist = []
-        self.fx, self.fy = OneEuro(1.0, 3.0), OneEuro(1.0, 3.0)
+        self.fx, self.fy = OneEuro(1.0, 4.0), OneEuro(1.0, 4.0)
+        self.guard = JumpGuard()
         self.stab = TremorStabilizer()
         self.fast = (0.5, 0.5)
         self.last_t = 0
@@ -472,7 +493,7 @@ class Engine:
             self.raw_hist = []
             self.palm_since = 0
             self.last_tip = None
-            self.fx.reset(); self.fy.reset(); self.stab.reset()
+            self.fx.reset(); self.fy.reset(); self.stab.reset(); self.guard.reset()
             self._hud(False, status="MOSTRE O INDICADOR PARA A CÂMERA")
             return
         if self.hand_since == 0:
@@ -496,8 +517,9 @@ class Engine:
         # mouse = onde a ponta do indicador estaria com o dedo esticado (não pula ao dobrar)
         b = self.box()
         ptx, pty = self.presser.point(prim)
-        rx = min(max((ptx - b[0]) / (b[2] - b[0]), -0.05), 1.05)
-        ry = min(max((pty - b[1]) / (b[3] - b[1]), -0.05), 1.05)
+        gx, gy = self.guard.filter((ptx - b[0]) / (b[2] - b[0]), (pty - b[1]) / (b[3] - b[1]))
+        rx = min(max(gx, -0.05), 1.05)
+        ry = min(max(gy, -0.05), 1.05)
         # filtro rápido (sempre calculado): o arrastar usa ele, para seguir a mão sem atraso
         self.fast = (min(max(self.fx.filter(rx, now), 0), 1), min(max(self.fy.filter(ry, now), 0), 1))
         if self.cfg.tremor:

@@ -138,14 +138,19 @@ class GestureEngine(
                 //   pinça: polegar→ponta 0,12–0,21 | polegar→base do indicador 0,40–0,70 | ponta→pulso 1,11–1,31
                 //   punho: polegar→ponta 0,16–0,23 | polegar→base 0,10–0,18           | ponta→pulso 0,92–0,95
                 //   outras poses: polegar→ponta ≥ 0,37
-                pinch = if (cfg.tremor) pinchMed.add(h.tipRatio) else h.tipRatio
-                val need = if (cfg.tremor) 3 else 2
+                // Encostar: valor cru, 2 quadros seguidos (~70 ms) — uma apertadinha rápida já conta.
+                // Soltar: com tremor usa a mediana (a mão vibrando não "solta" sem querer no meio do arrasto).
+                val med = pinchMed.add(h.tipRatio)
+                pinch = h.tipRatio
                 return if (!pressed) {
-                    downN = if (isPinch(pinch, h.thumbBase, h.tipOut)) downN + 1 else 0
-                    downN >= need
+                    upN = 0
+                    downN = if (isPinch(h.tipRatio, h.thumbBase, h.tipOut)) downN + 1 else 0
+                    downN >= 2
                 } else {
-                    upN = if (pinch > PINCH_OPEN) upN + 1 else 0
-                    upN < need
+                    downN = 0
+                    val v = if (cfg.tremor) med else h.tipRatio
+                    upN = if (v > PINCH_OPEN) upN + 1 else 0
+                    upN < 2
                 }
                 return if (!pressed) {
                     downN = if (h.tipRatio < 0.30f && h.tipOut > 1.05f) downN + 1 else 0
@@ -220,7 +225,7 @@ class GestureEngine(
                 val closing = lastPressed || (!pinch.isNaN() && pinch < 0.45f)
                 if (offX.isNaN() || !closing) {
                     val ox = h.tipX - mx; val oy = h.tipY - my
-                    if (offX.isNaN()) { offX = ox; offY = oy } else { offX += (ox - offX) * 0.35f; offY += (oy - offY) * 0.35f }
+                    if (offX.isNaN()) { offX = ox; offY = oy } else { offX += (ox - offX) * 0.15f; offY += (oy - offY) * 0.15f }
                 }
                 return floatArrayOf(mx + offX, my + offY)
             }
@@ -235,8 +240,9 @@ class GestureEngine(
     private var curX = 0.5f
     private var curY = 0.5f
     private val hist = ArrayList<FloatArray>() // t, x, y
-    private val fxF = OneEuro(1.0f, 3f)
-    private val fyF = OneEuro(1.0f, 3f)
+    private val fxF = OneEuro(1.0f, 4f)
+    private val fyF = OneEuro(1.0f, 4f)
+    private val guard = JumpGuard()
     private val stab = TremorStabilizer()
     private var fastX = 0.5f
     private var fastY = 0.5f
@@ -456,7 +462,7 @@ class GestureEngine(
             rawHist.clear()
             palmSince = 0L
             lastTipX = Float.NaN
-            fxF.reset(); fyF.reset(); stab.reset()
+            fxF.reset(); fyF.reset(); stab.reset(); guard.reset()
             hud(state(false, 0f, null, null, "MOSTRE O INDICADOR PARA A CÂMERA$pc"))
             return
         }
@@ -488,8 +494,9 @@ class GestureEngine(
         // ---------- cursor = onde a ponta do indicador estaria com o dedo esticado
         val b = box()
         val pt = presser.point(prim)
-        val rx = ((pt[0] - b[0]) / (b[2] - b[0])).coerceIn(-0.05f, 1.05f)
-        val ry = ((pt[1] - b[1]) / (b[3] - b[1])).coerceIn(-0.05f, 1.05f)
+        val g0 = guard.filter(((pt[0] - b[0]) / (b[2] - b[0])), ((pt[1] - b[1]) / (b[3] - b[1])))
+        val rx = g0[0].coerceIn(-0.05f, 1.05f)
+        val ry = g0[1].coerceIn(-0.05f, 1.05f)
         // filtro rápido (sempre calculado): é o que o arrastar usa, para a tela seguir a mão sem atraso
         fastX = fxF.filter(rx, now).coerceIn(0f, 1f)
         fastY = fyF.filter(ry, now).coerceIn(0f, 1f)
@@ -974,12 +981,12 @@ class GestureEngine(
     }
 
     companion object {
-        const val PINCH_CLOSE = 0.28f   // polegar→ponta do indicador ÷ palma: abaixo disso junta
-        const val PINCH_OPEN = 0.36f    // acima disso solta
+        const val PINCH_CLOSE = 0.32f   // polegar→ponta do indicador ÷ palma: abaixo disso junta
+        const val PINCH_OPEN = 0.40f    // acima disso solta
 
         /** Pinça: polegar na PONTA do indicador, longe da BASE dele, com o indicador para fora (não é punho). */
         fun isPinch(tipRatio: Float, thumbBase: Float, tipOut: Float) =
-            tipRatio < PINCH_CLOSE && thumbBase > 0.28f && tipOut > 1.02f
+            tipRatio < PINCH_CLOSE && thumbBase > 0.22f && tipOut > 0.98f
 
         /** Para testes: classifica uma mão (21 pontos x,y) como pinça ou não. */
         fun pinchPose(p: FloatArray, aspect: Float): Boolean {

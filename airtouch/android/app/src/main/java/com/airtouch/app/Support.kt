@@ -186,8 +186,8 @@ class TremorStabilizer {
         private set
     private var sx = Float.NaN
     private var sy = Float.NaN
-    private val fx = OneEuro(0.9f, 1.2f, 0.3f)
-    private val fy = OneEuro(0.9f, 1.2f, 0.3f)
+    private val fx = OneEuro(0.8f, 6f, 1.0f)
+    private val fy = OneEuro(0.8f, 6f, 1.0f)
 
     fun reset() {
         win.clear(); sx = Float.NaN; sy = Float.NaN; fx.reset(); fy.reset()
@@ -195,46 +195,66 @@ class TremorStabilizer {
 
     fun filter(x: Float, y: Float, t: Long): FloatArray {
         win.addLast(floatArrayOf(t.toFloat(), x, y))
-        while (win.size > 2 && t - win.first()[0].toLong() > 450) win.removeFirst()
+        while (win.size > 2 && t - win.first()[0].toLong() > 400) win.removeFirst()
 
-        // 1) tremor = o quanto os pontos dos últimos ~300 ms fogem de uma linha reta (movimento intencional é ~reto)
-        val recent = win.filter { t - it[0].toLong() <= 300 }
-        if (recent.size >= 5) {
-            val t0 = recent[0][0]
-            val ts = recent.map { (it[0] - t0) / 1000f }
-            val mt = ts.average().toFloat()
-            fun resid(k: Int): Float {
-                val vs = recent.map { it[k] }
-                val mv = vs.average().toFloat()
-                var num = 0f; var den = 0f
-                for (i in ts.indices) { num += (ts[i] - mt) * (vs[i] - mv); den += (ts[i] - mt) * (ts[i] - mt) }
-                val slope = if (den > 1e-9f) num / den else 0f
-                var ss = 0f
-                for (i in ts.indices) { val r = vs[i] - (mv + slope * (ts[i] - mt)); ss += r * r }
-                return ss / ts.size
+        // 1) tremor = o "vai e volta" rápido: diferença de cada ponto para a média dos vizinhos
+        //    (curvas e movimento intencional quase não entram nessa conta)
+        if (win.size >= 5) {
+            var ss = 0f; var n = 0
+            val l = win.toList()
+            for (i in 1 until l.size - 1) {
+                val ex = l[i][1] - (l[i - 1][1] + l[i + 1][1]) / 2f
+                val ey = l[i][2] - (l[i - 1][2] + l[i + 1][2]) / 2f
+                ss += ex * ex + ey * ey; n++
             }
-            val rms = kotlin.math.sqrt(resid(1) + resid(2))
+            val rms = kotlin.math.sqrt(ss / n)
             amp += (rms - amp) * 0.08f
         }
 
-        // 2) média de ~170 ms
-        val avgWin = win.filter { t - it[0].toLong() <= 170 }
+        // 2) média curta (~100 ms): tira o tremor de 4–8 Hz sem atrasar
+        val avgWin = win.filter { t - it[0].toLong() <= 100 }
         val ax = avgWin.map { it[1] }.average().toFloat()
         val ay = avgWin.map { it[2] }.average().toFloat()
 
-        // 3) filtro que não acelera com a vibração
+        // 3) filtro adaptativo: parado = bem firme, mexendo = acompanha na hora
         val ox = fx.filter(ax, t)
         val oy = fy.filter(ay, t)
 
-        // 4) cursor grudento: só anda quando o alvo sai de um raio do tamanho do tremor
+        // 4) zona macia (sem "grudar e pular"): movimentos do tamanho do tremor andam bem pouco,
+        //    maiores andam por inteiro. A passagem é contínua, então nunca dá salto.
         if (sx.isNaN()) { sx = ox; sy = oy }
-        val dz = (2.2f * amp).coerceIn(0.002f, 0.04f)
+        val dz = (1.5f * amp).coerceIn(0.001f, 0.015f)
         val d = kotlin.math.hypot(ox - sx, oy - sy)
-        if (d > dz) {
-            val k = (d - dz) / d
-            sx += (ox - sx) * k; sy += (oy - sy) * k
-        }
+        val k = ((d / dz) * (d / dz)).coerceAtMost(1f)
+        sx += (ox - sx) * k; sy += (oy - sy) * k
         return floatArrayOf(sx, sy)
+    }
+}
+
+/**
+ * Ignora uma leitura errada da IA que aparece por um único quadro longe da mão.
+ * Se o quadro seguinte confirmar a nova posição, aceita (foi a mão que andou mesmo).
+ */
+class JumpGuard(private val maxJump: Float = 0.2f) {
+    private var lx = Float.NaN
+    private var ly = Float.NaN
+    private var px = Float.NaN
+    private var py = Float.NaN
+
+    fun reset() { lx = Float.NaN; ly = Float.NaN; px = Float.NaN; py = Float.NaN }
+
+    fun filter(x: Float, y: Float): FloatArray {
+        if (lx.isNaN() || kotlin.math.hypot(x - lx, y - ly) <= maxJump) {
+            lx = x; ly = y; px = Float.NaN
+            return floatArrayOf(x, y)
+        }
+        // longe: só aceita se o quadro anterior também já estava lá
+        if (!px.isNaN() && kotlin.math.hypot(x - px, y - py) <= maxJump) {
+            lx = x; ly = y; px = Float.NaN
+            return floatArrayOf(x, y)
+        }
+        px = x; py = y
+        return floatArrayOf(lx, ly)
     }
 }
 
