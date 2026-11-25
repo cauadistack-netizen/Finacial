@@ -1,6 +1,6 @@
-# AirTouch 6.0
+# AirTouch 7.0
 
-Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
+Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com a mão em **L**.
 
 | Pasta | O que é |
 |---|---|
@@ -10,18 +10,18 @@ Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com
 
 ## Gestos
 
-É como uma tela de toque invisível no ar:
+Faça um **L** com a mão: indicador para cima, polegar aberto para o lado.
 
-- ☝️ **Aponte com o indicador:** o cursor fica na ponta do dedo. Dedo para a direita, cursor para a direita.
-- 👉 **Empurre o dedo para frente**, como quem aperta a tela:
-  - empurrar e voltar = toque / clique
-  - empurrar e segurar = toque longo / clique direito
-  - empurrar e mover = arrastar (no celular, é assim que se rola a tela)
-- O anel do cursor enche conforme você empurra. Chegar perto da câmera devagar não conta como toque.
-- O quadrado verde (no mini painel do celular e na prévia do PC) é a sua "tela no ar": mantenha o dedo dentro dele. O ajuste **Alcance** muda o tamanho do quadrado.
-- Se preferir, nos ajustes dá para tocar **juntando polegar e indicador**, em vez de empurrar.
+- ☝️ **O cursor fica na ponta do indicador.** Dedo para a direita, cursor para a direita.
+- 👌 **Fechar o polegar no indicador = encostar na tela.** Abrir = soltar.
+  - fechar e abrir = toque / clique
+  - fechar e manter = toque longo / clique direito
+  - fechar e mover = arrastar (no celular, é assim que se rola a tela)
+- O anel do cursor enche conforme o polegar fecha.
+- ⚡ **Dedo rápido para cima = próximo** (feed, reels). **Rápido para baixo = anterior.** Movimento normal não dispara. Trazer a mão de volta depois de um deslize também não.
+- O quadrado verde (no mini painel do celular e na prévia do PC) é a sua "tela no ar". O ajuste **Alcance** muda o tamanho dele.
 
-**Navegação igual à do seu celular (gestos do HyperOS):** empurre o dedo **na borda** e deslize. A borda acende em verde quando o cursor chega nela.
+**Navegação igual à do seu celular (gestos do HyperOS):** feche o polegar **na borda** e deslize. A borda acende em verde quando o cursor chega nela.
 
 | No ar | Celular | PC |
 |---|---|---|
@@ -32,7 +32,7 @@ Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com
 | De cima para baixo, lado esquerdo | Notificações | Notificações |
 | De cima para baixo, lado direito | Central de controle | Central de ações |
 
-Tocar numa borda **sem deslizar** é um toque normal (serve para botões perto da borda). No PC, para rolar, use os botões ▲ ▼ na direita (segure).
+Fechar o polegar na borda **sem deslizar** é um toque normal (serve para botões perto da borda). No PC, para rolar, use os botões ▲ ▼ na direita (segure).
 
 ## Celular
 
@@ -62,6 +62,12 @@ No Mac, permita o programa do Terminal/Python em *Ajustes > Privacidade > Acessi
 Pausar a qualquer momento: **Ctrl + Alt + P**.
 
 Dica: deixe a câmera parada, com a mão bem iluminada, a uns 30 a 60 cm.
+
+## O que mudou na 7.0
+
+- O toque é com a mão em L: fechar o polegar no indicador toca, e abrir solta. Empurrar o dedo e a pinça saíram.
+- Movimentos prontos: dedo rápido para cima ou para baixo rola um item (feed, reels).
+- Só toca depois de ver o polegar aberto. Uma mão que aparece já fechada, ou um punho, não toca.
 
 ## O que mudou na 6.0
 

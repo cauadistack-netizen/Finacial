@@ -142,6 +142,10 @@ class PcOutput:
         if keys:
             self._combo(*keys)
 
+    def fling(self, direction):
+        # rolar uma "página" (feed): dedo para cima = descer a página
+        self.mouse.scroll(0, -8 if direction > 0 else 8)
+
     def switch_app(self, direction):
         # trocar de janela: Alt+Tab (no Mac, Cmd+Tab); para a esquerda, com Shift
         main = Key.cmd if SYSTEM == "Darwin" else Key.alt

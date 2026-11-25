@@ -37,6 +37,9 @@ interface Output {
 
     /** Trocar de app (como deslizar na barrinha de baixo). dir = -1 esquerda, +1 direita. */
     fun switchApp(dir: Int)
+
+    /** Deslize rápido (feed, reels). dir = +1 próximo (dedo subiu), -1 anterior. */
+    fun fling(dir: Int)
     fun close() {}
 }
 
@@ -63,6 +66,12 @@ class PhoneOutput : Output {
 
     override fun nav(n: Nav) {
         s?.nav(n)
+    }
+
+    // Igual ao seu dedo deslizando rápido no feed/reels.
+    override fun fling(dir: Int) {
+        if (dir > 0) s?.swipe(0.5f, 0.75f, 0.5f, 0.25f, 140)
+        else s?.swipe(0.5f, 0.25f, 0.5f, 0.75f, 140)
     }
 
     // Igual ao seu dedo: desliza de lado na barrinha de navegação lá embaixo.
@@ -112,6 +121,7 @@ class PcOutput(host: String, private val code: String) : Output {
     override fun scrollStep(dir: Int) = send("step $dir")
     override fun nav(n: Nav) = send("nav ${n.name.lowercase(Locale.US)}")
     override fun switchApp(dir: Int) = send("switch $dir")
+    override fun fling(dir: Int) = send("fling $dir")
     override fun close() {
         exec.execute { runCatching { socket.close() } }
         exec.shutdown()

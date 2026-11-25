@@ -1,19 +1,19 @@
 """
 O "cérebro" dos gestos do AirTouch PC. Mesma lógica do app Android (GestureEngine.kt).
 
-É como uma tela de toque invisível no ar:
-  • A ponta do indicador é o mouse: onde o dedo está, o mouse está.
-  • Empurrar o dedo para frente (como quem aperta a tela) = tocar:
-        empurrar e voltar   → clique
-        empurrar e segurar  → clique direito
-        empurrar e mover    → arrastar
-    (opcional: em vez de empurrar, juntar polegar e indicador)
-Navegação pelas bordas (igual ao celular com gestos): empurre o dedo NA BORDA e deslize:
-    de baixo para cima → área de trabalho (subir e segurar → todas as janelas)
+Mão em "L" (indicador para cima, polegar aberto para o lado):
+  • A ponta do indicador é o mouse.
+  • Fechar o polegar no indicador = apertar o botão do mouse; abrir = soltar:
+        fechar e abrir   → clique
+        fechar e manter  → clique direito
+        fechar e mover   → arrastar
+  • Dedo RÁPIDO para cima/baixo (polegar aberto) → rolar a página (feed)
+Bordas (feche o polegar na borda e deslize):
+    de baixo para cima → área de trabalho (segurar → todas as janelas)
     na borda de baixo, de lado → trocar de janela (Alt+Tab)
     da esquerda para dentro → voltar
     de cima para baixo → notificações (esquerda) / central de ações (direita)
-Rolar: botões ▲ ▼ na lateral direita (segure).
+Rolar devagar: botões ▲ ▼ na lateral direita (segure).
 """
 import math
 import threading
@@ -78,8 +78,8 @@ EDGE_HINTS = {"bottom": "↑ SUBA = ÁREA DE TRABALHO", "left": "DESLIZE PARA DE
 
 
 class Config:
-    def __init__(self, reach=1.0, pinch_mode=False, screen_hw=9 / 16, dock=None, right_edge_back=False):
-        self.reach, self.pinch_mode, self.screen_hw = reach, pinch_mode, screen_hw
+    def __init__(self, reach=1.0, screen_hw=9 / 16, dock=None, right_edge_back=False):
+        self.reach, self.screen_hw = reach, screen_hw
         self.right_edge_back = right_edge_back  # no PC a borda direita tem os botões de rolar
         self.dock = pc_dock() if dock is None else dock
 
@@ -100,8 +100,11 @@ class Engine:
         self.fx, self.fy = OneEuro(1.0, 3.0), OneEuro(1.0, 3.0)
         self.last_t = 0
         self.hand_since = 0
-        self.base = None
-        self.over_n = 0
+        self.thumb_armed = False   # só toca depois de ver o polegar ABERTO (o "L")
+        self.close_n = 0
+        self.raw_hist = []
+        self.last_fling = -10_000
+        self.last_fling_dir = 0
         self.touching = False
         self.touch_start = 0
         self.anchor = [0.5, 0.5]
@@ -172,8 +175,9 @@ class Engine:
         if p is None:
             self._end_touch(cancel=True)
             self.hand_since = 0
-            self.base = None
-            self.over_n = 0
+            self.thumb_armed = False
+            self.close_n = 0
+            self.raw_hist = []
             self.fx.reset(); self.fy.reset()
             self._hud(False, status="MOSTRE O INDICADOR PARA A CÂMERA")
             return
@@ -184,18 +188,9 @@ class Engine:
         def Y(i): return p[i][1]
         def d(a, b): return math.hypot(X(a) - X(b), Y(a) - Y(b))
 
-        # quanto a mão está mais perto que o normal (empurrando)
-        s = d(0, 5) + d(0, 17) + d(5, 17)
-        if self.base is None:
-            self.base = s
-        ratio = s / self.base
-
         # mouse = ponta do indicador dentro da "tela no ar"
         tx = 0.8 * p[8][0] + 0.2 * p[7][0]
         ty = 0.8 * p[8][1] + 0.2 * p[7][1]
-        if not self.cfg.pinch_mode:  # desfaz o "abrir" da imagem quando a mão chega perto
-            tx = 0.5 + (tx - 0.5) / ratio
-            ty = 0.5 + (ty - 0.5) / ratio
         b = self.box()
         rx = min(max((tx - b[0]) / (b[2] - b[0]), -0.05), 1.05)
         ry = min(max((ty - b[1]) / (b[3] - b[1]), -0.05), 1.05)
@@ -205,24 +200,27 @@ class Engine:
             self.cur = [fx, fy]
         self.hist.append((now, self.cur[0], self.cur[1]))
         del self.hist[:-20]
+        self.raw_hist.append((now, rx, ry))
+        del self.raw_hist[:-12]
 
-        # tocar
-        if self.cfg.pinch_mode:
-            size = max(d(0, 9), 0.02)
-            tip_ratio, tip_out = d(4, 8) / size, d(8, 0) / size
-            want = tip_ratio < 0.45 if self.touching else (tip_ratio < 0.30 and tip_out > 1.05)
-            push_progress = 0.0 if self.touching else min(max((0.6 - tip_ratio) / 0.3, 0), 1)
-        elif not self.touching:
-            self.base += (s - self.base) * min(1.0, dt / 1.0)  # o "normal" acompanha devagar
-            self.over_n = self.over_n + 1 if ratio > 1.10 else 0
-            want = self.over_n >= 2 and now - self.hand_since > 300
-            push_progress = min(max((ratio - 1) / 0.10, 0), 1)
+        # polegar: aberto (L) ou fechado no indicador
+        size = max(d(0, 9), 0.02)
+        thumb = min(d(4, 5), d(4, 6), d(4, 7), d(4, 8)) / size
+        pointing = d(8, 0) > d(6, 0) * 1.08
+        if thumb > 0.60 and pointing:
+            self.thumb_armed = True
+        self.close_n = self.close_n + 1 if thumb < 0.40 else 0
+        if self.touching:
+            want = thumb < 0.52
         else:
-            want = ratio > 1.05
-            push_progress = 0.0
+            want = self.thumb_armed and pointing and self.close_n >= 2 and now - self.hand_since > 250
+        thumb_progress = min(max((0.62 - thumb) / 0.22, 0), 1) if self.thumb_armed else 0.0
+
+        if not self.touching and self.thumb_armed:
+            self._check_fling(now)
 
         label = None
-        progress = 0.0 if self.touching else push_progress
+        progress = 0.0 if self.touching else thumb_progress
         if want and not self.touching:
             self.touching = True
             best = min(self.hist, key=lambda h: abs(h[0] - (now - 120)), default=None)
@@ -275,7 +273,34 @@ class Engine:
         self.out.move(*self.cur)
         if self.flash_label and now < self.flash_until:
             label = self.flash_label
-        self._hud(True, progress, label, p, "● TOCANDO" if self.touching else "● APONTANDO")
+        if self.touching:
+            status = "● TOCANDO"
+        elif not pointing:
+            status = "● FAÇA UM L COM A MÃO"
+        elif not self.thumb_armed:
+            status = "● ABRA O POLEGAR (L)"
+        else:
+            status = "● APONTANDO"
+        self._hud(True, progress, label, p, status)
+
+    def _check_fling(self, now):
+        """Dedo passou rápido para cima ou para baixo: rola (feed, reels)."""
+        if len(self.raw_hist) < 4 or now - self.last_fling < 600:
+            return
+        last = self.raw_hist[-1]
+        old = next((h for h in self.raw_hist if now - h[0] <= 180), self.raw_hist[0])
+        dt = (last[0] - old[0]) / 1000
+        if dt < 0.08:
+            return
+        dx, dy = last[1] - old[1], last[2] - old[2]
+        if abs(dy) < 0.30 or abs(dy) / dt < 1.8 or abs(dx) > abs(dy) * 0.6:
+            return
+        direction = 1 if dy < 0 else -1  # dedo subiu = próximo
+        if direction == -self.last_fling_dir and now - self.last_fling < 1100:
+            return  # a mão voltando depois de um deslize
+        self.last_fling, self.last_fling_dir = now, direction
+        self.out.fling(direction)
+        self._flash("↑ PRÓXIMO" if direction > 0 else "↓ ANTERIOR")
 
     def _update_edge(self, now):
         if math.hypot(self.cur[0] - self.edge_last[0], (self.cur[1] - self.edge_last[1]) * self.cfg.screen_hw) > 0.012:
@@ -323,5 +348,6 @@ class Engine:
             self._flash("CLIQUE")
         self.touching = self.dragging = self.long_fired = False
         self.dock_hit = None
-        self.over_n = 0
+        self.thumb_armed = False  # abrir o polegar de novo antes do próximo toque
+        self.close_n = 0
         self.edge, self.edge_active, self.edge_action = None, False, None

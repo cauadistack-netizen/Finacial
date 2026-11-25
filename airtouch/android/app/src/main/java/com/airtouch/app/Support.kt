@@ -47,9 +47,6 @@ object Prefs {
     fun reach(c: Context): Float = sp(c).getFloat("reach", 1.0f)
     fun setReach(c: Context, v: Float) = sp(c).edit().putFloat("reach", v).apply()
 
-    /** Tocar juntando polegar e indicador, em vez de empurrar o dedo. */
-    fun pinchMode(c: Context): Boolean = sp(c).getBoolean("pinchMode", false)
-    fun setPinchMode(c: Context, v: Boolean) = sp(c).edit().putBoolean("pinchMode", v).apply()
 
     fun gpu(c: Context): Boolean = sp(c).getBoolean("gpu", false)
     fun setGpu(c: Context, v: Boolean) = sp(c).edit().putBoolean("gpu", v).apply()

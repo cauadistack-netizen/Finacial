@@ -286,14 +286,6 @@ class MainActivity : Activity() {
         c4.addView(slider("Alcance (maior = mexe menos a mão)", Prefs.reach(this), 0.6f, 2.0f) {
             Prefs.setReach(this, it)
         })
-        c4.addView(Switch(this).apply {
-            text = "Tocar juntando polegar e indicador (em vez de empurrar o dedo)"
-            setTextColor(Color.WHITE)
-            isChecked = Prefs.pinchMode(this@MainActivity)
-            setOnCheckedChangeListener { _: CompoundButton, v: Boolean ->
-                Prefs.setPinchMode(this@MainActivity, v); TrackingService.settingsChanged(this@MainActivity)
-            }
-        }.also { margin(it, 0, 8, 0, 0) })
         root.addView(c4)
 
         // ligar
@@ -307,19 +299,20 @@ class MainActivity : Activity() {
         val help = card("Como usar")
         help.addView(
             text(
-                "É como uma tela de toque no ar:\n\n" +
-                    "☝️ APONTE COM O INDICADOR = o cursor fica na ponta do dedo\n\n" +
-                    "👉 EMPURRE O DEDO PARA FRENTE = toque\n" +
-                    "     (empurrar e segurar = toque longo · empurrar e mover = arrastar/rolar)\n" +
-                    "     O anel do cursor enche conforme você empurra.\n\n" +
-                    "NAVEGAÇÃO IGUAL AO SEU CELULAR (empurre na borda e deslize):\n" +
-                    "     • de baixo para cima = início\n" +
-                    "     • de baixo para cima e segurar = apps recentes\n" +
+                "Faça um L com a mão (indicador para cima, polegar aberto para o lado):\n\n" +
+                    "☝️ O CURSOR fica na ponta do indicador\n\n" +
+                    "👌 FECHE O POLEGAR NO INDICADOR = encostar na tela\n" +
+                    "     • fechar e abrir = toque\n" +
+                    "     • fechar e manter = toque longo\n" +
+                    "     • fechar e mover = arrastar / rolar\n" +
+                    "     O anel do cursor enche conforme o polegar fecha.\n\n" +
+                    "⚡ DEDO RÁPIDO PARA CIMA = próximo (feed, reels) · RÁPIDO PARA BAIXO = anterior\n\n" +
+                    "NAVEGAÇÃO IGUAL AO SEU CELULAR (feche o polegar na borda e deslize):\n" +
+                    "     • de baixo para cima = início (segurar = apps recentes)\n" +
                     "     • embaixo, para o lado = trocar de app\n" +
                     "     • da esquerda ou direita para dentro = voltar\n" +
                     "     • de cima para baixo = notificações (esquerda) / central de controle (direita)\n" +
                     "     A borda acende em verde quando o cursor chega nela.\n\n" +
-                    "O quadrado verde no mini painel é a sua \"tela no ar\": mantenha o dedo dentro dele.\n\n" +
                     "Pausar: pela notificação ou pelo botão aqui. " +
                     "Dica: deixe o aparelho parado na sua frente, com o rosto bem iluminado.",
                 13f, Color.WHITE

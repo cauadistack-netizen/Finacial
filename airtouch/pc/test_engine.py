@@ -19,27 +19,28 @@ class Fake:
     def scroll_step(self, d): self.log.append(f"step{d}")
     def nav(self, n): self.log.append("nav:" + n)
     def switch_app(self, d): self.log.append(f"switch{d}")
+    def fling(self, d): self.log.append(f"fling{d}")
 
 
-def hand(tx, ty, scale=1.0, pinch=False):
-    """Mão apontando; ponta do indicador em (tx, ty); scale > 1 = mais perto da câmera."""
+def hand(tx, ty, closed=False, index_up=True):
+    """Mão em L; ponta do indicador em (tx, ty); closed = polegar fechado no indicador."""
     u = 0.1
-    wx, wy = tx + 0.3 * u, ty - 0.12 + 1.81 * u  # testes escritos para a "tela no ar" em y=0.45 (agora 0.33)
+    wx, wy = tx + 0.3 * u, ty - 0.12 + 1.81 * u
     p = [(0.0, 0.0)] * 21
-    def s(i, x, y): p[i] = (0.5 + (wx + x * u - 0.5) * scale, 0.5 + (wy + (y - 0.8) * u - 0.5) * scale)
+    def s(i, x, y): p[i] = (wx + x * u, wy + (y - 0.8) * u)
     s(0, 0, 0.8)
     for f, (mx, my) in enumerate([(-0.3, -0.2), (-0.1, -0.25), (0.1, -0.2), (0.3, -0.1)]):
         b = 5 + f * 4
         s(b, mx, my)
-        if f == 0:
+        if f == 0 and index_up:
             s(b + 1, mx, my - 0.4); s(b + 2, mx, my - 0.65); s(b + 3, mx, my - 0.85)
         else:
             s(b + 1, mx, my - 0.3); s(b + 2, mx, my - 0.15); s(b + 3, mx, my + 0.1)
-    s(1, -0.35, 0.5); s(2, -0.55, 0.3); s(3, -0.5, 0.05)
-    if pinch:
-        s(7, -0.4, -0.8); s(8, -0.42, -0.95); s(4, -0.44, -0.93)
+    s(1, -0.35, 0.5); s(2, -0.6, 0.35)
+    if closed:
+        s(3, -0.5, 0.0); s(4, -0.42, -0.35)
     else:
-        s(4, -0.42, -0.1)
+        s(3, -0.8, 0.15); s(4, -1.0, 0.0)
     return p
 
 
@@ -47,24 +48,21 @@ class T(unittest.TestCase):
     def setUp(self):
         self.t = 1000
 
-    def feed(self, e, ms, tx=0.5, ty=0.45, to_x=None, to_y=None, scale=1.0, to_scale=None, pinch=False):
+    def feed(self, e, ms, tx=0.5, ty=0.45, to_x=None, to_y=None, closed=False, index_up=True):
         to_x = tx if to_x is None else to_x
         to_y = ty if to_y is None else to_y
-        to_scale = scale if to_scale is None else to_scale
         start = self.t
         while self.t - start < ms:
             k = (self.t - start) / ms
-            e.on_hand(hand(tx + (to_x - tx) * k, ty + (to_y - ty) * k, scale + (to_scale - scale) * k, pinch), 1.0, self.t)
+            e.on_hand(hand(tx + (to_x - tx) * k, ty + (to_y - ty) * k, closed, index_up), 1.0, self.t)
             self.t += 33
 
-    def push(self, e, tx=0.5, ty=0.45, hold=150):
-        self.feed(e, 150, tx, ty, scale=1.0, to_scale=1.2)
-        self.feed(e, hold, tx, ty, scale=1.2)
-        self.feed(e, 150, tx, ty, scale=1.2, to_scale=1.0)
+    def close(self, e, tx=0.5, ty=0.45, hold=150):
+        self.feed(e, hold, tx, ty, closed=True)
         self.feed(e, 400, tx, ty)
 
-    def eng(self, o, dock=(), pinch=False):
-        return Engine(o, Config(screen_hw=0.56, dock=list(dock), pinch_mode=pinch))
+    def eng(self, o, dock=()):
+        return Engine(o, Config(screen_hw=0.56, dock=list(dock)))
 
     def test_absolute(self):
         o = Fake(); e = self.eng(o)
@@ -73,48 +71,46 @@ class T(unittest.TestCase):
         self.feed(e, 800, to_x=0.68); self.feed(e, 400, tx=0.68)
         self.assertLess(abs(o.last[0] - 0.8), 0.04)
 
-    def test_push_tap(self):
-        for tx, ty in ((0.6, 0.35), (0.75, 0.2)):
-            o = Fake(); e = self.eng(o)
-            self.feed(e, 800, tx, ty)
-            x, y = o.last
-            self.push(e, tx, ty)
-            self.assertEqual(o.log, ["tap"])
-            self.assertLess(math.hypot(o.tap_at[0] - x, o.tap_at[1] - y), 0.03)
-
-    def test_slow_approach(self):
+    def test_touch(self):
         o = Fake(); e = self.eng(o)
-        self.feed(e, 600); self.feed(e, 5000, scale=1.0, to_scale=1.3); self.feed(e, 5000, scale=1.3, to_scale=1.0)
-        self.assertEqual(o.log, [])
-
-    def test_long_drag(self):
+        self.feed(e, 800, 0.6, 0.35); x, y = o.last
+        self.close(e, 0.6, 0.35)
+        self.assertEqual(o.log, ["tap"])
+        self.assertLess(math.hypot(o.tap_at[0] - x, o.tap_at[1] - y), 0.02)
         o = Fake(); e = self.eng(o)
-        self.feed(e, 600); self.push(e, hold=900)
+        self.feed(e, 600); self.close(e, hold=900)
         self.assertEqual(o.log, ["long"])
         o = Fake(); e = self.eng(o)
-        self.feed(e, 600); self.feed(e, 150, scale=1.0, to_scale=1.2)
-        self.feed(e, 600, to_y=0.3, scale=1.2); self.feed(e, 200, ty=0.3, scale=1.2, to_scale=1.0)
+        self.feed(e, 600); self.feed(e, 150, closed=True); self.feed(e, 600, to_y=0.3, closed=True); self.feed(e, 300, ty=0.3)
         self.assertEqual(o.log, ["dragStart", "dragMove", "dragEnd"])
 
-    def test_dock_and_pinch_mode(self):
-        o = Fake(); e = self.eng(o, [DockItem(0.45, 0.45, 0.55, 0.55, "home", "⌂", "AREA")])
-        self.feed(e, 600); self.push(e)
-        self.assertEqual(o.log, ["nav:home"])
-        o = Fake(); e = self.eng(o, pinch=True)
-        self.feed(e, 600); self.push(e)
+    def test_not_armed_and_fist(self):
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 1500, closed=True)
         self.assertEqual(o.log, [])
-        self.feed(e, 200, pinch=True); self.feed(e, 400)
+        self.feed(e, 400); self.close(e)
         self.assertEqual(o.log, ["tap"])
-        self.assertEqual(len(pc_dock()), 2)
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 600); self.feed(e, 1500, closed=True, index_up=False); self.feed(e, 300)
+        self.assertEqual(o.log, [])
+
+    def test_fling(self):
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 600, ty=0.5); self.feed(e, 200, ty=0.5, to_y=0.2); self.feed(e, 250, ty=0.2, to_y=0.5); self.feed(e, 600, ty=0.5)
+        self.assertEqual(o.log, ["fling1"])
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 600, ty=0.2); self.feed(e, 200, ty=0.2, to_y=0.5); self.feed(e, 600, ty=0.5)
+        self.assertEqual(o.log, ["fling-1"])
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 600, ty=0.55); self.feed(e, 900, ty=0.55, to_y=0.15); self.feed(e, 200, tx=0.3, ty=0.15, to_x=0.7)
+        self.assertEqual(o.log, [])
 
     def edge_swipe(self, e, fx, fy, tx, ty, hold=0):
         self.feed(e, 600, fx, fy)
-        self.feed(e, 150, fx, fy, scale=1.0, to_scale=1.2)
-        self.feed(e, 100, fx, fy, scale=1.2)
-        self.feed(e, 250, fx, fy, to_x=tx, to_y=ty, scale=1.2)
+        self.feed(e, 200, fx, fy, closed=True)
+        self.feed(e, 300, fx, fy, to_x=tx, to_y=ty, closed=True)
         if hold:
-            self.feed(e, hold, tx, ty, scale=1.2)
-        self.feed(e, 150, tx, ty, scale=1.2, to_scale=1.0)
+            self.feed(e, hold, tx, ty, closed=True)
         self.feed(e, 300, tx, ty)
 
     def test_edges(self):
@@ -123,15 +119,15 @@ class T(unittest.TestCase):
                  ((0.35, 0.74, 0.6, 0.73, 0), ["switch1"]),
                  ((0.21, 0.45, 0.4, 0.45, 0), ["nav:back"]),
                  ((0.3, 0.16, 0.3, 0.35, 0), ["nav:notifications"]),
-                 ((0.7, 0.16, 0.7, 0.35, 0), ["nav:quick_settings"]),
-                 ((0.5, 0.45, 0.5, 0.3, 0), ["dragStart", "dragMove", "dragEnd"])]
+                 ((0.7, 0.16, 0.7, 0.35, 0), ["nav:quick_settings"])]
         for (fx, fy, tx, ty, hold), want in cases:
             o = Fake(); e = self.eng(o)
             self.edge_swipe(e, fx, fy, tx, ty, hold)
             self.assertEqual(o.log, want, (fx, fy, tx, ty, hold))
-        o = Fake(); e = self.eng(o)
-        self.feed(e, 800, 0.21, 0.16); self.push(e, 0.21, 0.16)
-        self.assertEqual(o.log, ["tap"])
+        o = Fake(); e = self.eng(o, [DockItem(0.45, 0.45, 0.55, 0.55, "scroll_down", "▼", "ROLAR")])
+        self.feed(e, 600); self.close(e)
+        self.assertEqual(o.log, ["step1"])
+        self.assertEqual(len(pc_dock()), 2)
 
     def test_noise(self):
         rnd = random.Random(7)

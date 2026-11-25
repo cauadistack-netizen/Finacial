@@ -248,6 +248,9 @@ class PhoneReceiver(threading.Thread):
             out.auto_scroll_end()
         elif cmd == "step" and f:
             out.scroll_step(int(f[0]))
+        elif cmd == "fling" and f:
+            out.fling(int(f[0]))
+            self.app.flash("↑ PRÓXIMO" if f[0] > 0 else "↓ ANTERIOR")
         elif cmd == "switch" and f:
             out.switch_app(int(f[0]))
             self.app.flash("TROCAR JANELA")
@@ -315,9 +318,6 @@ class App:
         ttk.Label(card, text="Alcance (maior = mexe menos a mão)").pack(anchor="w", pady=(4, 0))
         self.reach = tk.DoubleVar(value=1.0)
         ttk.Scale(card, from_=0.6, to=2.0, variable=self.reach, command=lambda _: self._apply()).pack(fill="x")
-        self.pinch = tk.BooleanVar(value=False)
-        ttk.Checkbutton(card, text="Tocar juntando polegar e indicador (em vez de empurrar)",
-                        variable=self.pinch, command=self._apply).pack(anchor="w", pady=(6, 0))
         row = ttk.Frame(card, style="Card.TFrame")
         row.pack(anchor="w", pady=(8, 0))
         ttk.Label(row, text="Webcam número: ").pack(side="left")
@@ -348,17 +348,16 @@ class App:
         help_.pack(fill="x", pady=4)
         ttk.Label(help_, text="Gestos", style="Head.TLabel").pack(anchor="w")
         ttk.Label(help_, justify="left", wraplength=360, text=(
-            "É como uma tela de toque no ar:\n"
-            "☝️ APONTE COM O INDICADOR = o mouse fica na ponta do dedo\n"
-            "👉 EMPURRE O DEDO PARA FRENTE = clique\n"
-            "    (segurar = clique direito · mover = arrastar)\n"
-            "BORDAS (empurre na borda e deslize):\n"
+            "Faça um L com a mão (indicador para cima, polegar aberto):\n"
+            "☝️ O mouse fica na ponta do indicador\n"
+            "👌 FECHE O POLEGAR NO INDICADOR = apertar o botão do mouse\n"
+            "    • fechar e abrir = clique · manter = clique direito · mover = arrastar\n"
+            "⚡ Dedo RÁPIDO para cima/baixo = rolar a página\n"
+            "BORDAS (feche o polegar na borda e deslize):\n"
             "    • de baixo para cima = área de trabalho (segure = janelas)\n"
-            "    • embaixo, de lado = trocar de janela\n"
-            "    • da esquerda para dentro = voltar\n"
+            "    • embaixo, de lado = trocar de janela · da esquerda = voltar\n"
             "    • de cima para baixo = notificações / central de ações\n"
-            "Rolar: botões ▲ ▼ na direita (segure).\n"
-            "Na prévia da câmera, o quadrado verde é a sua \"tela no ar\"."
+            "Rolar devagar: botões ▲ ▼ na direita. Quadrado verde na prévia = sua \"tela no ar\"."
         )).pack(anchor="w")
 
     def _build_overlays(self):
@@ -416,7 +415,6 @@ class App:
 
     def _apply(self):
         self.cfg.reach = float(self.reach.get())
-        self.cfg.pinch_mode = bool(self.pinch.get())
 
     # ------------------------------------------------------------ ações
     def _running(self, on):

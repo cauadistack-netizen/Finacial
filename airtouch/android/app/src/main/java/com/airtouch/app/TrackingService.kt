@@ -180,7 +180,6 @@ class TrackingService : LifecycleService() {
     private fun applySettings() {
         val cfg = engine?.cfg ?: return
         cfg.reach = Prefs.reach(this)
-        cfg.pinchMode = Prefs.pinchMode(this)
         updateScreenShape()
     }
 

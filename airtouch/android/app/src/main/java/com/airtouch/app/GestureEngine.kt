@@ -28,33 +28,32 @@ enum class EdgeAction(val label: String) {
 /**
  * Configuração que pode mudar com o app ligado.
  * reach     = alcance: maior = a "tela no ar" fica menor (mexe menos a mão).
- * pinchMode = tocar juntando polegar e indicador, em vez de empurrar o dedo.
  * screenHW  = altura / largura da tela controlada (celular em pé ~2.1, PC ~0.56).
  */
 class EngineConfig(
     @Volatile var reach: Float = 1f,
-    @Volatile var pinchMode: Boolean = false,
     @Volatile var screenHW: Float = 2f,
     @Volatile var dock: List<DockItem> = emptyList(),
     @Volatile var rightEdgeBack: Boolean = true   // no PC a borda direita tem os botões de rolar
 )
 
 /**
- * O "cérebro" dos gestos: é como uma tela de toque invisível no ar.
+ * O "cérebro" dos gestos: é como uma tela de toque no ar, com a mão em "L"
+ * (indicador para cima, polegar aberto para o lado).
  *
  *  • A ponta do indicador é o cursor: onde o dedo está, o cursor está.
- *  • Empurrar o dedo para frente (como quem aperta a tela) = tocar:
- *        empurrar e voltar   → toque / clique
- *        empurrar e segurar  → toque longo / clique direito
- *        empurrar e mover    → arrastar (no celular, é assim que se rola a tela)
- *    (opcional: em vez de empurrar, juntar polegar e indicador)
+ *  • Fechar o polegar no indicador = encostar na tela; abrir = soltar:
+ *        fechar e abrir      → toque / clique
+ *        fechar e manter     → toque longo / clique direito
+ *        fechar e mover      → arrastar (no celular, é assim que se rola a tela)
+ *  • Passar o dedo RÁPIDO para cima/baixo (sem fechar o polegar) → próximo/anterior (feed, reels)
  *
- * Navegação igual à do celular com gestos (HyperOS): empurre o dedo NA BORDA e deslize:
+ * Navegação igual à do celular com gestos (HyperOS): feche o polegar NA BORDA e deslize:
  *        de baixo para cima          → início   (subir e segurar → apps recentes)
  *        na borda de baixo, de lado  → trocar de app
  *        da esquerda/direita p/ dentro → voltar
  *        de cima para baixo          → notificações (esquerda) / central de controle (direita)
- * Tocar na borda SEM deslizar continua sendo um toque normal.
+ * Fechar o polegar na borda SEM deslizar continua sendo um toque normal.
  *
  * Não usa nada do Android, para poder ser testado no computador.
  */
@@ -76,9 +75,14 @@ class GestureEngine(
     private var lastT = 0L
     private var handSince = 0L
 
-    // empurrar: tamanho da mão na câmera comparado com o "normal" (que se ajusta devagar)
-    private var base = Float.NaN
-    private var overN = 0
+    // polegar: só toca depois de ter visto o polegar ABERTO (o "L"), para não tocar sozinho
+    private var thumbArmed = false
+    private var closeN = 0
+
+    // deslizar rápido (feed, reels)
+    private val rawHist = ArrayList<FloatArray>() // t, x, y sem filtro
+    private var lastFling = -10_000L
+    private var lastFlingDir = 0
 
     // toque
     private var touching = false
@@ -162,8 +166,9 @@ class GestureEngine(
         if (p == null || p.size < 42) {
             endTouch(cancel = true)
             handSince = 0L
-            base = Float.NaN
-            overN = 0
+            thumbArmed = false
+            closeN = 0
+            rawHist.clear()
             fxF.reset(); fyF.reset()
             hud(state(false, 0f, null, null, "MOSTRE O INDICADOR PARA A CÂMERA$pc"))
             return
@@ -174,20 +179,9 @@ class GestureEngine(
         fun y(i: Int) = p[i * 2 + 1]
         fun d(a: Int, b: Int) = hypot(x(a) - x(b), y(a) - y(b))
 
-        // ---------- quanto a mão está mais perto que o normal (empurrando)
-        val s = d(0, 5) + d(0, 17) + d(5, 17)
-        if (base.isNaN()) base = s
-        val ratio = s / base
-
         // ---------- cursor = ponta do indicador dentro da "tela no ar"
-        var tx = 0.8f * p[16] + 0.2f * p[14]
-        var ty = 0.8f * p[17] + 0.2f * p[15]
-        if (!cfg.pinchMode) {
-            // Ao empurrar, a mão chega perto e a imagem "abre" a partir do centro da câmera:
-            // desfaz isso para o cursor não escorregar no toque.
-            tx = 0.5f + (tx - 0.5f) / ratio
-            ty = 0.5f + (ty - 0.5f) / ratio
-        }
+        val tx = 0.8f * p[16] + 0.2f * p[14]
+        val ty = 0.8f * p[17] + 0.2f * p[15]
         val b = box()
         val rx = ((tx - b[0]) / (b[2] - b[0])).coerceIn(-0.05f, 1.05f)
         val ry = ((ty - b[1]) / (b[3] - b[1])).coerceIn(-0.05f, 1.05f)
@@ -198,36 +192,28 @@ class GestureEngine(
         }
         hist.add(floatArrayOf(now.toFloat(), curX, curY))
         while (hist.size > 20) hist.removeAt(0)
+        rawHist.add(floatArrayOf(now.toFloat(), rx, ry))
+        while (rawHist.size > 12) rawHist.removeAt(0)
 
-        // ---------- tocar
-        var pushProgress = 0f
-        val wantTouch: Boolean
-        if (cfg.pinchMode) {
-            // polegar na ponta do indicador (no punho o indicador fica perto do pulso: não conta)
-            val size = max(d(0, 9), 0.02f)
-            val tipRatio = d(4, 8) / size
-            val tipOut = d(8, 0) / size
-            wantTouch = if (touching) tipRatio < 0.45f else tipRatio < 0.30f && tipOut > 1.05f
-            pushProgress = if (touching) 0f else ((0.6f - tipRatio) / 0.3f).coerceIn(0f, 1f)
-        } else {
-            // empurrar: a mão chega perto da câmera e fica maior na imagem
-            if (!touching) {
-                // o "normal" acompanha devagar (se você só chegar mais perto aos poucos, não toca)
-                base += (s - base) * min(1f, dt / 1.0f)
-                overN = if (ratio > 1.10f) overN + 1 else 0
-                wantTouch = overN >= 2 && now - handSince > 300
-                pushProgress = ((ratio - 1f) / 0.10f).coerceIn(0f, 1f)
-            } else {
-                wantTouch = ratio > 1.05f
-            }
-        }
+        // ---------- polegar: aberto (L) ou fechado no indicador
+        val size = max(d(0, 9), 0.02f)
+        val thumb = minOf(d(4, 5), d(4, 6), d(4, 7), d(4, 8)) / size
+        val pointing = d(8, 0) > d(6, 0) * 1.08f          // indicador esticado
+        if (thumb > 0.60f && pointing) thumbArmed = true
+        closeN = if (thumb < 0.40f) closeN + 1 else 0
+        val wantTouch = if (touching) thumb < 0.52f
+        else thumbArmed && pointing && closeN >= 2 && now - handSince > 250
+        val thumbProgress = if (thumbArmed) ((0.62f - thumb) / 0.22f).coerceIn(0f, 1f) else 0f
+
+        // ---------- deslizar rápido para cima/baixo (só com o polegar aberto)
+        if (!touching && thumbArmed) checkFling(now)
 
         var label: String? = null
-        var progress = if (touching) 0f else pushProgress
+        var progress = if (touching) 0f else thumbProgress
 
         if (wantTouch && !touching) {
             touching = true
-            // o lugar do cursor um instante antes (empurrar o dedo entorta um pouco a imagem)
+            // o lugar do cursor um instante antes (fechar o polegar balança um pouco a mão)
             var best: FloatArray? = null
             var bestDiff = Long.MAX_VALUE
             for (h in hist) {
@@ -295,7 +281,34 @@ class GestureEngine(
 
         out.move(curX, curY)
         if (flashLabel != null && now < flashUntil) label = flashLabel
-        hud(state(true, progress, label, p, (if (touching) "● TOCANDO" else "● APONTANDO") + pc))
+        val status = when {
+            touching -> "● TOCANDO"
+            !pointing -> "● FAÇA UM L COM A MÃO"
+            !thumbArmed -> "● ABRA O POLEGAR (L)"
+            else -> "● APONTANDO"
+        }
+        hud(state(true, progress, label, p, status + pc))
+    }
+
+    /** Dedo passou rápido para cima ou para baixo: rola um item (feed, reels, stories). */
+    private fun checkFling(now: Long) {
+        if (rawHist.size < 4 || now - lastFling < 600) return
+        val last = rawHist.last()
+        // compara com ~180ms atrás
+        var old = rawHist.first()
+        for (h in rawHist) if (now - h[0].toLong() <= 180) { old = h; break }
+        val dt = (last[0] - old[0]) / 1000f
+        if (dt < 0.08f) return
+        val dx = last[1] - old[1]
+        val dy = last[2] - old[2]
+        if (abs(dy) < 0.30f || abs(dy) / dt < 1.8f || abs(dx) > abs(dy) * 0.6f) return
+        val dir = if (dy < 0) 1 else -1                     // dedo subiu = próximo
+        // a mão voltando depois de um deslize não conta como deslize ao contrário
+        if (dir == -lastFlingDir && now - lastFling < 1100) return
+        lastFling = now
+        lastFlingDir = dir
+        out.fling(dir)
+        flash(if (dir > 0) "↑ PRÓXIMO" else "↓ ANTERIOR", now)
     }
 
     private fun edgeHint() = when (edge) {
@@ -365,7 +378,8 @@ class GestureEngine(
         dragging = false
         longFired = false
         dockHit = null
-        overN = 0
+        thumbArmed = false   // precisa abrir o polegar de novo para o próximo toque
+        closeN = 0
         edgeActive = false
         edgeAction = null
         edge = Edge.NONE
