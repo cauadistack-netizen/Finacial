@@ -38,8 +38,12 @@ class GestureEngine(
     // ------------------------------------------------------------------ cursor
     private var curX = 0.5f
     private var curY = 0.5f
-    private val hxF = OneEuro(1.6f, 8f)
-    private val hyF = OneEuro(1.6f, 8f)
+    // filtro da posição da palma na câmera (o cursor anda pela diferença, como um mouse)
+    private val hxF = OneEuro(2.0f, 25f)
+    private val hyF = OneEuro(2.0f, 25f)
+    private var palmX = Float.NaN
+    private var palmY = Float.NaN
+    private var palmT = 0L
     private val gxF = OneEuro(0.6f, 2.5f)
     private val gyF = OneEuro(0.6f, 2.5f)
     private val hist = ArrayList<FloatArray>() // t, x, y (só da mão)
@@ -142,6 +146,7 @@ class GestureEngine(
             holdPose = Pose.NONE
             handSince = 0L
             hxF.reset(); hyF.reset()
+            palmX = Float.NaN
             if (cfg.mode == Mode.HAND || now - lastFaceUse > 400) {
                 push(HudState(false, curX, curY, 0, false, 0f, null, null, "MÃO: NÃO VEJO", false))
             }
@@ -170,11 +175,24 @@ class GestureEngine(
         // ---- cursor: segue o centro da palma (não treme quando você faz a pinça)
         val cx = (x(0) + x(5) + x(9) + x(13) + x(17)) / 5f
         val cy = (y(0) + y(5) + y(9) + y(13) + y(17)) / 5f
-        val g = 2.2f * cfg.handGain
-        val rawX = 0.5f + (cx - 0.5f) * g
-        val rawY = 0.5f + (cy - 0.5f) * g * 1.15f
-        curX = hxF.filter(rawX, now).coerceIn(0f, 1f)
-        curY = hyF.filter(rawY, now).coerceIn(0f, 1f)
+        // Igual a um mouse: o cursor anda o quanto a mão anda, não importa em que
+        // parte da câmera ela está. (Antes a posição na câmera virava a posição na
+        // tela, e com a mão num canto da imagem o cursor ficava preso no canto.)
+        val fx = hxF.filter(cx, now)
+        val fy = hyF.filter(cy, now)
+        if (!palmX.isNaN()) {
+            val dx = fx - palmX
+            val dy = fy - palmY
+            val dt = max((now - palmT) / 1000f, 0.001f)
+            val speed = hypot(dx, dy) / dt                        // em "câmeras por segundo"
+            val accel = 0.55f + 0.9f * min(speed, 1.5f)            // devagar = preciso, rápido = longe
+            val g = 2.6f * cfg.handGain * accel
+            if (hypot(dx, dy) > 0.0012f) {                         // ignora tremidinha
+                curX = (curX + dx * g).coerceIn(0f, 1f)
+                curY = (curY + dy * g * 1.1f).coerceIn(0f, 1f)
+            }
+        }
+        palmX = fx; palmY = fy; palmT = now
         hist.add(floatArrayOf(now.toFloat(), curX, curY))
         while (hist.size > 20) hist.removeAt(0)
 

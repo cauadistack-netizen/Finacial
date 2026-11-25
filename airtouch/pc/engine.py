@@ -71,7 +71,8 @@ class Engine:
         self.lock = threading.Lock()
         self.paused = False
         self.cur = [0.5, 0.5]
-        self.hx, self.hy = OneEuro(1.6, 8.0), OneEuro(1.6, 8.0)
+        self.hx, self.hy = OneEuro(2.0, 25.0), OneEuro(2.0, 25.0)
+        self.palm = None  # posição anterior da palma (o cursor anda pela diferença, como um mouse)
         self.gx, self.gy = OneEuro(0.6, 2.5), OneEuro(0.6, 2.5)
         self.hist = []
         # mão
@@ -145,6 +146,7 @@ class Engine:
             self.hold_pose = None
             self.hand_since = 0
             self.hx.reset(); self.hy.reset()
+            self.palm = None
             if self.cfg.mode == HAND or now - self.last_face_use > 400:
                 self.hud(Hud(status="MÃO: NÃO VEJO"))
             return
@@ -166,10 +168,16 @@ class Engine:
 
         cx = sum(X(i) for i in (0, 5, 9, 13, 17)) / 5
         cy = sum(Y(i) for i in (0, 5, 9, 13, 17)) / 5
-        g = 2.2 * self.cfg.hand_gain
-        raw_x = 0.5 + (cx - 0.5) * g
-        raw_y = 0.5 + (cy - 0.5) * g * 1.15
-        self.cur = [min(max(self.hx.filter(raw_x, now), 0), 1), min(max(self.hy.filter(raw_y, now), 0), 1)]
+        # como um mouse: anda o quanto a mão anda (não importa em que parte da câmera ela está)
+        fx, fy = self.hx.filter(cx, now), self.hy.filter(cy, now)
+        if self.palm:
+            dx, dy = fx - self.palm[0], fy - self.palm[1]
+            dt = max((now - self.palm[2]) / 1000, 0.001)
+            accel = 0.55 + 0.9 * min(math.hypot(dx, dy) / dt, 1.5)
+            g = 2.6 * self.cfg.hand_gain * accel
+            if math.hypot(dx, dy) > 0.0012:
+                self.cur = [min(max(self.cur[0] + dx * g, 0), 1), min(max(self.cur[1] + dy * g * 1.1, 0), 1)]
+        self.palm = (fx, fy, now)
         self.hist.append((now, self.cur[0], self.cur[1]))
         del self.hist[:-20]
 

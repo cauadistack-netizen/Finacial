@@ -57,6 +57,8 @@ class MainActivity : Activity() {
     private lateinit var pcFind: Button
     private lateinit var pauseBtn: Button
     private lateinit var crashCard: LinearLayout
+    private lateinit var batteryStatus: TextView
+    private lateinit var batteryBtn: Button
 
     private var downloading = false
 
@@ -119,6 +121,10 @@ class MainActivity : Activity() {
         }
         a11yBtn.visibility = if (a11y) View.GONE else View.VISIBLE
         crashCard.visibility = if (AirApp.crashFile(this).exists()) View.VISIBLE else View.GONE
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        val freeBattery = pm.isIgnoringBatteryOptimizations(packageName)
+        setStatus(batteryStatus, freeBattery, "Bateria sem restrições", "O Android pode fechar o AirTouch para economizar bateria")
+        batteryBtn.visibility = if (freeBattery) View.GONE else View.VISIBLE
 
         if (!downloading) {
             setStatus(modelStatus, models, "Inteligência baixada", "Falta baixar a inteligência (uns 25 MB)")
@@ -234,6 +240,34 @@ class MainActivity : Activity() {
         pcCard.addView(pcHost); pcCard.addView(pcCode); pcCard.addView(pcFind)
         root.addView(pcCard)
 
+        // não deixar o sistema fechar o app (Xiaomi/Poco/Redmi fecham muito)
+        val xiaomi = Build.MANUFACTURER.lowercase().let { it.contains("xiaomi") || it.contains("poco") || it.contains("redmi") } ||
+            Build.BRAND.lowercase().let { it.contains("poco") || it.contains("redmi") || it.contains("xiaomi") }
+        val cb = card(if (xiaomi) "Importante no Poco / Xiaomi" else "Não deixar o Android fechar o AirTouch")
+        batteryStatus = text("", 15f, Color.WHITE)
+        batteryBtn = button("Liberar bateria") {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName")))
+            }.onFailure { openAppSettings() }
+        }
+        cb.addView(batteryStatus); cb.addView(batteryBtn)
+        if (xiaomi) {
+            cb.addView(text(
+                "O sistema da Xiaomi fecha apps em segundo plano. Por isso o AirTouch pode funcionar uma vez e depois parar. Faça os 3 passos:\n" +
+                    "1. Toque em \"Início automático\" e ligue o AirTouch.\n" +
+                    "2. Toque em \"Ajustes do app\" > Economia de bateria > Sem restrições.\n" +
+                    "3. Abra os apps recentes, segure o AirTouch e toque no cadeado 🔒.",
+                12f, dim
+            ))
+            cb.addView(button("Início automático") {
+                val i = Intent().setComponent(android.content.ComponentName(
+                    "com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"))
+                runCatching { startActivity(i) }.onFailure { openAppSettings() }
+            })
+            cb.addView(button("Ajustes do app") { openAppSettings() })
+        }
+        root.addView(cb)
+
         // 3. inteligência
         val c3 = card("3 · Inteligência artificial")
         modelStatus = text("", 15f, Color.WHITE)
@@ -304,8 +338,9 @@ class MainActivity : Activity() {
         val help = card("Como usar")
         help.addView(
             text(
-                "MÃO (o cursor segue o centro da palma)\n" +
-                    "• Mexer a mão: mexe o cursor\n" +
+                "MÃO (funciona como um mouse)\n" +
+                    "• Mexer a mão: o cursor anda junto, em qualquer parte da câmera\n" +
+                    "• Tirar a mão da câmera: o cursor fica parado onde está\n" +
                     "• Juntar polegar e indicador e soltar: toque / clique\n" +
                     "• Juntar e segurar parado: toque longo / clique direito\n" +
                     "• Juntar e mover: arrastar (o dedo segue a mão)\n" +
@@ -357,6 +392,10 @@ class MainActivity : Activity() {
                 }
             }
         )
+    }
+
+    private fun openAppSettings() {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
     }
 
     private fun findPc() {

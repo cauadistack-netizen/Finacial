@@ -1,4 +1,4 @@
-# AirTouch 2.1
+# AirTouch 2.2
 
 Controle o **celular** ou o **computador** inteiro com as mãos e os olhos, pela câmera.
 
@@ -13,6 +13,8 @@ Controle o **celular** ou o **computador** inteiro com as mãos e os olhos, pela
 1. Instale o `AirTouch.apk`. Se já tinha a versão antiga e der erro na instalação, desinstale a antiga antes.
 2. Abra o app e siga os passos: câmera → controle do celular (acessibilidade) → baixar a inteligência.
 3. Escolha **Este celular**, o modo (mãos, olhos ou os dois) e toque em **LIGAR**.
+
+**Poco / Xiaomi / Redmi:** faça o passo "Importante no Poco / Xiaomi" do app (início automático, bateria sem restrições e cadeado nos recentes). Sem isso, o sistema fecha o AirTouch.
 
 Se aparecer **"O controle travou"**: nos ajustes de acessibilidade, desligue e ligue o AirTouch de novo.
 Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você abrir. Mande esse texto para análise.
@@ -35,7 +37,7 @@ Pausar a qualquer momento: **Ctrl + Alt + P**.
 
 ## Gestos
 
-**Mão** (o cursor segue o centro da palma, qualquer posição da mão serve)
+**Mão** (funciona como um mouse: o cursor anda o quanto a mão anda, em qualquer parte da câmera; tirou a mão, o cursor fica parado)
 
 | Gesto | Celular | PC |
 |---|---|---|
@@ -55,6 +57,11 @@ Pausar a qualquer momento: **Ctrl + Alt + P**.
 - Opcional (nos ajustes): rolar olhando para o topo ou o fim da tela, e clicar olhando parado num ponto.
 
 Dica: deixe a câmera parada na sua frente, com o rosto e a mão bem iluminados. A mão é bem mais precisa que os olhos.
+
+## O que mudou na 2.2
+
+- A mão funciona como um mouse: o cursor não fica mais preso no canto quando a mão está num canto da imagem da câmera.
+- Passo novo no app para Poco/Xiaomi/Redmi, que fecham apps em segundo plano.
 
 ## O que mudou na 2.1
 

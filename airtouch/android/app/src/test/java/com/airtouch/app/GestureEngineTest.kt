@@ -234,4 +234,23 @@ class GestureEngineTest {
         repeat(90) { e.onFace(face(0.5f, 0.99f), 0f, 0f, t); t += 33 }
         assertTrue(o.log.toString(), o.log.none { it.startsWith("step") })
     }
+
+    @Test
+    fun handInCornerOfCameraDoesNotPinCursorToCorner() {
+        val o = Fake(true); val e = engine(o)
+        feed(e, 1500, cx = 0.85f, cy = 0.85f)          // mão parada no canto da imagem
+        assertTrue("${o.lastMove.toList()}", abs(o.lastMove[0] - 0.5f) < 0.05f && abs(o.lastMove[1] - 0.5f) < 0.05f)
+        feed(e, 600, cx = 0.85f, cy = 0.85f, toX = 0.75f, toY = 0.75f) // mexe para cima/esquerda
+        assertTrue("${o.lastMove.toList()}", o.lastMove[0] < 0.4f && o.lastMove[1] < 0.4f)
+    }
+
+    @Test
+    fun cursorStaysWhenHandLeavesAndComesBack() {
+        val o = Fake(true); val e = engine(o)
+        feed(e, 800, cx = 0.4f, toX = 0.55f)
+        val x = o.lastMove[0]
+        repeat(10) { e.onHand(null, 1f, t); t += 33 }
+        feed(e, 800, cx = 0.2f, cy = 0.8f)             // volta em outro lugar da câmera
+        assertTrue("${o.lastMove[0]} vs $x", abs(o.lastMove[0] - x) < 0.03f)
+    }
 }

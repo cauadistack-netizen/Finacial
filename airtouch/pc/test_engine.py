@@ -94,6 +94,13 @@ class T(unittest.TestCase):
         self.feed(e, 600); self.feed(e, 1200, h="fist", cx=0.3, tx=0.7)
         self.assertEqual(o.log, [])
 
+    def test_corner_hand_not_pinned(self):
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 1500, cx=0.85, cy=0.85)
+        self.assertLess(math.hypot(o.last[0] - 0.5, o.last[1] - 0.5), 0.07)
+        self.feed(e, 600, cx=0.85, cy=0.85, tx=0.75, ty=0.75)
+        self.assertTrue(o.last[0] < 0.4 and o.last[1] < 0.4, o.last)
+
     def test_eyes(self):
         def face(tx, ty):
             p = [(0.5, 0.5)] * 478
