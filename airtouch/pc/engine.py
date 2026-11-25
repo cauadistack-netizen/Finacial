@@ -182,8 +182,9 @@ EDGE_HINTS = {"bottom": "↑ SUBA = ÁREA DE TRABALHO", "left": "DESLIZE PARA DE
 
 class Config:
     def __init__(self, reach=1.0, screen_hw=9 / 16, dock=None, right_edge_back=False, menu=None, pinch_mode=False,
-                 tremor=False):
+                 tremor=False, height=0.0):
         self.reach, self.screen_hw = reach, screen_hw
+        self.height = height  # altura da "tela no ar": 0 = mão alta, 1 = mão bem baixa (sentado)
         self.tremor = tremor  # estabilizar tremor (tremor essencial); no programa vem ligado
         self.pinch_mode = pinch_mode  # tocar com a pinça em vez de dobrar o dedo
         self.right_edge_back = right_edge_back  # no PC a borda direita tem os botões
@@ -440,7 +441,9 @@ class Engine:
     def box(self):
         """Área da câmera que vira a tela inteira (a "tela no ar")."""
         w = min(max(0.40 / self.cfg.reach, 0.2), 0.95)  # 40% da câmera = tela inteira (mexe pouco a mão)
-        cy = max(0.33, w / 2 + 0.02)
+        lo = max(0.33, w / 2 + 0.02)
+        hi = max(lo, 0.97 - w / 2)
+        cy = lo + (hi - lo) * min(max(self.cfg.height, 0.0), 1.0)  # sentado: a tela no ar desce junto
         return (0.5 - w / 2, cy - w / 2, 0.5 + w / 2, cy + w / 2)
 
     def to_screen(self, ix, iy):

@@ -292,7 +292,7 @@ class App:
 
         from pc_output import PcOutput
         self.output = PcOutput(self.sw, self.sh)
-        self.cfg = Config(screen_hw=self.sh / self.sw, tremor=True, pinch_mode=True)
+        self.cfg = Config(screen_hw=self.sh / self.sw, tremor=True, pinch_mode=True, height=0.6)
         self.engine = Engine(self.output, self.cfg, self.on_hud)
 
         self._build()
@@ -341,6 +341,9 @@ class App:
         ttk.Label(card, text="Alcance (maior = mexe menos a mão)").pack(anchor="w", pady=(4, 0))
         self.reach = tk.DoubleVar(value=1.0)
         ttk.Scale(card, from_=0.6, to=2.0, variable=self.reach, command=lambda _: self._apply()).pack(fill="x")
+        ttk.Label(card, text="Altura da mão (para a direita = mais baixa, bom sentado)").pack(anchor="w")
+        self.height = tk.DoubleVar(value=0.6)
+        ttk.Scale(card, from_=0.0, to=1.0, variable=self.height, command=lambda _: self._apply()).pack(fill="x")
         self.tremor = tk.BooleanVar(value=True)
         ttk.Checkbutton(card, text="Estabilizar tremor (tremor essencial)", variable=self.tremor,
                         command=self._apply).pack(anchor="w", pady=(6, 0))
@@ -446,6 +449,7 @@ class App:
 
     def _apply(self):
         self.cfg.reach = float(self.reach.get())
+        self.cfg.height = float(self.height.get())
         self.cfg.pinch_mode = bool(self.pinch.get())
         self.cfg.tremor = bool(self.tremor.get())
 

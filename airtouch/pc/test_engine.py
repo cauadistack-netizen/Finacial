@@ -288,5 +288,14 @@ class T(unittest.TestCase):
         self.assertLess(math.hypot(o.last[0] - 0.5, o.last[1] - 0.5), 0.03)
 
 
+
+class HeightTest(unittest.TestCase):
+    def test_lower_height_moves_air_screen_down(self):
+        hi = Engine(None, Config(height=0.0)).box()
+        lo = Engine(None, Config(height=1.0)).box()
+        self.assertGreater(lo[1], hi[1] + 0.3)       # desceu bastante
+        self.assertLessEqual(lo[3], 0.98)             # sem sair da câmera
+        self.assertAlmostEqual(lo[3] - lo[1], hi[3] - hi[1], places=5)  # mesmo tamanho
+
 if __name__ == "__main__":
     unittest.main()

@@ -302,6 +302,9 @@ class MainActivity : Activity() {
         c4.addView(slider("Alcance (maior = mexe menos a mão)", Prefs.reach(this), 0.6f, 2.0f) {
             Prefs.setReach(this, it)
         })
+        c4.addView(slider("Altura da mão (para a direita = mão mais baixa, bom para trabalhar sentado)", Prefs.height(this), 0f, 1f) {
+            Prefs.setHeight(this, it)
+        })
         c4.addView(Switch(this).apply {
             text = "Tocar com a PINÇA (polegar na ponta do indicador). Desligado = tocar dobrando o dedo"
             setTextColor(Color.WHITE)

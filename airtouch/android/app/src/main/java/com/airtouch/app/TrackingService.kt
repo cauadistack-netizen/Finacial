@@ -211,6 +211,7 @@ class TrackingService : LifecycleService() {
     private fun applySettings() {
         val cfg = engine?.cfg ?: return
         cfg.reach = Prefs.reach(this)
+        cfg.height = Prefs.height(this)
         cfg.pinchMode = Prefs.pinchMode(this)
         cfg.remoteMode = Prefs.remoteMode(this)
         cfg.tremor = Prefs.tremor(this)

@@ -54,6 +54,9 @@ object Prefs {
     /** Alcance: maior = a "tela no ar" fica menor (mexe menos a mão). */
     fun reach(c: Context): Float = sp(c).getFloat("reach", 1.0f)
     fun setReach(c: Context, v: Float) = sp(c).edit().putFloat("reach", v).apply()
+    /** Altura da mão: 0 = alta, 1 = bem baixa. Padrão mais baixo (sentado, braço apoiado). */
+    fun height(c: Context): Float = sp(c).getFloat("height", 0.6f)
+    fun setHeight(c: Context, v: Float) = sp(c).edit().putFloat("height", v).apply()
 
 
     /** Tocar com a pinça (polegar na ponta do indicador). Padrão: ligado. Desligado = dobrar o dedo. */

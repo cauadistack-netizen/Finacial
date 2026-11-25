@@ -54,7 +54,8 @@ class EngineConfig(
     @Volatile var menu: List<MenuItem> = emptyList(),
     @Volatile var pinchMode: Boolean = false,      // tocar com a pinça em vez de dobrar o dedo
     @Volatile var remoteMode: Boolean = false,     // controle remoto: gestos grandes, sem cursor
-    @Volatile var tremor: Boolean = false          // estabilizar tremor (tremor essencial); no app vem ligado
+    @Volatile var tremor: Boolean = false,         // estabilizar tremor (tremor essencial); no app vem ligado
+    @Volatile var height: Float = 0f               // altura da "tela no ar": 0 = mão alta, 1 = mão bem baixa (sentado)
 )
 
 /**
@@ -370,7 +371,10 @@ class GestureEngine(
         // então mesmo com o dedo na borda de baixo a mão inteira continua aparecendo.
         // 40% da câmera = tela inteira: um movimento pequeno da mão já leva o cursor longe
         val w = (0.40f / cfg.reach).coerceIn(0.2f, 0.95f)
-        val cy = max(0.33f, w / 2 + 0.02f)
+        // Altura ajustável: sentado, a mão fica mais baixa na câmera; a tela no ar desce junto.
+        val lo = max(0.33f, w / 2 + 0.02f)
+        val hi = max(lo, 0.97f - w / 2)
+        val cy = lo + (hi - lo) * cfg.height.coerceIn(0f, 1f)
         return floatArrayOf(0.5f - w / 2, cy - w / 2, 0.5f + w / 2, cy + w / 2)
     }
 

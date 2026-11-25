@@ -1,4 +1,4 @@
-# AirTouch 11.3
+# AirTouch 11.4
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -90,6 +90,10 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 11.4
+
+- **Altura da mão ajustável (Ajustes → "Altura da mão"):** a área da câmera que vira a tela agora fica **mais baixa por padrão**, para quem trabalha sentado e com o braço apoiado. Arraste para a direita para baixar mais e para a esquerda para voltar a usar com a mão alta. Também no PC.
 
 ## O que mudou na 11.3
 
