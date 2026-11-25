@@ -1,0 +1,77 @@
+# AirTouch 2.0
+
+Controle o **celular** ou o **computador** inteiro com as mãos e os olhos, pela câmera.
+
+| Pasta | O que é |
+|---|---|
+| `AirTouch.apk` | App pronto para instalar no Android (8.0 ou mais novo) |
+| `pc/` | Programa para o computador (Windows, Mac ou Linux) |
+| `android/` | Código do app Android |
+
+## Celular
+
+1. Instale o `AirTouch.apk`. Se já tinha a versão antiga e der erro na instalação, desinstale a antiga antes.
+2. Abra o app e siga os passos: câmera → controle do celular (acessibilidade) → baixar a inteligência.
+3. Escolha **Este celular**, o modo (mãos, olhos ou os dois) e toque em **LIGAR**.
+
+Se aparecer **"O controle travou"**: nos ajustes de acessibilidade, desligue e ligue o AirTouch de novo.
+Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você abrir. Mande esse texto para análise.
+
+## Computador
+
+1. Instale o **Python 3.11 ou 3.12** (https://www.python.org/downloads/). No Windows, marque **"Add python.exe to PATH"**.
+2. Abra a pasta `pc`:
+   - **Windows:** clique duas vezes em `Abrir AirTouch PC.bat`
+   - **Mac/Linux:** no Terminal, rode `bash abrir-airtouch-pc.sh`
+   A primeira vez demora alguns minutos (instala as peças).
+3. No programa, escolha uma das opções:
+   - **Ligar com a webcam**: usa a câmera do computador.
+   - **Usar o celular como câmera**: aparece um endereço e um código. No app do celular, escolha
+     **Um computador (PC)**, toque em **Procurar PC na rede** (ou digite o endereço), digite o código e toque em **LIGAR**.
+     O celular e o PC precisam estar no mesmo Wi-Fi.
+
+No Mac, permita o programa do Terminal/Python em *Ajustes > Privacidade > Acessibilidade* e *Câmera*.
+Pausar a qualquer momento: **Ctrl + Alt + P**.
+
+## Gestos
+
+**Mão** (o cursor segue o centro da palma, qualquer posição da mão serve)
+
+| Gesto | Celular | PC |
+|---|---|---|
+| Mexer a mão | mexe o cursor | mexe o mouse |
+| Juntar polegar + indicador e soltar | toque | clique |
+| Juntar e segurar parado | toque longo | clique direito |
+| Juntar e mover | arrastar | arrastar |
+| Juntar polegar + dedo do meio e mover | rolar | rolar |
+| Punho fechado, parado | voltar | voltar (Alt+←) |
+| V com dois dedos, parado | tela inicial | área de trabalho |
+| Três dedos, parado | apps recentes | janelas abertas |
+| Indicador + mindinho, parado | notificações | notificações |
+
+**Olhos**
+- Ao ligar (ou em **Recalibrar olhos**), siga a bolinha pelos 5 pontos.
+- O olhar mexe o cursor. Feche os dois olhos por meio segundo e abra: toque/clique.
+- Olhar no topo ou no fim da tela: rola.
+- Opcional: clicar olhando parado num ponto.
+
+Dica: deixe a câmera parada na sua frente, com o rosto e a mão bem iluminados. A mão é bem mais precisa que os olhos.
+
+## O que mudou na 2.0
+
+- **Controle do PC**, pela webcam ou usando o celular como câmera.
+- O cursor segue a palma. Antes ele só andava com o indicador esticado e travava fácil.
+- O arrastar é de verdade: o "dedo" fica encostado na tela e segue a mão. Antes ele só deslizava quando você soltava.
+- A mão aberta não abre mais os apps recentes sem querer. Os gestos de segurar só valem com a mão parada.
+- Fechar a mão não conta mais como toque.
+- A calibração dos olhos agora usa 5 pontos (antes era só o centro), e **Recalibrar** funciona, também no modo PC.
+- O clique olhando parado vem desligado (antes causava toques sem querer). A piscada normal não clica.
+- O app avisa quando o serviço de acessibilidade travou. Antes ele mostrava "ligado" e não fazia nada.
+- Botão de pausar no app e na notificação.
+- O app funciona com o celular deitado.
+- Novos ajustes: alcance da mão e modo rápido (GPU).
+
+## Compilar
+
+- Android: `cd android && ./gradlew assembleDebug` (precisa do Android SDK). Testes: `./gradlew testDebugUnitTest`
+- Testes do PC: `cd pc && python test_engine.py`
