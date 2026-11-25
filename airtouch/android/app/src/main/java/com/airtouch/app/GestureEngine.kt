@@ -56,24 +56,24 @@ class EngineConfig(
 )
 
 /**
- * O "cérebro" dos gestos: é como uma tela de toque no ar, com a mão em "L"
- * (indicador para cima, polegar aberto para o lado).
+ * O "cérebro" dos gestos: é como uma tela de toque no ar, com o dedo indicador.
  *
  *  • A ponta do indicador é o cursor: onde o dedo está, o cursor está.
- *  • Fechar o polegar no indicador = encostar na tela; abrir = soltar:
- *        fechar e abrir      → toque / clique
- *        fechar e manter     → toque longo / clique direito
- *        fechar e mover      → arrastar (no celular, é assim que se rola a tela)
- *  • Dedo RÁPIDO para cima/baixo (polegar aberto) → próximo/anterior (feed, reels)
+ *  • Dobrar o dedo rapidinho (como tocar numa tela) = encostar; esticar = soltar:
+ *        dobrar e esticar    → toque / clique
+ *        dobrar e manter     → toque longo / clique direito
+ *        dobrar e mover      → arrastar (no celular, é assim que se rola a tela)
+ *    (opcional: pinça, polegar na ponta do indicador)
+ *  • Dedo RÁPIDO para cima/baixo → próximo/anterior (feed, reels)
  *  • Mão ABERTA parada (meio segundo) → abre/fecha o menu de comandos prontos
- *  • DUAS mãos em L, feche os dois polegares e afaste/aproxime → zoom
+ *  • DUAS mãos apontando: dobre os dois dedos e afaste/aproxime → zoom
  *
  * Navegação igual à do celular com gestos (HyperOS): toque NA BORDA e deslize:
  *        de baixo para cima          → início   (subir e segurar → apps recentes)
  *        na borda de baixo, de lado  → trocar de app
  *        da esquerda/direita p/ dentro → voltar
  *        de cima para baixo          → notificações (esquerda) / central de controle (direita)
- * Fechar o polegar na borda SEM deslizar continua sendo um toque normal.
+ * Tocar na borda SEM deslizar continua sendo um toque normal.
  *
  * Não usa nada do Android, para poder ser testado no computador.
  */
