@@ -1,0 +1,72 @@
+# Monta o AirTouch.exe (Windows) sozinho, sem precisar instalar Python no seu PC.
+# Roda quando o programa do PC muda; o .exe fica para download na página "Releases" do repositório.
+name: AirTouch PC para Windows
+
+on:
+  push:
+    paths:
+      - "airtouch/pc/**"
+      - ".github/workflows/airtouch-pc-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-exe:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: airtouch/pc
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar as peças
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Baixar a inteligência da mão (vai dentro do .exe)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force models | Out-Null
+          Invoke-WebRequest "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task" -OutFile models/hand_landmarker.task
+
+      - name: Montar o AirTouch.exe
+        run: >
+          pyinstaller --noconfirm --onefile --windowed --name AirTouch
+          --collect-all mediapipe
+          --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32
+          --add-data "models;models"
+          airtouch_pc.py
+
+      - name: Testar o .exe no Windows (IA, OpenCV e mouse)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\AirTouch.exe" -ArgumentList "--selftest","selftest.txt" -Wait -PassThru
+          Get-Content selftest.txt
+          if ($p.ExitCode -ne 0) { throw "o autoteste do AirTouch.exe falhou" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AirTouch-Windows
+          path: airtouch/pc/dist/AirTouch.exe
+
+      - name: Publicar para download (Releases)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: airtouch-pc
+          target_commitish: ${{ github.sha }}
+          name: AirTouch PC para Windows
+          make_latest: true
+          files: airtouch/pc/dist/AirTouch.exe
+          body: |
+            **AirTouch PC para Windows** — não precisa instalar nada.
+
+            1. Baixe o `AirTouch.exe` aqui embaixo.
+            2. Clique duas vezes para abrir. Na primeira vez, se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações → Executar assim mesmo** (o programa não tem assinatura paga da Microsoft).
+            3. Escolha **Ligar com a webcam** ou **Usar o celular como câmera**.

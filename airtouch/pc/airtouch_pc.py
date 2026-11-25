@@ -47,6 +47,10 @@ BG, CARD, CYAN, MAGENTA, LIME, DIM = "#05070D", "#0B1220", "#00E5FF", "#FF2BD6",
 
 def model_path(kind, progress=None):
     url, name = MODELS[kind]
+    # no AirTouch.exe a inteligência já vem dentro do programa (não precisa baixar)
+    bundled = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "models", name)
+    if os.path.exists(bundled) and os.path.getsize(bundled) > 0:
+        return bundled
     path = os.path.join(MODEL_DIR, name)
     if os.path.exists(path) and os.path.getsize(path) > 0:
         return path
@@ -601,8 +605,61 @@ class App:
         self.root.mainloop()
 
 
-if __name__ == "__main__":
-    if sys.version_info < (3, 9):
-        print("Precisa do Python 3.9 ou mais novo.")
+def main():
+    try:
+        App().run()
+    except Exception:
+        # no .exe não tem janela preta: mostra o erro numa caixa e guarda num arquivo
+        import traceback
+        text = traceback.format_exc()
+        try:
+            os.makedirs(MODEL_DIR, exist_ok=True)
+            with open(os.path.join(MODEL_DIR, "erro.txt"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+        except OSError:
+            pass
+        try:
+            r = tk.Tk(); r.withdraw()
+            messagebox.showerror("AirTouch PC", "O AirTouch fechou por um erro.\n\n" + text[-1500:] +
+                                 f"\n\n(salvo em {os.path.join(MODEL_DIR, 'erro.txt')})")
+        except Exception:
+            print(text)
         sys.exit(1)
-    App().run()
+
+
+def selftest(out_file):
+    """Usado na montagem do AirTouch.exe: confere se a IA e o controle do mouse funcionam empacotados."""
+    lines = []
+    try:
+        import numpy as np
+        import mediapipe as mp
+        from mediapipe.tasks.python import BaseOptions, vision
+        path = model_path("hand")
+        lines.append(f"modelo: {path}")
+        lm = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=path), running_mode=vision.RunningMode.IMAGE, num_hands=2))
+        res = lm.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.zeros((480, 640, 3), np.uint8)))
+        lines.append(f"ia ok: {len(res.hand_landmarks)} maos numa imagem vazia")
+        lm.close()
+        import cv2
+        lines.append(f"opencv ok: {cv2.__version__}")
+        from pc_output import PcOutput
+        out = PcOutput(1920, 1080)
+        lines.append(f"mouse ok: {out.mouse.position}")
+        from engine import Config, Engine
+        Engine(out, Config())
+        lines.append("SELFTEST OK")
+        code = 0
+    except Exception:
+        import traceback
+        lines.append(traceback.format_exc())
+        code = 1
+    with open(out_file, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines))
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "--selftest":
+        selftest(sys.argv[2])
+    main()

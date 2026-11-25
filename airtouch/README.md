@@ -5,7 +5,7 @@ Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com
 | Pasta | O que é |
 |---|---|
 | `AirTouch.apk` | App pronto para instalar no Android (8.0 ou mais novo) |
-| `pc/` | Programa para o computador (Windows, Mac ou Linux) |
+| `pc/` | Código do programa do PC (o `AirTouch.exe` fica em Releases) |
 | `android/` | Código do app Android |
 
 ## Gestos
@@ -68,23 +68,23 @@ Fechar o polegar na borda **sem deslizar** é um toque normal (serve para botõe
 Se aparecer **"O controle travou"**: nos ajustes de acessibilidade, desligue e ligue o AirTouch de novo.
 Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você abrir. Mande esse texto para análise.
 
-## Computador
+## Computador (Windows)
 
-1. Instale o **Python 3.11 ou 3.12** (https://www.python.org/downloads/). No Windows, marque **"Add python.exe to PATH"**.
-2. Abra a pasta `pc`:
-   - **Windows:** clique duas vezes em `Abrir AirTouch PC.bat`
-   - **Mac/Linux:** no Terminal, rode `bash abrir-airtouch-pc.sh`
-   A primeira vez demora alguns minutos (instala as peças).
-3. No programa, escolha uma das opções:
+**Não precisa instalar nada.**
+
+1. No GitHub do repositório, abra **Releases → "AirTouch PC para Windows"** e baixe o **`AirTouch.exe`**.
+2. Clique duas vezes. Na primeira vez, se aparecer "O Windows protegeu o computador", clique em **Mais informações → Executar assim mesmo**. O programa não tem a assinatura paga da Microsoft.
+3. Escolha uma das opções:
    - **Ligar com a webcam**: usa a câmera do computador.
-   - **Usar o celular como câmera**: aparece um endereço e um código. No app do celular, escolha
-     **Um computador (PC)**, toque em **Procurar PC na rede** (ou digite o endereço), digite o código e toque em **LIGAR**.
-     O celular e o PC precisam estar no mesmo Wi-Fi.
+   - **Usar o celular como câmera**: aparece um endereço e um código. No app do celular, escolha **Um computador (PC)**, toque em **Procurar PC na rede** (ou digite o endereço), digite o código e toque em **LIGAR**. O celular e o PC precisam estar no mesmo Wi-Fi.
 
-No Mac, permita o programa do Terminal/Python em *Ajustes > Privacidade > Acessibilidade* e *Câmera*.
-Pausar a qualquer momento: **Ctrl + Alt + P**.
+O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
-Dica: deixe a câmera parada, com a mão bem iluminada, a uns 30 a 60 cm.
+Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 8.2
+
+- O PC não precisa mais de Python: agora é um único `AirTouch.exe`, com a inteligência da mão já dentro dele.
 
 ## O que mudou na 8.1
 

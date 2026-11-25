@@ -3,3 +3,7 @@ build/
 local.properties
 __pycache__/
 .venv/
+models/
+build/
+dist/
+*.spec
