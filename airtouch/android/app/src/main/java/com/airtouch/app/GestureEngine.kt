@@ -201,6 +201,8 @@ class GestureEngine(
     private val fxF = OneEuro(1.0f, 3f)
     private val fyF = OneEuro(1.0f, 3f)
     private val stab = TremorStabilizer()
+    private var fastX = 0.5f
+    private var fastY = 0.5f
     /** Tamanho do tremor medido agora (frações da tela). */
     val tremorAmp get() = stab.amp
 
@@ -385,7 +387,7 @@ class GestureEngine(
             },
             hand2 = p2, menu = menu, menuHover = if (visible) slotAt(curX, curY) else null,
             zoom = if (zooming) zoomScale else 0f, menuTitle = menuTitle, menuDepth = menuStack.size,
-            dragFrom = if (dragging || nativeMoved) floatArrayOf(anchorX, anchorY) else null
+            dragFrom = null
         )
 
     private fun frame(hands: List<FloatArray>, aspect: Float, now: Long, worlds: List<FloatArray?>) {
@@ -443,14 +445,16 @@ class GestureEngine(
         val pt = presser.point(prim)
         val rx = ((pt[0] - b[0]) / (b[2] - b[0])).coerceIn(-0.05f, 1.05f)
         val ry = ((pt[1] - b[1]) / (b[3] - b[1])).coerceIn(-0.05f, 1.05f)
+        // filtro rápido (sempre calculado): é o que o arrastar usa, para a tela seguir a mão sem atraso
+        fastX = fxF.filter(rx, now).coerceIn(0f, 1f)
+        fastY = fyF.filter(ry, now).coerceIn(0f, 1f)
         val fx: Float
         val fy: Float
         if (cfg.tremor) {
             val st = stab.filter(rx, ry, now)
             fx = st[0].coerceIn(0f, 1f); fy = st[1].coerceIn(0f, 1f)
         } else {
-            fx = fxF.filter(rx, now).coerceIn(0f, 1f)
-            fy = fyF.filter(ry, now).coerceIn(0f, 1f)
+            fx = fastX; fy = fastY
         }
         if (now >= frozenUntil && !zooming) {
             curX = fx; curY = fy
@@ -592,7 +596,7 @@ class GestureEngine(
                 slopN = if (dist(curX - anchorX, curY - anchorY) > slop()) slopN + 1 else 0
                 if (!nativeMoved && slopN >= 2) {
                     nativeMoved = true
-                    exceedX = curX; exceedY = curY
+                    exceedX = fastX; exceedY = fastY
                 }
                 // encosta o dedo virtual depois de um instante (punho fechando ou zoom ainda podem cancelar)
                 val wait = if (sec != null) 250L else 100L
@@ -603,8 +607,8 @@ class GestureEngine(
                 if (nativeMoved) {
                     // o dedo sai de onde encostou (sem pulo) e anda quase o dobro da mão
                     val g = if (out.isPc) 1.3f else 1.8f
-                    nativeX = (anchorX + (curX - exceedX) * g).coerceIn(0f, 1f)
-                    nativeY = (anchorY + (curY - exceedY) * g).coerceIn(0f, 1f)
+                    nativeX = (anchorX + (fastX - exceedX) * g).coerceIn(0f, 1f)
+                    nativeY = (anchorY + (fastY - exceedY) * g).coerceIn(0f, 1f)
                     out.touchMove(nativeX, nativeY)
                     curX = nativeX; curY = nativeY
                     label = "ARRASTANDO / ROLANDO"
@@ -626,7 +630,7 @@ class GestureEngine(
                     } else if (now - touchStart > 250 || sec == null) {
                         // (com duas mãos espera um instante: pode ser o começo de um zoom)
                         dragging = true
-                        dragAnchorRawX = curX; dragAnchorRawY = curY
+                        dragAnchorRawX = fastX; dragAnchorRawY = fastY
                         out.dragStart(anchorX, anchorY)
                     }
                 } else if (slopN == 0) {
@@ -642,8 +646,8 @@ class GestureEngine(
             if (dragging) {
                 // arrastar rende mais que o movimento da mão (rolar uma página inteira sem esticar o braço)
                 val g = if (out.isPc) 1.3f else 1.8f
-                curX = (dragAnchorRawX + (curX - dragAnchorRawX) * g).coerceIn(0f, 1f)
-                curY = (dragAnchorRawY + (curY - dragAnchorRawY) * g).coerceIn(0f, 1f)
+                curX = (anchorX + (fastX - dragAnchorRawX) * g).coerceIn(0f, 1f)
+                curY = (anchorY + (fastY - dragAnchorRawY) * g).coerceIn(0f, 1f)
                 out.dragMove(curX, curY)
                 label = if (out.isPc) "ARRASTANDO" else "ARRASTANDO / ROLANDO"
             }

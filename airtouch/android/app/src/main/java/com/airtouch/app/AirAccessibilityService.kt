@@ -273,6 +273,63 @@ class AirAccessibilityService : AccessibilityService() {
     private var liveTargets = arrayOf<FloatArray>()
     private var liveGen = 0
 
+    // ---------------------------------------------------------------
+    // Plano B do arrastar: alguns sistemas (ex.: HyperOS) cancelam o "dedo contínuo".
+    // Quando isso acontece, trocamos para pequenas deslizadas seguidas (20 por segundo)
+    // que acompanham a mão: a tela continua andando em tempo real em qualquer aparelho.
+    // ---------------------------------------------------------------
+    private var liveBroken = false   // vale enquanto o serviço estiver ligado: não tenta de novo o jeito contínuo
+
+    private var chunkActive = false
+    private var chunkMoved = false
+    private var chunkLongDone = false
+    private var chunkStart = floatArrayOf(0f, 0f)
+    private var chunkLast = floatArrayOf(0f, 0f)
+    private var chunkTarget = floatArrayOf(0f, 0f)
+    private var chunkDownAt = 0L
+    private var chunkEnding = false
+
+    private val chunkTick = object : Runnable {
+        override fun run() {
+            if (!chunkActive) return
+            val dx = chunkTarget[0] - chunkLast[0]; val dy = chunkTarget[1] - chunkLast[1]
+            if (kotlin.math.hypot(dx, dy) >= 4f) {
+                chunkMoved = true
+                val p = Path().apply { moveTo(chunkLast[0], chunkLast[1]); lineTo(chunkTarget[0], chunkTarget[1]) }
+                dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 50)).build(), null, null)
+                chunkLast = chunkTarget.copyOf()
+            } else if (!chunkMoved && !chunkLongDone && android.os.SystemClock.uptimeMillis() - chunkDownAt > 600) {
+                // parado: o Android faria toque longo com o dedo encostado; aqui fazemos um toque longo de verdade
+                chunkLongDone = true
+                val p = Path().apply { moveTo(chunkStart[0], chunkStart[1]) }
+                dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 800)).build(), null, null)
+                buzz(40)
+            }
+            if (chunkEnding) {
+                if (!chunkMoved && !chunkLongDone) {
+                    val p = Path().apply { moveTo(chunkStart[0], chunkStart[1]) }
+                    dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
+                }
+                chunkActive = false
+                return
+            }
+            main.postDelayed(this, 50)
+        }
+    }
+
+    private fun startChunks(start: FloatArray, current: FloatArray, alreadyMoved: Boolean) {
+        main.removeCallbacks(chunkTick)
+        chunkActive = true
+        chunkEnding = false
+        chunkMoved = alreadyMoved
+        chunkLongDone = false
+        chunkStart = start.copyOf()
+        chunkLast = current.copyOf()
+        chunkTarget = current.copyOf()
+        chunkDownAt = android.os.SystemClock.uptimeMillis()
+        main.postDelayed(chunkTick, 50)
+    }
+
     private fun startLive(points: List<FloatArray>) {
         cancelLive()
         livePts = points.map { it.copyOf() }.toTypedArray()
@@ -291,32 +348,47 @@ class AirAccessibilityService : AccessibilityService() {
         if (!liveInFlight) nextSegment()
     }
 
+    /** Um dedo: começa pelo jeito contínuo; se o sistema já cancelou antes, vai direto para o plano B. */
+    private fun oneFingerDown(p: FloatArray) {
+        chunkActive = false
+        if (liveBroken) startChunks(p, p, false) else startLive(listOf(p))
+    }
+
+    private fun oneFingerMove(p: FloatArray, end: Boolean) {
+        if (chunkActive) {
+            chunkTarget = p
+            if (end) chunkEnding = true
+            return
+        }
+        moveLive(listOf(p), end)
+    }
+
     fun dragStart(nx: Float, ny: Float) = main.post {
         val s = screenPx()
-        startLive(listOf(floatArrayOf(px(nx, s[0]), px(ny, s[1]))))
+        oneFingerDown(floatArrayOf(px(nx, s[0]), px(ny, s[1])))
     }
 
     fun dragMove(nx: Float, ny: Float) = main.post {
         val s = screenPx()
-        moveLive(listOf(floatArrayOf(px(nx, s[0]), px(ny, s[1]))), false)
+        oneFingerMove(floatArrayOf(px(nx, s[0]), px(ny, s[1])), false)
     }
 
     /** Dedo virtual encostando (fica encostado até [touchUp]). */
     fun touchDown(nx: Float, ny: Float) = main.post {
         val s = screenPx()
-        startLive(listOf(floatArrayOf(px(nx, s[0]), px(ny, s[1]))))
+        oneFingerDown(floatArrayOf(px(nx, s[0]), px(ny, s[1])))
         overlay?.ripple(nx, ny)
         buzz(14)
     }
 
     fun touchUp(nx: Float, ny: Float) = main.post {
         val s = screenPx()
-        moveLive(listOf(floatArrayOf(px(nx, s[0]), px(ny, s[1]))), true)
+        oneFingerMove(floatArrayOf(px(nx, s[0]), px(ny, s[1])), true)
     }
 
     fun dragEnd(nx: Float, ny: Float) = main.post {
         val s = screenPx()
-        moveLive(listOf(floatArrayOf(px(nx, s[0]), px(ny, s[1]))), true)
+        oneFingerMove(floatArrayOf(px(nx, s[0]), px(ny, s[1])), true)
     }
 
     // zoom: dois dedos que se afastam (ampliar) ou se aproximam (diminuir)
@@ -347,6 +419,7 @@ class AirAccessibilityService : AccessibilityService() {
     fun zoomEnd() = main.post { moveLive(emptyList(), true) }
 
     private fun cancelLive() {
+        chunkActive = false
         liveActive = false
         liveInFlight = false
         liveStrokes = null
@@ -391,7 +464,17 @@ class AirAccessibilityService : AccessibilityService() {
 
                 override fun onCancelled(g: GestureDescription?) {
                     if (gen != liveGen) return
+                    val wasOneFinger = livePts.size == 1 && liveActive
+                    val start = livePts.firstOrNull(); val target = liveTargets.firstOrNull()
+                    val ending = liveEnding
                     cancelLive()
+                    if (wasOneFinger && start != null && target != null) {
+                        // o sistema cancelou o dedo contínuo: segue com o plano B sem parar o arrasto
+                        liveBroken = true
+                        startChunks(start, start, false)
+                        chunkTarget = target
+                        if (ending) chunkEnding = true
+                    }
                 }
             },
             main

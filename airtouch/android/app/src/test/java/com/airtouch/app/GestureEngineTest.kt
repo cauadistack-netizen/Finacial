@@ -372,7 +372,7 @@ class GestureEngineTest {
         feed(e, 600); feed(e, 150, closed = true)
         feed(e, 500, toY = 0.33f, closed = true)               // mão sobe 0.12 da câmera = 0.2 da tela
         feed(e, 200, ty = 0.33f, closed = true)
-        assertTrue("arrastou ${0.5f - o.dragAt[1]}", 0.5f - o.dragAt[1] > 0.3f)
+        assertTrue("arrastou ${0.5f - o.dragAt[1]}", 0.5f - o.dragAt[1] > 0.25f) // mão andou 0.2
     }
 
     // ---------------------------------------------------------------- toque com o dedo

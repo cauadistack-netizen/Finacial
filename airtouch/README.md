@@ -1,4 +1,4 @@
-# AirTouch 10.1
+# AirTouch 10.2
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -117,6 +117,13 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 10.2
+
+- Arrastar e rolar em tempo real:
+  - Se o sistema do celular cancelar o "dedo contínuo" (alguns, como o HyperOS, fazem isso), o app troca na hora para pequenas deslizadas seguidas, 20 por segundo, acompanhando a mão.
+  - Enquanto arrasta, a tela segue a mão por um filtro rápido, sem o atraso do estabilizador de tremor.
+  - Saiu a "linha" (elástico): agora aparece só o ponto onde o dedo está encostado.
 
 ## O que mudou na 10.1
 

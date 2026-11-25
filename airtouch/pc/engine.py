@@ -302,6 +302,7 @@ class Engine:
         self.hist = []
         self.fx, self.fy = OneEuro(1.0, 3.0), OneEuro(1.0, 3.0)
         self.stab = TremorStabilizer()
+        self.fast = (0.5, 0.5)
         self.last_t = 0
         self.hand_since = 0
         self.last_tip = None
@@ -451,12 +452,13 @@ class Engine:
         ptx, pty = self.presser.point(prim)
         rx = min(max((ptx - b[0]) / (b[2] - b[0]), -0.05), 1.05)
         ry = min(max((pty - b[1]) / (b[3] - b[1]), -0.05), 1.05)
+        # filtro rápido (sempre calculado): o arrastar usa ele, para seguir a mão sem atraso
+        self.fast = (min(max(self.fx.filter(rx, now), 0), 1), min(max(self.fy.filter(ry, now), 0), 1))
         if self.cfg.tremor:
             fx, fy = self.stab.filter(rx, ry, now)
             fx, fy = min(max(fx, 0), 1), min(max(fy, 0), 1)
         else:
-            fx = min(max(self.fx.filter(rx, now), 0), 1)
-            fy = min(max(self.fy.filter(ry, now), 0), 1)
+            fx, fy = self.fast
         if now >= self.frozen_until and not self.zooming:
             self.cur = [fx, fy]
         self.hist.append((now, self.cur[0], self.cur[1]))
@@ -580,7 +582,7 @@ class Engine:
                         label = EDGE_LABELS.get(self.edge_action) or EDGE_HINTS.get(self.edge)
                     elif now - self.touch_start > 250 or sec is None:
                         self.dragging = True
-                        self.drag_raw = tuple(self.cur)
+                        self.drag_raw = tuple(self.fast)
                         self.out.drag_start(*self.anchor)
                 elif self.slop_n == 0:
                     progress = min((now - self.touch_start) / 700, 1.0)
@@ -592,8 +594,8 @@ class Engine:
                         progress = 0.0
             if self.dragging:
                 g = 1.3  # arrastar rende um pouco mais que o movimento da mão
-                self.cur = [min(max(self.drag_raw[0] + (self.cur[0] - self.drag_raw[0]) * g, 0), 1),
-                            min(max(self.drag_raw[1] + (self.cur[1] - self.drag_raw[1]) * g, 0), 1)]
+                self.cur = [min(max(self.anchor[0] + (self.fast[0] - self.drag_raw[0]) * g, 0), 1),
+                            min(max(self.anchor[1] + (self.fast[1] - self.drag_raw[1]) * g, 0), 1)]
                 self.out.drag_move(*self.cur)
                 label = "ARRASTANDO"
 
