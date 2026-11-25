@@ -165,10 +165,49 @@ class AirAccessibilityService : AccessibilityService() {
             "instagram" -> launchApp("com.instagram.android", "https://www.instagram.com")
             "whatsapp" -> launchApp("com.whatsapp", "https://web.whatsapp.com")
             "like" -> doubleTap(0.5f, 0.45f)  // toque duplo no meio: curtir reels/fotos
+            "tiktok" -> launchAny(listOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"), "https://www.tiktok.com")
+            "spotify" -> launchApp("com.spotify.music", "https://open.spotify.com")
+            "browser" -> launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER), "https://www.google.com")
+            "gallery" -> launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY), null)
+            "settings" -> launch(Intent(android.provider.Settings.ACTION_SETTINGS), null)
+            "wifi" -> launch(
+                if (Build.VERSION.SDK_INT >= 29) Intent(android.provider.Settings.Panel.ACTION_WIFI)
+                else Intent(android.provider.Settings.ACTION_WIFI_SETTINGS), null
+            )
+            "next" -> mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT)
+            "prev" -> mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            "mute" -> volume(android.media.AudioManager.ADJUST_TOGGLE_MUTE)
+            "flashlight" -> toggleTorch()
+            "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+            "quick_settings" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+            "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+            "lock" -> if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
             "play_pause" -> mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             "vol_up" -> volume(android.media.AudioManager.ADJUST_RAISE)
             "vol_down" -> volume(android.media.AudioManager.ADJUST_LOWER)
             "screenshot" -> screenshot()
+        }
+    }
+
+    private fun launchAny(pkgs: List<String>, web: String) {
+        val i = pkgs.firstNotNullOfOrNull { packageManager.getLaunchIntentForPackage(it) }
+        launch(i ?: Intent(Intent.ACTION_VIEW, android.net.Uri.parse(web)), web)
+    }
+
+    private var torchOn = false
+
+    /** Lanterna (a câmera de trás; o AirTouch usa a da frente, então as duas funcionam juntas). */
+    private fun toggleTorch() {
+        runCatching {
+            val cm = getSystemService(CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+            val id = cm.cameraIdList.firstOrNull {
+                val ch = cm.getCameraCharacteristics(it)
+                ch.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                    ch.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING) ==
+                    android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+            } ?: return
+            torchOn = !torchOn
+            cm.setTorchMode(id, torchOn)
         }
     }
 
@@ -310,7 +349,7 @@ class AirAccessibilityService : AccessibilityService() {
                     moveTo(from[0], from[1])
                     if (to[0] != from[0] || to[1] != from[1]) lineTo(to[0], to[1])
                 }
-                st.continueStroke(path, 0, 40, keep)
+                st.continueStroke(path, 0, 30, keep)
             }
         } catch (e: Exception) {
             cancelLive(); return

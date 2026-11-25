@@ -59,12 +59,16 @@ class HudSnapshotTest {
     @Test
     fun render() {
         val box = floatArrayOf(0.2f, 0.03f, 0.8f, 0.63f)
-        val e = GestureEngine(GestureEngineTest.Fake(), EngineConfig(screenHW = 2340f / 1080f, menu = GestureEngine.phoneMenu())) {}
+        val e = GestureEngine(GestureEngineTest.Fake(), EngineConfig(reach = 2f / 3f, screenHW = 2340f / 1080f, menu = GestureEngine.phoneMenu())) {}
         snap("1_apontando", HudState(true, (0.53f - 0.2f) / 0.6f, (0.3f - 0.03f) / 0.6f, 1, false, 0.35f, null, hand(0.53f, 0.3f, false), "● APONTANDO", false, box = box))
         snap("2_tocando", HudState(true, (0.53f - 0.2f) / 0.6f, (0.3f - 0.03f) / 0.6f, 1, true, 0.6f, "SEGURANDO", hand(0.53f, 0.3f, true), "● TOCANDO", false, box = box))
         snap("3_borda", HudState(true, 0.5f, 0.95f, 1, false, 0f, null, hand(0.5f, 0.6f, false), "● APONTANDO", false, box = box, edge = Edge.BOTTOM))
         val slots = e.layoutMenu()
-        snap("4_menu", HudState(true, slots[1].cx, slots[1].cy, 1, false, 0f, "YOUTUBE", hand(slots[1].cx * 0.6f + 0.2f, slots[1].cy * 0.6f + 0.03f, false), "● MENU: TOQUE NUM ITEM", false, box = box, menu = slots, menuHover = slots[1]))
+        snap("4_menu", HudState(true, slots[1].cx, slots[1].cy, 1, false, 0f, "MÍDIA ▸", hand(slots[1].cx * 0.6f + 0.2f, slots[1].cy * 0.6f + 0.03f, false), "● MENU: TOQUE NUM ITEM", false, box = box, menu = slots, menuHover = slots[1]))
+        val apps = GestureEngine.phoneMenu().first { it.id == "apps" }.children
+        val sub = e.layoutMenu(apps)
+        snap("4b_submenu_apps", HudState(true, sub[2].cx, sub[2].cy, 1, false, 0f, "INSTAGRAM", hand(sub[2].cx * 0.6f + 0.2f, sub[2].cy * 0.6f + 0.03f, false), "● MENU: TOQUE NUM ITEM", false, box = box, menu = sub, menuHover = sub[2], menuTitle = "APPS", menuDepth = 1))
+        snap("6_arrastando", HudState(true, 0.5f, 0.3f, 1, true, 0f, "ARRASTANDO / ROLANDO", hand(0.5f, 0.21f, true), "● TOCANDO", false, box = box, dragFrom = floatArrayOf(0.5f, 0.62f)))
         snap("5_zoom", HudState(true, (0.33f - 0.2f) / 0.6f, (0.3f - 0.03f) / 0.6f, 1, true, 0f, "ZOOM 1,8×", hand(0.33f, 0.3f, true), "● ZOOM", false, box = box, hand2 = hand(0.68f, 0.32f, true), zoom = 1.8f))
     }
 }

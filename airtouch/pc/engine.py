@@ -174,6 +174,9 @@ class Engine:
         self.palm_fired = False
         self.palm_at = (0, 0)
         self.menu_touch = False
+        self.last_hand_at = 0
+        self.open_n = 0
+        self.drag_raw = (0.0, 0.0)
         self.touching = False
         self.touch_start = 0
         self.anchor = [0.5, 0.5]
@@ -220,7 +223,7 @@ class Engine:
 
     def box(self):
         """Área da câmera que vira a tela inteira (a "tela no ar")."""
-        w = min(max(0.6 / self.cfg.reach, 0.25), 0.95)
+        w = min(max(0.40 / self.cfg.reach, 0.2), 0.95)  # 40% da câmera = tela inteira (mexe pouco a mão)
         cy = max(0.33, w / 2 + 0.02)
         return (0.5 - w / 2, cy - w / 2, 0.5 + w / 2, cy + w / 2)
 
@@ -264,6 +267,8 @@ class Engine:
             self._end_touch(cancel=True)
             self._hud(False, status="⏸ PAUSADO")
             return
+        if not hands and (self.touching or self.zooming) and now - self.last_hand_at < 250:
+            return  # a câmera perdeu a mão por um instante: não solta o toque/arrasto
         if not hands:
             self._stop_zoom()
             self._end_touch(cancel=True)
@@ -278,6 +283,7 @@ class Engine:
             return
         if self.hand_since == 0:
             self.hand_since = now
+        self.last_hand_at = now
 
         infos = [HandInfo(h, aspect) for h in hands]
         if len(infos) == 1 or self.last_tip is None:
@@ -304,8 +310,11 @@ class Engine:
         if prim.thumb > 0.60 and prim.pointing:
             self.thumb_armed = True
         self.close_n = self.close_n + 1 if prim.thumb < 0.40 else 0
+        # soltar: polegar aberto 2 quadros seguidos (uma tremida da leitura não solta)
+        rel = 0.62 if self.dragging else 0.52
+        self.open_n = self.open_n + 1 if prim.thumb > rel else 0
         if self.touching or self.zooming:
-            want = prim.thumb < 0.52
+            want = self.open_n < 2
         else:
             want = self.thumb_armed and prim.pointing and self.close_n >= 2 and now - self.hand_since > 250
         thumb_progress = min(max((0.62 - prim.thumb) / 0.22, 0), 1) if self.thumb_armed else 0.0
@@ -327,6 +336,9 @@ class Engine:
         if self.zooming:
             if not want or not sec_closed or sec is None:
                 self._stop_zoom()
+                self.out.move(*self.cur)
+                self._hud(True, 0.0, self.flash_label, prim.p, "● ZOOM", sec.p if sec else None)
+                return
             else:
                 d = math.hypot((prim.tip_x - sec.tip_x) * aspect, prim.tip_y - sec.tip_y)
                 self.zoom_scale = min(max(d / self.zoom_d0, 0.2), 5.0)
@@ -410,6 +422,7 @@ class Engine:
                         label = EDGE_LABELS.get(self.edge_action) or EDGE_HINTS.get(self.edge)
                     elif now - self.touch_start > 250 or sec is None:
                         self.dragging = True
+                        self.drag_raw = tuple(self.cur)
                         self.out.drag_start(*self.anchor)
                 else:
                     progress = min((now - self.touch_start) / 700, 1.0)
@@ -419,6 +432,9 @@ class Engine:
                         self._flash("CLIQUE DIREITO")
                         progress = 0.0
             if self.dragging:
+                g = 1.3  # arrastar rende um pouco mais que o movimento da mão
+                self.cur = [min(max(self.drag_raw[0] + (self.cur[0] - self.drag_raw[0]) * g, 0), 1),
+                            min(max(self.drag_raw[1] + (self.cur[1] - self.drag_raw[1]) * g, 0), 1)]
                 self.out.drag_move(*self.cur)
                 label = "ARRASTANDO"
 
@@ -530,6 +546,7 @@ class Engine:
             self.out.tap(*self.anchor)
             self._flash("CLIQUE")
         self.touching = self.dragging = self.long_fired = self.menu_touch = False
+        self.open_n = 0
         self.dock_hit = None
         self.thumb_armed = False
         self.close_n = 0

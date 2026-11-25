@@ -31,7 +31,10 @@ class HudState(
     val hand2: FloatArray? = null,        // a outra mão (duas mãos)
     val menu: List<MenuSlot>? = null,     // menu de comandos aberto
     val menuHover: MenuSlot? = null,
-    val zoom: Float = 0f                  // > 0 enquanto faz zoom com as duas mãos
+    val zoom: Float = 0f,                 // > 0 enquanto faz zoom com as duas mãos
+    val menuTitle: String = "COMANDOS",
+    val menuDepth: Int = 0,               // > 0 dentro de uma roda de dentro (o meio vira "voltar")
+    val dragFrom: FloatArray? = null      // de onde o arrasto começou (para o "elástico")
 )
 
 object Prefs {

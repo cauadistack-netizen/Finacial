@@ -1,4 +1,4 @@
-# AirTouch 8.0
+# AirTouch 8.1
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com a mão em **L**.
 
@@ -23,13 +23,15 @@ Faça um **L** com a mão: indicador para cima, polegar aberto para o lado.
 
 ### Comandos prontos (mão aberta)
 
-Mostre a **mão aberta parada por meio segundo**: abre um menu em roda. Leve o cursor até o item e feche o polegar. Mão aberta de novo fecha o menu.
+Mostre a **mão aberta parada por meio segundo**: abre um menu em roda. Leve o cursor até o item e feche o polegar. Os itens com ▸ abrem outra roda, e o meio da roda volta. Mão aberta de novo fecha o menu.
 
-| Celular | PC |
-|---|---|
-| 📷 Câmera · ▶ YouTube · 📸 Instagram · 💬 WhatsApp | ⌨ Teclado · 🌐 Navegador · ▶ YouTube · 📁 Arquivos |
-| ❤ Curtir (toque duplo, para reels e fotos) · ⏯ Tocar/pausar | ✂ Print · ⏯ Tocar/pausar |
-| 🔊 Volume + · 🔉 Volume − · ✂ Print | 🔊 Volume + · 🔉 Volume − |
+**Celular**
+- **📱 APPS ▸** Câmera, YouTube, Instagram, WhatsApp, TikTok, Spotify, Navegador, Galeria, Ajustes
+- **🎶 MÍDIA ▸** Tocar/pausar, Próxima, Anterior, Volume +, Volume −, Mudo
+- **⚙ SISTEMA ▸** Lanterna, Wi-Fi, Notificações, Central de controle, Recentes, Bloquear tela
+- Direto na roda principal: ❤ Curtir (toque duplo), ✂ Print, ⏯ Tocar/pausar
+
+**PC:** ⌨ Teclado, 🌐 Navegador, ▶ YouTube, 📁 Arquivos, ✂ Print, ⏯ Tocar/pausar, 🔊/🔉 Volume
 
 ### Duas mãos
 
@@ -83,6 +85,17 @@ No Mac, permita o programa do Terminal/Python em *Ajustes > Privacidade > Acessi
 Pausar a qualquer momento: **Ctrl + Alt + P**.
 
 Dica: deixe a câmera parada, com a mão bem iluminada, a uns 30 a 60 cm.
+
+## O que mudou na 8.1
+
+- Arrastar mais firme:
+  - Se a câmera perde a mão por um instante (movimento rápido), o arrasto continua.
+  - Uma tremida na leitura do polegar não solta mais.
+  - A tela anda quase o dobro do que a mão anda (no PC, 1,3×).
+- Menos movimento para mais resultado: a "tela no ar" agora ocupa 40% da câmera (antes 60%).
+- Menus em roda com submenus no celular (Apps, Mídia, Sistema), abrindo com animação.
+- Visual: rastro de cometa no cursor e "elástico" mostrando o arrasto.
+- Corrigido: terminar um zoom às vezes dava um toque a mais.
 
 ## O que mudou na 8.0
 

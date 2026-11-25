@@ -302,11 +302,15 @@ class MainActivity : Activity() {
                 "Faça um L com a mão (indicador para cima, polegar aberto para o lado):\n\n" +
                     "☝️ O CURSOR fica na ponta do indicador\n\n" +
                     "👌 FECHE O POLEGAR NO INDICADOR = encostar na tela\n" +
-                    "     • fechar e abrir = toque · manter = toque longo · mover = arrastar/rolar\n\n" +
+                    "     • fechar e abrir = toque · manter = toque longo · mover = arrastar/rolar\n" +
+                    "     (ao arrastar, a tela anda quase o dobro do que a mão anda)\n\n" +
                     "⚡ DEDO RÁPIDO para cima = próximo (feed, reels) · para baixo = anterior\n\n" +
-                    "🖐 MÃO ABERTA parada (meio segundo) = MENU DE COMANDOS\n" +
-                    "     câmera, YouTube, Instagram, WhatsApp, curtir ❤, tocar/pausar, volume, print\n" +
-                    "     leve o cursor até o item e feche o polegar. Mão aberta de novo fecha.\n\n" +
+                    "🖐 MÃO ABERTA parada (meio segundo) = MENU EM RODA\n" +
+                    "     APPS ▸ (câmera, YouTube, Instagram, WhatsApp, TikTok, Spotify, navegador, galeria, ajustes)\n" +
+                    "     MÍDIA ▸ (tocar/pausar, próxima, anterior, volume, mudo)\n" +
+                    "     SISTEMA ▸ (lanterna, Wi-Fi, notificações, central, recentes, bloquear)\n" +
+                    "     + curtir ❤, print e tocar/pausar direto.\n" +
+                    "     Leve o cursor até o item e feche o polegar. O meio da roda volta. Mão aberta de novo fecha.\n\n" +
                     "🙌 DUAS MÃOS em L: feche os dois polegares e afaste = zoom (aproxime = diminuir)\n\n" +
                     "NAVEGAÇÃO IGUAL AO SEU CELULAR (feche o polegar na borda e deslize):\n" +
                     "     • de baixo para cima = início (segurar = apps recentes)\n" +

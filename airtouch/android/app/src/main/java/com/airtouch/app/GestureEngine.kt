@@ -18,8 +18,8 @@ class DockItem(
 
 enum class DockAction { BACK, HOME, RECENTS, NOTIFICATIONS, SCROLL_UP, SCROLL_DOWN, KEYBOARD }
 
-/** Um comando pronto do menu (ex.: abrir YouTube, volume, print). */
-class MenuItem(val id: String, val icon: String, val label: String)
+/** Um comando pronto do menu (ex.: abrir YouTube, volume, print). Com [children], abre outra roda. */
+class MenuItem(val id: String, val icon: String, val label: String, val children: List<MenuItem> = emptyList())
 
 /** Onde um item do menu está desenhado na tela (centro e "raio" em frações da tela). */
 class MenuSlot(val item: MenuItem, val cx: Float, val cy: Float, val rx: Float, val ry: Float) {
@@ -131,6 +131,12 @@ class GestureEngine(
     private var palmX = 0f
     private var palmY = 0f
     private var menuTouch = false
+    private var menuTitle = "COMANDOS"
+    private val menuStack = ArrayList<Pair<String, List<MenuItem>>>() // rodas anteriores (para voltar)
+    private var lastHandAt = 0L
+    private var openN = 0
+    private var dragAnchorRawX = 0f
+    private var dragAnchorRawY = 0f
 
     // toque
     private var touching = false
@@ -185,7 +191,8 @@ class GestureEngine(
     fun box(): FloatArray {
         // Fica mais para cima na câmera: o resto da mão fica ABAIXO da ponta do dedo,
         // então mesmo com o dedo na borda de baixo a mão inteira continua aparecendo.
-        val w = (0.6f / cfg.reach).coerceIn(0.25f, 0.95f)
+        // 40% da câmera = tela inteira: um movimento pequeno da mão já leva o cursor longe
+        val w = (0.40f / cfg.reach).coerceIn(0.2f, 0.95f)
         val cy = max(0.33f, w / 2 + 0.02f)
         return floatArrayOf(0.5f - w / 2, cy - w / 2, 0.5f + w / 2, cy + w / 2)
     }
@@ -210,8 +217,7 @@ class GestureEngine(
     }
 
     /** Menu em roda no meio da tela (redondo de verdade, em celular em pé ou PC deitado). */
-    fun layoutMenu(): List<MenuSlot> {
-        val items = cfg.menu
+    fun layoutMenu(items: List<MenuItem> = cfg.menu): List<MenuSlot> {
         val hw = cfg.screenHW
         val ux = if (hw >= 1f) 1f else hw       // "unidade" = lado menor da tela
         val uy = if (hw >= 1f) 1f / hw else 1f
@@ -249,7 +255,8 @@ class GestureEngine(
                 else -> edgeAt(curX, curY)
             },
             hand2 = p2, menu = menu, menuHover = if (visible) slotAt(curX, curY) else null,
-            zoom = if (zooming) zoomScale else 0f
+            zoom = if (zooming) zoomScale else 0f, menuTitle = menuTitle, menuDepth = menuStack.size,
+            dragFrom = if (dragging) floatArrayOf(anchorX, anchorY) else null
         )
 
     private fun frame(hands: List<FloatArray>, aspect: Float, now: Long) {
@@ -260,6 +267,9 @@ class GestureEngine(
             endTouch(cancel = true)
             hud(state(false, 0f, null, null, "⏸ PAUSADO"))
             return
+        }
+        if (hands.isEmpty() && (touching || zooming) && now - lastHandAt < 250) {
+            return // a câmera perdeu a mão por um instante (movimento rápido): não solta o toque
         }
         if (hands.isEmpty()) {
             stopZoom()
@@ -276,6 +286,7 @@ class GestureEngine(
             return
         }
         if (handSince == 0L) handSince = now
+        lastHandAt = now
 
         // ---------- qual mão é a do cursor: a que continua de onde o dedo estava
         val infos = hands.map { analyze(it, aspect) }
@@ -304,7 +315,10 @@ class GestureEngine(
         // ---------- polegar da mão do cursor: aberto (L) ou fechado no indicador
         if (prim.thumb > 0.60f && prim.pointing) thumbArmed = true
         closeN = if (prim.thumb < 0.40f) closeN + 1 else 0
-        val wantTouch = if (touching || zooming) prim.thumb < 0.52f
+        // soltar: o polegar precisa ficar aberto 2 quadros seguidos (uma tremida da leitura não solta)
+        val relThr = if (dragging) 0.62f else 0.52f
+        openN = if (prim.thumb > relThr) openN + 1 else 0
+        val wantTouch = if (touching || zooming) openN < 2
         else thumbArmed && prim.pointing && closeN >= 2 && now - handSince > 250
         val thumbProgress = if (thumbArmed) ((0.62f - prim.thumb) / 0.22f).coerceIn(0f, 1f) else 0f
 
@@ -325,6 +339,10 @@ class GestureEngine(
         if (zooming) {
             if (!wantTouch || !secClosed || sec == null) {
                 stopZoom()
+                // terminou o zoom: este quadro não começa um toque novo (o outro polegar ainda pode estar fechando)
+                hud(state(true, 0f, flashLabel, prim.p, "● ZOOM$pc", sec?.p))
+                out.move(curX, curY)
+                return
             } else {
                 val d = hypot((prim.tipX - sec.tipX) * aspect, prim.tipY - sec.tipY)
                 zoomScale = (d / zoomD0).coerceIn(0.2f, 5f)
@@ -406,7 +424,8 @@ class GestureEngine(
         if (touching) {
             val dk = dockHit
             if (menuTouch) {
-                label = slotAt(anchorX, anchorY)?.item?.label ?: "FECHAR MENU"
+                label = slotAt(anchorX, anchorY)?.item?.let { if (it.children.isNotEmpty()) "${it.label} ▸" else it.label }
+                    ?: if (menuCenterHit(anchorX, anchorY) && menuStack.isNotEmpty()) "◀ VOLTAR" else "FECHAR MENU"
             } else if (dk != null) {
                 label = dk.name
                 if (dk.action == DockAction.SCROLL_UP || dk.action == DockAction.SCROLL_DOWN) {
@@ -431,6 +450,7 @@ class GestureEngine(
                     } else if (now - touchStart > 250 || sec == null) {
                         // (com duas mãos espera um instante: pode ser o começo de um zoom)
                         dragging = true
+                        dragAnchorRawX = curX; dragAnchorRawY = curY
                         out.dragStart(anchorX, anchorY)
                     }
                 } else {
@@ -444,6 +464,10 @@ class GestureEngine(
                 }
             }
             if (dragging) {
+                // arrastar rende mais que o movimento da mão (rolar uma página inteira sem esticar o braço)
+                val g = if (out.isPc) 1.3f else 1.8f
+                curX = (dragAnchorRawX + (curX - dragAnchorRawX) * g).coerceIn(0f, 1f)
+                curY = (dragAnchorRawY + (curY - dragAnchorRawY) * g).coerceIn(0f, 1f)
                 out.dragMove(curX, curY)
                 label = if (out.isPc) "ARRASTANDO" else "ARRASTANDO / ROLANDO"
             }
@@ -466,7 +490,18 @@ class GestureEngine(
     private fun closeMenu() {
         if (menu == null) return
         menu = null
+        menuStack.clear()
+        menuTitle = "COMANDOS"
         out.menuShown(false)
+    }
+
+    /** Toque no meio da roda: volta para a roda anterior (ou fecha). */
+    private fun menuCenterHit(x: Float, y: Float): Boolean {
+        val hw = cfg.screenHW
+        val ux = if (hw >= 1f) 1f else hw
+        val uy = if (hw >= 1f) 1f / hw else 1f
+        val dx = (x - 0.5f) / (0.13f * ux); val dy = (y - 0.5f) / (0.13f * uy)
+        return dx * dx + dy * dy <= 1f
     }
 
     private fun stopZoom() {
@@ -535,10 +570,26 @@ class GestureEngine(
         when {
             menuTouch -> if (!cancel) {
                 val s = slotAt(anchorX, anchorY)
-                closeMenu()
-                if (s != null) {
-                    out.menuAction(s.item.id, anchorX, anchorY)
-                    flash(s.item.label, lastT)
+                when {
+                    s != null && s.item.children.isNotEmpty() -> {
+                        // abre a roda de dentro (ex.: APPS ▸)
+                        menuStack.add(menuTitle to (menu?.map { it.item } ?: cfg.menu))
+                        menuTitle = s.item.label
+                        menu = layoutMenu(s.item.children)
+                        menuOpenedAt = lastT
+                    }
+                    s != null -> {
+                        closeMenu()
+                        out.menuAction(s.item.id, anchorX, anchorY)
+                        flash(s.item.label, lastT)
+                    }
+                    menuCenterHit(anchorX, anchorY) && menuStack.isNotEmpty() -> {
+                        val (title, items) = menuStack.removeAt(menuStack.size - 1)
+                        menuTitle = title
+                        menu = layoutMenu(items)
+                        menuOpenedAt = lastT
+                    }
+                    else -> closeMenu()
                 }
             }
             dragging -> out.dragEnd(curX, curY)
@@ -576,6 +627,7 @@ class GestureEngine(
         dragging = false
         longFired = false
         menuTouch = false
+        openN = 0
         dockHit = null
         thumbArmed = false   // precisa abrir o polegar de novo para o próximo toque
         closeN = 0
@@ -595,17 +647,38 @@ class GestureEngine(
             )
         )
 
-        /** Comandos prontos do celular (mão aberta abre o menu). */
+        /** Comandos prontos do celular (mão aberta abre o menu). Itens com ▸ abrem outra roda. */
         fun phoneMenu() = listOf(
-            MenuItem("camera", "📷", "CÂMERA"),
-            MenuItem("youtube", "▶", "YOUTUBE"),
-            MenuItem("instagram", "📸", "INSTAGRAM"),
-            MenuItem("whatsapp", "💬", "WHATSAPP"),
+            MenuItem("apps", "📱", "APPS", listOf(
+                MenuItem("camera", "📷", "CÂMERA"),
+                MenuItem("youtube", "▶", "YOUTUBE"),
+                MenuItem("instagram", "📸", "INSTAGRAM"),
+                MenuItem("whatsapp", "💬", "WHATSAPP"),
+                MenuItem("tiktok", "🎵", "TIKTOK"),
+                MenuItem("spotify", "🎧", "SPOTIFY"),
+                MenuItem("browser", "🌐", "NAVEGADOR"),
+                MenuItem("gallery", "🖼", "GALERIA"),
+                MenuItem("settings", "⚙", "AJUSTES")
+            )),
+            MenuItem("media", "🎶", "MÍDIA", listOf(
+                MenuItem("play_pause", "⏯", "TOCAR/PAUSAR"),
+                MenuItem("next", "⏭", "PRÓXIMA"),
+                MenuItem("prev", "⏮", "ANTERIOR"),
+                MenuItem("vol_up", "🔊", "VOLUME +"),
+                MenuItem("vol_down", "🔉", "VOLUME −"),
+                MenuItem("mute", "🔇", "MUDO")
+            )),
+            MenuItem("system", "⚙", "SISTEMA", listOf(
+                MenuItem("flashlight", "🔦", "LANTERNA"),
+                MenuItem("wifi", "📶", "WI-FI"),
+                MenuItem("notifications", "🔔", "NOTIFICAÇÕES"),
+                MenuItem("quick_settings", "🎛", "CENTRAL"),
+                MenuItem("recents", "▢", "RECENTES"),
+                MenuItem("lock", "🔒", "BLOQUEAR")
+            )),
             MenuItem("like", "❤", "CURTIR"),
-            MenuItem("play_pause", "⏯", "TOCAR/PAUSAR"),
-            MenuItem("vol_up", "🔊", "VOLUME +"),
-            MenuItem("vol_down", "🔉", "VOLUME −"),
-            MenuItem("screenshot", "✂", "PRINT")
+            MenuItem("screenshot", "✂", "PRINT"),
+            MenuItem("play_pause", "⏯", "TOCAR/PAUSAR")
         )
 
         /** Comandos prontos do PC (iguais aos do programa do PC). */

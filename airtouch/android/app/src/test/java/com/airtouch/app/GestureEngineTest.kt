@@ -15,7 +15,8 @@ class GestureEngineTest {
         override fun tap(x: Float, y: Float) { log.add("tap"); tapAt = floatArrayOf(x, y) }
         override fun longPress(x: Float, y: Float) { log.add("long") }
         override fun dragStart(x: Float, y: Float) { log.add("dragStart") }
-        override fun dragMove(x: Float, y: Float) { if (log.lastOrNull() != "dragMove") log.add("dragMove") }
+        var dragAt = floatArrayOf(0f, 0f)
+        override fun dragMove(x: Float, y: Float) { dragAt = floatArrayOf(x, y); if (log.lastOrNull() != "dragMove") log.add("dragMove") }
         override fun dragEnd(x: Float, y: Float) { log.add("dragEnd") }
         override fun scrollBegin(x: Float, y: Float) {}
         override fun scrollMove(x: Float, y: Float) {}
@@ -71,7 +72,7 @@ class GestureEngineTest {
     }
 
     private fun engine(o: Output, dock: List<DockItem> = emptyList()) =
-        GestureEngine(o, EngineConfig(screenHW = 2f, dock = dock, menu = GestureEngine.phoneMenu())) {}
+        GestureEngine(o, EngineConfig(reach = 2f / 3f, screenHW = 2f, dock = dock, menu = GestureEngine.phoneMenu())) {}
 
     /** Duas mãos ao mesmo tempo. a/b = ponta do indicador de cada uma. */
     private fun feed2(e: GestureEngine, ms: Long, ax: Float, ay: Float, bx: Float, by: Float,
@@ -260,19 +261,35 @@ class GestureEngineTest {
 
     // ---------------------------------------------------------------- menu de comandos
 
-    @Test
-    fun openPalmOpensMenuAndClosingThumbOnItemRunsIt() {
-        val o = Fake(); val e = engine(o)
-        feed(e, 600)
-        feed(e, 900, palm = true)                         // mão aberta parada: abre o menu
-        val slots = e.layoutMenu()
-        val yt = slots.first { it.item.id == "youtube" }
-        // leva o dedo até o item "youtube" (tela → câmera: x*0.6+0.2 ; y*0.6+0.15)
-        val fx = yt.cx * 0.6f + 0.2f; val fy = yt.cy * 0.6f + 0.15f
+    private fun goTo(e: GestureEngine, slot: MenuSlot) {
+        // tela → câmera: x*0.6+0.2 ; y*0.6+0.15
+        val fx = slot.cx * 0.6f + 0.2f; val fy = slot.cy * 0.6f + 0.15f
         feed(e, 500, 0.5f, 0.45f, toX = fx, toY = fy)
         feed(e, 400, fx, fy)
         close(e, fx, fy)
+        feed(e, 300, fx, fy, toX = 0.5f, toY = 0.45f)
+    }
+
+    @Test
+    fun openPalmOpensMenuAndSubmenuRunsTheCommand() {
+        val o = Fake(); val e = engine(o)
+        feed(e, 600)
+        feed(e, 900, palm = true)                         // mão aberta parada: abre o menu
+        goTo(e, e.layoutMenu().first { it.item.id == "apps" })        // APPS ▸ abre outra roda
+        assertTrue(o.log.toString(), o.log.isEmpty())
+        val apps = GestureEngine.phoneMenu().first { it.id == "apps" }.children
+        goTo(e, e.layoutMenu(apps).first { it.item.id == "youtube" })
         assertEquals(listOf("menu:youtube"), o.log)
+    }
+
+    @Test
+    fun centerOfSubmenuGoesBack() {
+        val o = Fake(); val e = engine(o)
+        feed(e, 600); feed(e, 900, palm = true)
+        goTo(e, e.layoutMenu().first { it.item.id == "media" })
+        feed(e, 300); close(e)                            // toque no meio = voltar
+        goTo(e, e.layoutMenu().first { it.item.id == "like" })        // de novo na roda principal
+        assertEquals(listOf("menu:like"), o.log)
     }
 
     @Test
@@ -288,7 +305,7 @@ class GestureEngineTest {
     @Test
     fun menuItemsFitOnScreen() {
         for (hw in listOf(2.1f, 0.5625f)) {
-            val e = GestureEngine(Fake(), EngineConfig(screenHW = hw, menu = GestureEngine.phoneMenu())) {}
+            val e = GestureEngine(Fake(), EngineConfig(reach = 2f / 3f, screenHW = hw, menu = GestureEngine.phoneMenu())) {}
             val slots = e.layoutMenu()
             assertTrue(slots.all { it.cx - it.rx > 0f && it.cx + it.rx < 1f && it.cy - it.ry > 0f && it.cy + it.ry < 1f })
             // não se sobrepõem
@@ -297,5 +314,38 @@ class GestureEngineTest {
                 assertTrue("hw=$hw", dx * dx + dy * dy > 4f)
             }
         }
+    }
+
+    // ---------------------------------------------------------------- arrastar firme
+
+    @Test
+    fun dragSurvivesTheCameraLosingTheHandForAMoment() {
+        val o = Fake(); val e = engine(o)
+        feed(e, 600); feed(e, 150, closed = true)
+        feed(e, 300, toY = 0.38f, closed = true)
+        repeat(4) { e.onHands(emptyList(), 1f, t); t += 33 }   // ~130ms sem ver a mão
+        feed(e, 300, ty = 0.38f, toY = 0.3f, closed = true)
+        feed(e, 300, ty = 0.3f)
+        assertEquals(listOf("dragStart", "dragMove", "dragEnd"), o.log)
+    }
+
+    @Test
+    fun oneFrameThumbBlipDoesNotDropTheDrag() {
+        val o = Fake(); val e = engine(o)
+        feed(e, 600); feed(e, 150, closed = true)
+        feed(e, 300, toY = 0.38f, closed = true)
+        feed(e, 33, ty = 0.38f)                                 // 1 quadro "aberto" (tremida da leitura)
+        feed(e, 300, ty = 0.38f, toY = 0.3f, closed = true)
+        feed(e, 300, ty = 0.3f)
+        assertEquals(listOf("dragStart", "dragMove", "dragEnd"), o.log)
+    }
+
+    @Test
+    fun dragGoesFurtherThanTheHand() {
+        val o = Fake(); val e = engine(o)
+        feed(e, 600); feed(e, 150, closed = true)
+        feed(e, 500, toY = 0.33f, closed = true)               // mão sobe 0.12 da câmera = 0.2 da tela
+        feed(e, 200, ty = 0.33f, closed = true)
+        assertTrue("arrastou ${0.5f - o.dragAt[1]}", 0.5f - o.dragAt[1] > 0.3f)
     }
 }

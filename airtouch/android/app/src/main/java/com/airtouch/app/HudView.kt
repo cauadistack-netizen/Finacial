@@ -39,6 +39,8 @@ class HudView(ctx: Context) : View(ctx) {
     private val trail = ArrayList<FloatArray>()
     private val ripples = ArrayList<FloatArray>() // x, y, t0
     private var bootAt = 0L
+    private var menuRef: List<MenuSlot>? = null
+    private var menuAt = 0L
 
     private val bones = intArrayOf(
         0, 1, 1, 2, 2, 3, 3, 4,
@@ -51,6 +53,7 @@ class HudView(ctx: Context) : View(ctx) {
 
     fun update(s: HudState) {
         if (state?.status.isNullOrEmpty() && s.status.isNotEmpty()) bootAt = SystemClock.uptimeMillis()
+        if (s.menu !== menuRef) { menuRef = s.menu; menuAt = SystemClock.uptimeMillis() } // roda nova: anima
         state = s
         if (s.visible && s.showCursor && width > 0 && drawX >= 0f) {
             trail.add(floatArrayOf(drawX, drawY))
@@ -96,8 +99,8 @@ class HudView(ctx: Context) : View(ctx) {
         val tx = s.x * w
         val ty = s.y * h
         if (drawX < 0f || !s.visible) { drawX = tx; drawY = ty }
-        drawX += (tx - drawX) * 0.45f
-        drawY += (ty - drawY) * 0.45f
+        drawX += (tx - drawX) * 0.38f
+        drawY += (ty - drawY) * 0.38f
 
         // ---- "sistema online"
         val boot = (now - bootAt) / 1600f
@@ -198,52 +201,73 @@ class HudView(ctx: Context) : View(ctx) {
             animate = true
         }
 
-        // ---- menu em roda
+        // ---- menu em roda (abre com os itens saindo do meio)
         val menu = s.menu
         if (menu != null && s.showCursor) {
+            val age = ((now - menuAt) / 340f).coerceIn(0f, 1f)
             paint.style = Paint.Style.FILL
-            color(ink, 140)
+            color(ink, (150 * min(1f, age * 2)).toInt())
             canvas.drawRect(0f, 0f, w, h, paint)
             val cx = w / 2; val cy = h / 2
+            // anéis girando no fundo
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 1.5f * dp
-            for (slot in menu) {
-                color(cyan, 70)
-                canvas.drawLine(cx, cy, slot.cx * w, slot.cy * h, paint)
+            for (k in 0..1) {
+                val rr = (110 + k * 46) * dp * easeOut(age)
+                rect.set(cx - rr, cy - rr, cx + rr, cy + rr)
+                color(cyan, 50 - k * 15)
+                canvas.drawArc(rect, (if (k == 0) t * 40f else -t * 30f), 300f, false, paint)
             }
-            rect.set(cx - 46 * dp, cy - 46 * dp, cx + 46 * dp, cy + 46 * dp)
+            for ((idx, slot) in menu.withIndex()) {
+                val a = itemAnim(age, idx, menu.size)
+                color(cyan, (70 * a).toInt())
+                canvas.drawLine(cx, cy, cx + (slot.cx * w - cx) * a, cy + (slot.cy * h - cy) * a, paint)
+            }
+            // centro: título; dentro de uma roda de dentro, o meio é "voltar"
+            rect.set(cx - 50 * dp, cy - 50 * dp, cx + 50 * dp, cy + 50 * dp)
             paint.strokeWidth = 3 * dp
             color(cyan, 220)
-            canvas.drawArc(rect, t * 90f, 270f, false, paint)
+            canvas.drawArc(rect, t * 90f, 270f * easeOut(age), false, paint)
             paint.style = Paint.Style.FILL
+            color(ink, 230)
+            canvas.drawCircle(cx, cy, 44 * dp, paint)
             paint.textAlign = Paint.Align.CENTER
-            paint.textSize = 13 * dp
             paint.isFakeBoldText = true
+            paint.textSize = 12 * dp
             color(white, 255)
-            canvas.drawText("COMANDOS", cx, cy + 5 * dp, paint)
-            for (slot in menu) {
+            canvas.drawText(s.menuTitle, cx, cy + (if (s.menuDepth > 0) -2 else 5) * dp, paint)
+            if (s.menuDepth > 0) {
+                paint.textSize = 10 * dp
+                color(cyan, 255)
+                canvas.drawText("◀ VOLTAR", cx, cy + 14 * dp, paint)
+            }
+            for ((idx, slot) in menu.withIndex()) {
+                val a = itemAnim(age, idx, menu.size)
+                if (a <= 0f) continue
                 val hot = s.menuHover === slot
-                val r = slot.rx * w * (if (hot) 1.12f else 1f)
-                val sx = slot.cx * w; val sy = slot.cy * h
+                val r = slot.rx * w * (if (hot) 1.12f else 1f) * (0.4f + 0.6f * a)
+                val sx = cx + (slot.cx * w - cx) * a
+                val sy = cy + (slot.cy * h - cy) * a
                 if (hot) {
                     glow.style = Paint.Style.FILL
                     color(glow, cyan, 80)
                     canvas.drawCircle(sx, sy, r + 10 * dp, glow)
                 }
                 paint.style = Paint.Style.FILL
-                color(ink, 225)
+                color(ink, (225 * a).toInt())
                 canvas.drawCircle(sx, sy, r, paint)
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = 2 * dp
-                color(if (hot) white else cyan, if (hot) 255 else 200)
+                color(if (hot) white else cyan, ((if (hot) 255 else 200) * a).toInt())
                 canvas.drawCircle(sx, sy, r, paint)
                 paint.style = Paint.Style.FILL
-                paint.textSize = 22 * dp
-                color(white, 255)
+                paint.textSize = 22 * dp * (0.5f + 0.5f * a)
+                color(white, (255 * a).toInt())
                 canvas.drawText(slot.item.icon, sx, sy + 4 * dp, paint)
                 paint.textSize = 9.5f * dp
-                color(if (hot) white else cyan, 255)
-                canvas.drawText(slot.item.label, sx, sy + r * 0.62f, paint)
+                color(if (hot) white else cyan, (255 * a).toInt())
+                val more = if (slot.item.children.isNotEmpty()) " ▸" else ""
+                canvas.drawText(slot.item.label + more, sx, sy + r * 0.62f, paint)
             }
             animate = true
         }
@@ -275,11 +299,37 @@ class HudView(ctx: Context) : View(ctx) {
             val cy = drawY
             val col = if (s.grabbing) magenta else cyan
 
-            paint.style = Paint.Style.FILL
-            for (i in trail.indices) {
-                val a = (i + 1f) / trail.size
-                color(col, (60 * a).toInt())
-                canvas.drawCircle(trail[i][0], trail[i][1], (1.5f + 5 * a) * dp, paint)
+            // rastro de cometa: fica mais fino e transparente para trás
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            for (i in 1 until trail.size) {
+                val a = i.toFloat() / trail.size
+                paint.strokeWidth = (1f + 7f * a) * dp
+                color(col, (120 * a * a).toInt())
+                canvas.drawLine(trail[i - 1][0], trail[i - 1][1], trail[i][0], trail[i][1], paint)
+            }
+            if (trail.isNotEmpty()) {
+                paint.strokeWidth = 8 * dp
+                color(col, 120)
+                canvas.drawLine(trail.last()[0], trail.last()[1], cx, cy, paint)
+            }
+            paint.strokeCap = Paint.Cap.BUTT
+
+            // arrastando: "elástico" do ponto onde começou até o dedo
+            s.dragFrom?.let { df ->
+                val ax = df[0] * w; val ay = df[1] * h
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2 * dp
+                color(magenta, 150)
+                canvas.drawLine(ax, ay, cx, cy, paint)
+                paint.style = Paint.Style.FILL
+                for (k in 1..6) {
+                    val f = k / 7f
+                    color(white, (200 * (1 - f)).toInt())
+                    canvas.drawCircle(ax + (cx - ax) * f, ay + (cy - ay) * f, 2.5f * dp, paint)
+                }
+                color(magenta, 230)
+                canvas.drawCircle(ax, ay, 6 * dp, paint)
             }
 
             val r = (if (s.grabbing) 16 else 24) * dp
@@ -367,6 +417,18 @@ class HudView(ctx: Context) : View(ctx) {
         }
 
         if (animate) postInvalidateOnAnimation()
+    }
+
+    private fun easeOut(x: Float): Float {
+        val c1 = 1.70158f; val c3 = c1 + 1f
+        val u = x - 1f
+        return 1f + c3 * u * u * u + c1 * u * u   // "easeOutBack": passa um tiquinho e volta
+    }
+
+    /** Cada item da roda sai do meio um pouquinho depois do outro. */
+    private fun itemAnim(age: Float, idx: Int, n: Int): Float {
+        val start = 0.35f * idx / max(1, n)
+        return easeOut(((age - start) / (1f - 0.35f)).coerceIn(0f, 1f)).coerceAtLeast(0f)
     }
 
     /** Esqueleto da mão com brilho, posicionado pela "tela no ar". */

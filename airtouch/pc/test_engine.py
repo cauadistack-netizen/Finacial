@@ -67,7 +67,7 @@ class T(unittest.TestCase):
         self.feed(e, 400, tx, ty)
 
     def eng(self, o, dock=()):
-        return Engine(o, Config(screen_hw=0.56, dock=list(dock)))
+        return Engine(o, Config(reach=2 / 3, screen_hw=0.56, dock=list(dock)))
 
     def test_absolute(self):
         o = Fake(); e = self.eng(o)
@@ -168,6 +168,15 @@ class T(unittest.TestCase):
         self.assertEqual(o.log, ["tap"])
         slots = layout_menu(pc_menu(), 0.5625)
         self.assertTrue(all(0 < s.cx - s.rx and s.cx + s.rx < 1 and 0 < s.cy - s.ry and s.cy + s.ry < 1 for s in slots))
+
+    def test_drag_is_firm(self):
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 600); self.feed(e, 150, closed=True); self.feed(e, 300, to_y=0.38, closed=True)
+        for _ in range(4):
+            e.on_hands([], 1.0, self.t); self.t += 33          # câmera perdeu a mão um instante
+        self.feed(e, 33, ty=0.38)                                # 1 quadro de polegar "aberto"
+        self.feed(e, 300, ty=0.38, to_y=0.3, closed=True); self.feed(e, 300, ty=0.3)
+        self.assertEqual(o.log, ["dragStart", "dragMove", "dragEnd"])
 
     def test_noise(self):
         rnd = random.Random(7)
