@@ -181,6 +181,7 @@ class TrackingService : LifecycleService() {
         val cfg = engine?.cfg ?: return
         cfg.reach = Prefs.reach(this)
         cfg.pinchMode = Prefs.pinchMode(this)
+        cfg.remoteMode = Prefs.remoteMode(this)
         updateScreenShape()
     }
 

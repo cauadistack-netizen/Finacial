@@ -34,7 +34,8 @@ class HudState(
     val zoom: Float = 0f,                 // > 0 enquanto faz zoom com as duas mãos
     val menuTitle: String = "COMANDOS",
     val menuDepth: Int = 0,               // > 0 dentro de uma roda de dentro (o meio vira "voltar")
-    val dragFrom: FloatArray? = null      // de onde o arrasto começou (para o "elástico")
+    val dragFrom: FloatArray? = null,     // de onde o arrasto começou (para o "elástico")
+    val remote: Boolean = false           // modo controle remoto (sem cursor)
 )
 
 object Prefs {
@@ -58,6 +59,10 @@ object Prefs {
     /** Tocar com a pinça (polegar na ponta do indicador) em vez de dobrar o dedo. */
     fun pinchMode(c: Context): Boolean = sp(c).getBoolean("pinch2", false)
     fun setPinchMode(c: Context, v: Boolean) = sp(c).edit().putBoolean("pinch2", v).apply()
+
+    /** Controle remoto (gestos grandes, como o Spatial Touch) em vez de cursor. Padrão: ligado. */
+    fun remoteMode(c: Context): Boolean = sp(c).getBoolean("remote", true)
+    fun setRemoteMode(c: Context, v: Boolean) = sp(c).edit().putBoolean("remote", v).apply()
 
     fun gpu(c: Context): Boolean = sp(c).getBoolean("gpu", false)
     fun setGpu(c: Context, v: Boolean) = sp(c).edit().putBoolean("gpu", v).apply()

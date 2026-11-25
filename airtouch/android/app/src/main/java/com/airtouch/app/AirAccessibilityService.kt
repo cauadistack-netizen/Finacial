@@ -165,6 +165,8 @@ class AirAccessibilityService : AccessibilityService() {
             "instagram" -> launchApp("com.instagram.android", "https://www.instagram.com")
             "whatsapp" -> launchApp("com.whatsapp", "https://web.whatsapp.com")
             "like" -> doubleTap(0.5f, 0.45f)  // toque duplo no meio: curtir reels/fotos
+            "seek_fwd" -> doubleTap(0.82f, 0.4f)  // toque duplo à direita: avança 10 s (YouTube)
+            "seek_back" -> doubleTap(0.18f, 0.4f)
             "tiktok" -> launchAny(listOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"), "https://www.tiktok.com")
             "spotify" -> launchApp("com.spotify.music", "https://open.spotify.com")
             "browser" -> launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER), "https://www.google.com")

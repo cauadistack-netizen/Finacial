@@ -1,4 +1,4 @@
-# AirTouch 9.2
+# AirTouch 10.0
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -8,7 +8,25 @@ Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com
 | `pc/` | Código do programa do PC (o `AirTouch.exe` fica em Releases) |
 | `android/` | Código do app Android |
 
-## Gestos
+## Controle remoto (padrão no celular)
+
+Igual à ideia do Spatial Touch: **poucos gestos grandes, sem mirar nada**, de até uns 2 metros. Feito para vídeos e redes sociais (Reels, TikTok, Shorts, YouTube).
+
+| Gesto | Ação |
+|---|---|
+| ✋ Mão rápido para **cima** | próximo vídeo / rolar |
+| ✋ Mão rápido para **baixo** | anterior |
+| ✋ Mão rápido para a **esquerda** | voltar |
+| ✋ Mão rápido para a **direita** | avançar 10 s |
+| 🤏 **Pinça** rápida (polegar na ponta do indicador) | pausar / continuar |
+| 🤏🤏 **Pinça dupla** | curtir ❤ |
+| 🤏 **Pinça segurando** e subir/descer a mão | volume |
+
+Os movimentos são medidos em "tamanhos de mão", então valem igual de perto e de longe. Mão parada, andando devagar ou um "pulo" da leitura da IA não disparam nada. Os limites foram ajustados com gravações reais da IA.
+
+Para mexer em tudo com um cursor, ligue o **Modo cursor** nos ajustes. Ele está descrito abaixo.
+
+## Modo cursor (tela de toque no ar)
 
 É como uma tela de toque invisível no ar:
 
@@ -85,6 +103,16 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 10.0
+
+- Novo modo **controle remoto** no estilo do Spatial Touch, agora o padrão no celular: gestos grandes de mão, cada um com uma ação pronta.
+- Calibrado com gravações reais da IA de mão:
+  - deslize rápido ≈ 1,5 "mão" em 0,3 s;
+  - mão parada ≈ 0,02;
+  - andando devagar ≈ 0,12;
+  - o limite ficou em 0,9.
+- O modo cursor continua disponível nos ajustes.
 
 ## O que mudou na 9.2
 

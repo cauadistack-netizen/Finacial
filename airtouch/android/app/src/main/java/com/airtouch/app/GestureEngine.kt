@@ -52,7 +52,8 @@ class EngineConfig(
     @Volatile var dock: List<DockItem> = emptyList(),
     @Volatile var rightEdgeBack: Boolean = true,  // no PC a borda direita tem os botões
     @Volatile var menu: List<MenuItem> = emptyList(),
-    @Volatile var pinchMode: Boolean = false       // tocar com a pinça em vez de dobrar o dedo
+    @Volatile var pinchMode: Boolean = false,      // tocar com a pinça em vez de dobrar o dedo
+    @Volatile var remoteMode: Boolean = false      // controle remoto: gestos grandes, sem cursor
 )
 
 /**
@@ -391,6 +392,7 @@ class GestureEngine(
             endTouch(cancel = true)
             handSince = 0L
             presser.reset(); presser2.reset()
+            rHist.clear(); rPinch = false; rPinchN = 0
             rawHist.clear()
             palmSince = 0L
             lastTipX = Float.NaN
@@ -403,6 +405,11 @@ class GestureEngine(
 
         // ---------- qual mão é a do cursor: a que continua de onde o dedo estava
         val infos = hands.mapIndexed { i, h -> analyze(h, aspect, worlds.getOrNull(i)) }
+        if (cfg.remoteMode) {
+            // controle remoto: usa a mão maior (a mais perto da câmera)
+            remoteFrame(infos.maxByOrNull { it.size }!!, now)
+            return
+        }
         val prim = if (infos.size == 1 || lastTipX.isNaN()) {
             infos.firstOrNull { it.pointing } ?: infos[0]
         } else {
@@ -626,6 +633,111 @@ class GestureEngine(
             else -> "● APONTANDO"
         }
         hud(state(true, progress, label, prim.p, status + pc, sec?.p))
+    }
+
+    // ==================================================================
+    // CONTROLE REMOTO (como o Spatial Touch): gestos grandes, cada um faz uma ação pronta
+    // ==================================================================
+
+    private val rHist = ArrayList<FloatArray>()   // t, x, y do centro da palma (na imagem), tamanho da mão
+    private var rLastSwipe = -10_000L
+    private var rLastDir = 0
+    private var rPinch = false
+    private var rPinchN = 0
+    private var rOpenN = 0
+    private var rPinchStart = 0L
+    private var rPinchY = 0f
+    private var rVolSteps = 0
+    private var rLastRelease = -10_000L
+    private var rPendingTap = false
+    private var rAction: String? = null
+    private var rActionAt = 0L
+
+    private fun rFlash(text: String, now: Long) { rAction = text; rActionAt = now; flash(text, now) }
+
+    private fun remoteFrame(h: HandInfo, now: Long) {
+        val pc = if (out.isPc) " → PC" else ""
+        // os movimentos são medidos em "tamanhos de mão": funciona igual de perto e de longe
+        // (divide só o DESLOCAMENTO pelo tamanho; dividir a posição faria a tremida do tamanho virar movimento)
+        val ux = h.cx
+        val uy = h.cy
+        // salto impossível de um quadro para o outro (a IA perdeu/trocou a mão): não é gesto
+        rHist.lastOrNull()?.let { if (hypot(ux - it[1], uy - it[2]) / h.size > 1.2f) rHist.clear() }
+        rHist.add(floatArrayOf(now.toFloat(), ux, uy, h.size))
+        while (rHist.isNotEmpty() && now - rHist[0][0].toLong() > 320) rHist.removeAt(0)
+
+        // ---- pinça (polegar na ponta do indicador)
+        val pinchNow = h.tipRatio < 0.32f && h.tipOut > 0.9f
+        if (!rPinch) {
+            rPinchN = if (pinchNow) rPinchN + 1 else 0
+            if (rPinchN >= 2 && now - handSince > 300) {
+                rPinch = true; rPinchStart = now; rPinchY = uy; rVolSteps = 0
+            }
+        } else {
+            rOpenN = if (h.tipRatio > 0.48f) rOpenN + 1 else 0
+            val held = now - rPinchStart
+            if (held > 450) {
+                // pinça segurando: subir/descer a mão = volume (um passo a cada 0,6 mão)
+                val steps = ((rPinchY - uy) / h.size / 0.6f).toInt()
+                while (rVolSteps < steps) { rVolSteps++; out.menuAction("vol_up", 0.5f, 0.5f); rFlash("🔊 VOLUME +", now) }
+                while (rVolSteps > steps) { rVolSteps--; out.menuAction("vol_down", 0.5f, 0.5f); rFlash("🔉 VOLUME −", now) }
+            }
+            if (rOpenN >= 2) {
+                rPinch = false; rOpenN = 0
+                if (held <= 450 && rVolSteps == 0) {
+                    if (rPendingTap && now - rLastRelease < 500) {
+                        rPendingTap = false
+                        out.menuAction("like", 0.5f, 0.45f)              // pinça dupla = curtir
+                        rFlash("❤ CURTIR", now)
+                    } else {
+                        rPendingTap = true                                 // espera para ver se vem a segunda
+                    }
+                    rLastRelease = now
+                }
+                rHist.clear()                                              // soltar a pinça não é deslize
+            }
+        }
+        if (rPendingTap && !rPinch && now - rLastRelease > 500) {
+            rPendingTap = false
+            out.tap(0.5f, 0.45f)                                           // pinça = pausar/continuar
+            rFlash("⏯ PAUSAR / CONTINUAR", now)
+        }
+
+        // ---- deslizar a mão rápido (não vale com a pinça fechada)
+        if (!rPinch && rHist.size >= 3 && now - rLastSwipe > 650 && now - handSince > 350) {
+            val a = rHist.first(); val b = rHist.last()
+            val dt = (b[0] - a[0]) / 1000f
+            val sz = rHist.map { it[3] }.average().toFloat()
+            val dx = (b[1] - a[1]) / sz; val dy = (b[2] - a[2]) / sz
+            val dist = hypot(dx, dy)
+            // medido em gravação real: deslize rápido ≈ 1,4–1,5 mão em 0,3 s; parada 0,02; devagar 0,12
+            if (dt > 0.06f && dist > 0.9f && dist / dt > 3f) {
+                val dir = if (abs(dy) > abs(dx)) (if (dy < 0) 1 else 3) else (if (dx < 0) 4 else 2) // 1 cima 2 dir 3 baixo 4 esq
+                val opposite = (dir + 2 - 1) % 4 + 1
+                // a mão voltando depois de um deslize não conta como deslize ao contrário
+                if (!(opposite == rLastDir && now - rLastSwipe < 1000)) {
+                    rLastSwipe = now; rLastDir = dir
+                    when (dir) {
+                        1 -> { out.fling(1); rFlash("⬆ PRÓXIMO", now) }
+                        3 -> { out.fling(-1); rFlash("⬇ ANTERIOR", now) }
+                        4 -> { out.nav(Nav.BACK); rFlash("◀ VOLTAR", now) }
+                        2 -> { out.menuAction("seek_fwd", 0.8f, 0.45f); rFlash("⏩ +10 s", now) }
+                    }
+                    rHist.clear()
+                } else {
+                    rHist.clear()
+                }
+            }
+        }
+
+        val label = if (rAction != null && now - rActionAt < 900) rAction else null
+        hud(
+            HudState(
+                true, 0.5f, 0.5f, 1, rPinch, if (rPinch) ((now - rPinchStart) / 450f).coerceIn(0f, 1f) else 0f,
+                label, h.p, (if (rPinch) "● PINÇA" else "● CONTROLE REMOTO") + pc, false,
+                showCursor = false, remote = true, box = box()
+            )
+        )
     }
 
     private fun closeMenu() {

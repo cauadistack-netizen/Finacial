@@ -146,6 +146,39 @@ class HudView(ctx: Context) : View(ctx) {
             canvas.drawText(text, w / 2f, top + ph / 2 + 4.5f * dp, paint)
         }
 
+        // ---- modo controle remoto: sem cursor; mãozinha embaixo + aviso grande da ação no meio
+        if (s.remote) {
+            s.hand?.let { drawHand(canvas, it, w / 2f, h - 120 * dp, if (s.grabbing) magenta else cyan, 0.8f) }
+            if (s.progress > 0f) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 4 * dp
+                rect.set(w / 2f - 40 * dp, h - 190 * dp, w / 2f + 40 * dp, h - 110 * dp)
+                color(lime, 230)
+                canvas.drawArc(rect, -90f, 360f * s.progress, false, paint)
+            }
+            val label = s.label
+            if (label != null) {
+                paint.style = Paint.Style.FILL
+                paint.textAlign = Paint.Align.CENTER
+                paint.textSize = 26 * dp
+                paint.isFakeBoldText = true
+                val tw = paint.measureText(label)
+                rect.set(w / 2f - tw / 2 - 26 * dp, h / 2f - 40 * dp, w / 2f + tw / 2 + 26 * dp, h / 2f + 24 * dp)
+                color(ink, 200)
+                canvas.drawRoundRect(rect, 30 * dp, 30 * dp, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2 * dp
+                color(cyan, 230)
+                canvas.drawRoundRect(rect, 30 * dp, 30 * dp, paint)
+                paint.style = Paint.Style.FILL
+                color(white, 255)
+                canvas.drawText(label, w / 2f, h / 2f + 2 * dp, paint)
+            }
+            animate = true
+            if (animate) postInvalidateOnAnimation()
+            return
+        }
+
         // ---- linha de varredura (bem fraquinha) enquanto vê a mão
         if (s.visible && s.showCursor) {
             val sy = (t * 0.35f % 1f) * h

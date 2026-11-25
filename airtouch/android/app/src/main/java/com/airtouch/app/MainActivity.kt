@@ -275,6 +275,14 @@ class MainActivity : Activity() {
 
         // modo
         val c4 = card("Ajustes")
+        c4.addView(Switch(this).apply {
+            text = "Modo CURSOR (tela de toque no ar). Desligado = CONTROLE REMOTO, mais fácil, para vídeos e redes sociais"
+            setTextColor(Color.WHITE)
+            isChecked = !Prefs.remoteMode(this@MainActivity)
+            setOnCheckedChangeListener { _: CompoundButton, v: Boolean ->
+                Prefs.setRemoteMode(this@MainActivity, !v); TrackingService.settingsChanged(this@MainActivity)
+            }
+        })
         val gpu = Switch(this).apply {
             text = "Modo rápido (usa a placa de vídeo; desligue se o app fechar sozinho)"
             setTextColor(Color.WHITE)
@@ -307,6 +315,15 @@ class MainActivity : Activity() {
         val help = card("Como usar")
         help.addView(
             text(
+                "CONTROLE REMOTO (padrão), de até uns 2 metros, sem mirar nada:\n" +
+                    "     ✋ mão rápido para CIMA = próximo vídeo / rolar\n" +
+                    "     ✋ mão rápido para BAIXO = anterior\n" +
+                    "     ✋ mão rápido para a ESQUERDA = voltar\n" +
+                    "     ✋ mão rápido para a DIREITA = avançar 10 s\n" +
+                    "     🤏 pinça rápida (polegar na ponta do indicador) = pausar / continuar\n" +
+                    "     🤏🤏 pinça dupla = curtir ❤\n" +
+                    "     🤏 pinça segurando e subir/descer a mão = volume\n\n" +
+                    "MODO CURSOR (ligue nos ajustes) para mexer em tudo:\n\n" +
                 "É como uma tela de toque no ar:\n\n" +
                     "☝️ APONTE COM O INDICADOR = o cursor fica na ponta do dedo\n\n" +
                     "👆 DOBRE O DEDO RAPIDINHO, como se tocasse na tela = toque\n" +
