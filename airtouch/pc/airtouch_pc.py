@@ -1,6 +1,6 @@
 """
 AirTouch PC
-Controle o computador inteiro com as mãos e os olhos, usando:
+Controle o computador inteiro com o dedo indicador, usando:
   - a webcam do próprio computador, ou
   - o celular com o app AirTouch (modo "Um computador (PC)").
 
@@ -29,7 +29,7 @@ if platform.system() == "Windows":
         except Exception:
             pass
 
-from engine import BOTH, EYES, HAND, Config, Engine, Hud  # noqa: E402
+from engine import Config, Engine, Hud  # noqa: E402
 
 PORT = 47777
 BEACON_PORT = 47778
@@ -37,8 +37,6 @@ MODEL_DIR = os.path.join(os.path.expanduser("~"), ".airtouch")
 MODELS = {
     "hand": ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
              "hand_landmarker.task"),
-    "face": ("https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-             "face_landmarker.task"),
 }
 HAND_LINKS = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (5, 9), (9, 10), (10, 11), (11, 12),
               (9, 13), (13, 14), (14, 15), (15, 16), (13, 17), (17, 18), (18, 19), (19, 20), (0, 17)]
@@ -81,9 +79,9 @@ def local_ip():
 
 # ====================================================================== webcam
 class CameraWorker(threading.Thread):
-    def __init__(self, app, mode, cam_index):
+    def __init__(self, app, cam_index):
         super().__init__(daemon=True)
-        self.app, self.mode, self.cam_index = app, mode, cam_index
+        self.app, self.cam_index = app, cam_index
         self.stop_flag = threading.Event()
 
     def run(self):
@@ -101,18 +99,12 @@ class CameraWorker(threading.Thread):
         from mediapipe.tasks.python import vision
 
         def prog(kind, pct):
-            self.app.events.put(("status", f"Baixando inteligência ({'mão' if kind == 'hand' else 'rosto'}): {pct}%"))
+            self.app.events.put(("status", f"Baixando inteligência da mão: {pct}%"))
 
-        hand = face = None
-        if self.mode != EYES:
-            hand = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
-                base_options=BaseOptions(model_asset_path=model_path("hand", prog)),
-                running_mode=vision.RunningMode.VIDEO, num_hands=1,
-                min_hand_detection_confidence=0.6, min_tracking_confidence=0.5))
-        if self.mode != HAND:
-            face = vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
-                base_options=BaseOptions(model_asset_path=model_path("face", prog)),
-                running_mode=vision.RunningMode.VIDEO, num_faces=1, output_face_blendshapes=True))
+        hand = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=model_path("hand", prog)),
+            running_mode=vision.RunningMode.VIDEO, num_hands=1,
+            min_hand_detection_confidence=0.6, min_hand_presence_confidence=0.5, min_tracking_confidence=0.5))
 
         backend = cv2.CAP_DSHOW if platform.system() == "Windows" else cv2.CAP_ANY
         cap = cv2.VideoCapture(self.cam_index, backend)
@@ -146,25 +138,10 @@ class CameraWorker(threading.Thread):
                 now = int(time.monotonic() * 1000)
                 frame_no += 1
                 pts = None
-                if hand:
-                    res = hand.detect_for_video(image, ts)
-                    if res.hand_landmarks:
-                        pts = [(lm.x, lm.y) for lm in res.hand_landmarks[0]]
-                    engine.on_hand(pts, w / h, now)
-                if face and (hand is None or frame_no % 2 == 0):
-                    res = face.detect_for_video(image, ts)
-                    if res.face_landmarks:
-                        fp = [(lm.x, lm.y) for lm in res.face_landmarks[0]]
-                        bl = br = 0.0
-                        if res.face_blendshapes:
-                            for c in res.face_blendshapes[0]:
-                                if c.category_name == "eyeBlinkLeft":
-                                    bl = c.score
-                                elif c.category_name == "eyeBlinkRight":
-                                    br = c.score
-                        engine.on_face(fp, bl, br, now)
-                    else:
-                        engine.on_face(None, 0, 0, now)
+                res = hand.detect_for_video(image, ts)
+                if res.hand_landmarks:
+                    pts = [(lm.x, lm.y) for lm in res.hand_landmarks[0]]
+                engine.on_hand(pts, w / h, now)
 
                 # prévia pequena com o esqueleto da mão
                 small = cv2.resize(frame, (320, 240))
@@ -177,10 +154,7 @@ class CameraWorker(threading.Thread):
                 self.app.set_preview(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
         finally:
             cap.release()
-            if hand:
-                hand.close()
-            if face:
-                face.close()
+            hand.close()
 
 
 # ====================================================================== celular
@@ -271,10 +245,6 @@ class PhoneReceiver(threading.Thread):
             out.auto_scroll_end()
         elif cmd == "step" and f:
             out.scroll_step(int(f[0]))
-        elif cmd == "cal" and xy:
-            self.app.on_hud(Hud(True, xy[0], xy[1], 2, 0.0, None, "", True, (xy[0], xy[1])))
-        elif cmd == "calend":
-            self.app.on_hud(Hud())
         elif cmd == "nav" and args:
             out.nav(args[0])
             self.app.flash(args[0].upper())
@@ -330,26 +300,14 @@ class App:
         root = ttk.Frame(self.root, padding=16)
         root.pack(fill="both")
         ttk.Label(root, text="AIRTOUCH PC", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(root, text="Controle o computador com as mãos e os olhos", style="Sub.TLabel").pack(anchor="w", pady=(0, 10))
+        ttk.Label(root, text="Controle o computador com o dedo indicador", style="Sub.TLabel").pack(anchor="w", pady=(0, 10))
 
         card = ttk.Frame(root, style="Card.TFrame", padding=12)
         card.pack(fill="x", pady=4)
-        ttk.Label(card, text="Como quer controlar?", style="Head.TLabel").pack(anchor="w")
-        self.mode = tk.StringVar(value=HAND)
-        for text, val in (("Só as mãos", HAND), ("Só os olhos", EYES), ("Mãos e olhos juntos (olhos levam o cursor, mão faz as ações)", BOTH)):
-            ttk.Radiobutton(card, text=text, value=val, variable=self.mode).pack(anchor="w")
-        self.dwell = tk.BooleanVar(value=False)
-        ttk.Checkbutton(card, text="Só olhos: clicar olhando parado (em vez de piscar)", variable=self.dwell,
-                        command=self._apply).pack(anchor="w", pady=(6, 0))
-        self.edge = tk.BooleanVar(value=False)
-        ttk.Checkbutton(card, text="Só olhos: rolar olhando para o topo ou o fim da tela", variable=self.edge,
-                        command=self._apply).pack(anchor="w")
-        ttk.Label(card, text="Alcance da mão (maior = mexe menos a mão)").pack(anchor="w", pady=(8, 0))
-        self.hand_gain = tk.DoubleVar(value=1.0)
-        ttk.Scale(card, from_=0.6, to=2.0, variable=self.hand_gain, command=lambda _: self._apply()).pack(fill="x")
-        ttk.Label(card, text="Força do movimento dos olhos").pack(anchor="w", pady=(6, 0))
-        self.eye_gain = tk.DoubleVar(value=1.0)
-        ttk.Scale(card, from_=0.5, to=2.0, variable=self.eye_gain, command=lambda _: self._apply()).pack(fill="x")
+        ttk.Label(card, text="Ajustes", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(card, text="Velocidade do cursor").pack(anchor="w", pady=(4, 0))
+        self.speed = tk.DoubleVar(value=1.0)
+        ttk.Scale(card, from_=0.5, to=2.0, variable=self.speed, command=lambda _: self._apply()).pack(fill="x")
         row = ttk.Frame(card, style="Card.TFrame")
         row.pack(anchor="w", pady=(8, 0))
         ttk.Label(row, text="Webcam número: ").pack(side="left")
@@ -366,8 +324,6 @@ class App:
         row2.pack(fill="x", pady=2)
         self.btn_pause = ttk.Button(row2, text="Pausar (Ctrl+Alt+P)", command=self.toggle_pause, state="disabled")
         self.btn_pause.pack(side="left", expand=True, fill="x", padx=(0, 2))
-        self.btn_cal = ttk.Button(row2, text="Recalibrar olhos", command=self.engine.recalibrate, state="disabled")
-        self.btn_cal.pack(side="left", expand=True, fill="x", padx=2)
         self.btn_stop = ttk.Button(row2, text="Desligar", command=self.stop, state="disabled")
         self.btn_stop.pack(side="left", expand=True, fill="x", padx=(2, 0))
 
@@ -382,17 +338,15 @@ class App:
         help_.pack(fill="x", pady=4)
         ttk.Label(help_, text="Gestos", style="Head.TLabel").pack(anchor="w")
         ttk.Label(help_, justify="left", wraplength=360, text=(
-            "Cada gesto faz uma coisa só.\n"
-            "MÃO: mexer = mouse (como um mouse de verdade)\n"
-            "• Polegar + indicador, juntar e soltar: clique\n"
-            "• Juntar e segurar parado: clique direito\n"
-            "• Juntar e mover: arrastar\n"
-            "• Polegar + dedo do meio e subir/descer: rolagem automática\n"
-            "• Punho parado: voltar · V parado: área de trabalho\n"
-            "• Três dedos parado: janelas · Chifrinho: notificações\n"
-            "OLHOS: aponte o rosto e olhe a bolinha na calibração.\n"
-            "• Só olhos: fechar ½ s = clique; fechar mais de 1,3 s = voltar\n"
-            "• Mãos e olhos: olhos levam o mouse, a mão ajusta e clica"
+            "Levante o indicador com a palma virada para a câmera.\n"
+            "• Mexer o indicador: mexe o mouse (como um mouse de verdade)\n"
+            "• Fechar o indicador: o mouse para (reposicione a mão)\n"
+            "• Abrir o polegar e fechar de novo: clique\n"
+            "• Pinça (polegar na ponta do indicador) segurando: clique direito\n"
+            "• Pinça e mover: arrastar\n"
+            "• Indicador + dedo do meio, subir/descer: rolar\n"
+            "• Punho parado: voltar · Mão aberta parada: área de trabalho\n"
+            "• Três dedos parado: janelas · Chifrinho: notificações"
         )).pack(anchor="w")
 
     def _build_overlays(self):
@@ -408,15 +362,6 @@ class App:
         self.tip.withdraw()
         self.tip_shown = False
 
-        # tela cheia da calibração dos olhos
-        self.cal = tk.Toplevel(self.root)
-        self.cal.withdraw()
-        self.cal.overrideredirect(True)
-        self.cal.attributes("-topmost", True)
-        self.cal.geometry(f"{self.sw}x{self.sh}+0+0")
-        self.cal_canvas = tk.Canvas(self.cal, bg="#000A14", highlightthickness=0)
-        self.cal_canvas.pack(fill="both", expand=True)
-        self.cal_shown = False
 
     def _hotkey(self):
         try:
@@ -428,10 +373,7 @@ class App:
             self.hk = None
 
     def _apply(self):
-        self.cfg.hand_gain = float(self.hand_gain.get())
-        self.cfg.eye_gain = float(self.eye_gain.get())
-        self.cfg.dwell = bool(self.dwell.get())
-        self.cfg.edge_scroll = bool(self.edge.get())
+        self.cfg.speed = float(self.speed.get())
 
     # ------------------------------------------------------------ ações
     def _running(self, on):
@@ -439,14 +381,11 @@ class App:
         self.btn_phone.configure(state="disabled" if on else "normal")
         self.btn_pause.configure(state="normal" if on else "disabled")
         self.btn_stop.configure(state="normal" if on else "disabled")
-        self.btn_cal.configure(state="normal" if on and self.cfg.mode != HAND and isinstance(self.worker, CameraWorker) else "disabled")
 
     def start_camera(self):
         self._apply()
-        self.cfg.mode = self.mode.get()
         self.paused = self.engine.paused = False
-        self.engine.recalibrate()
-        self.worker = CameraWorker(self, self.cfg.mode, int(self.cam_index.get()))
+        self.worker = CameraWorker(self, int(self.cam_index.get()))
         self.worker.start()
         self.pair.configure(text="")
         self.status.configure(text="Ligando a webcam...")
@@ -540,42 +479,19 @@ class App:
 
     def _draw_overlays(self):
         h = self.hud_state
-        # calibração
-        if h.calibrating and self.worker and not self.cal_shown:
-            self.cal.deiconify(); self.cal.lift(); self.cal_shown = True
-        elif not h.calibrating and self.cal_shown:
-            self.cal.withdraw(); self.cal_shown = False
-        if self.cal_shown:
-            c = self.cal_canvas
-            c.delete("all")
-            x, y = h.cal[0] * self.sw, h.cal[1] * self.sh
-            pulse = 6 * (0.5 + 0.5 * __import__("math").sin(time.monotonic() * 5))
-            for k in range(3):
-                r = 22 + k * 14 + pulse
-                c.create_oval(x - r, y - r, x + r, y + r, outline=MAGENTA, width=2)
-            c.create_oval(x - 6, y - 6, x + 6, y + 6, fill="white", outline="")
-            c.create_text(self.sw / 2, self.sh / 2 + 120, text="OLHE PARA A BOLINHA", fill="white",
-                          font=("Segoe UI", 22, "bold"))
-            c.create_text(self.sw / 2, self.sh / 2 + 155, text="aponte o rosto e olhe para ela", fill=DIM,
-                          font=("Segoe UI", 13))
-            bw = 300
-            c.create_rectangle(self.sw / 2 - bw / 2, self.sh / 2 + 180, self.sw / 2 + bw / 2, self.sh / 2 + 186, fill="#223", outline="")
-            c.create_rectangle(self.sw / 2 - bw / 2, self.sh / 2 + 180, self.sw / 2 - bw / 2 + bw * min(h.progress, 1),
-                               self.sh / 2 + 186, fill=MAGENTA, outline="")
-
         # balão perto do mouse
         label = h.label
         if self.flash_text and time.monotonic() < self.flash_until:
             label = self.flash_text
         if self.paused:
             label = "⏸ PAUSADO"
-        show = self.worker is not None and not h.calibrating and (label or h.progress > 0)
+        show = self.worker is not None and (label or h.progress > 0)
         if show:
             try:
                 mx, my = self.output.mouse.position
             except Exception:
                 mx, my = self.sw // 2, self.sh // 2
-            self.tip_label.configure(text=label or "", fg=MAGENTA if h.source == 2 else CYAN)
+            self.tip_label.configure(text=label or "", fg=CYAN)
             self.tip_bar.delete("all")
             if h.progress > 0:
                 self.tip_bar.create_rectangle(0, 0, 120 * h.progress, 5, fill=LIME, outline="")

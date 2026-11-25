@@ -1,6 +1,6 @@
-# AirTouch 2.3
+# AirTouch 3.0
 
-Controle o **celular** ou o **computador** inteiro com as mãos e os olhos, pela câmera.
+Controle o **celular** ou o **computador** inteiro com o **dedo indicador**, pela câmera.
 
 | Pasta | O que é |
 |---|---|
@@ -8,11 +8,30 @@ Controle o **celular** ou o **computador** inteiro com as mãos e os olhos, pela
 | `pc/` | Programa para o computador (Windows, Mac ou Linux) |
 | `android/` | Código do app Android |
 
+## Gestos
+
+Levante o indicador com a **palma virada para a câmera**. Cada gesto faz uma coisa só.
+
+| Gesto | Celular | PC |
+|---|---|---|
+| Mexer o indicador | mexe o cursor (como um mouse) | mexe o mouse |
+| Fechar o indicador | o cursor para (reposicione a mão) | o mouse para |
+| Abrir o polegar e fechar de novo | toque | clique |
+| Pinça (polegar na ponta do indicador), segurando | toque longo | clique direito |
+| Pinça e mover | arrastar | arrastar |
+| Indicador + dedo do meio, subindo/descendo | rolar | rolar |
+| Punho fechado, parado | voltar | voltar (Alt+←) |
+| Mão aberta, parada | tela inicial | área de trabalho |
+| Três dedos, parado | apps recentes | janelas abertas |
+| Indicador + mindinho, parado | notificações | notificações |
+
+O cursor anda o quanto o dedo anda: devagar é preciso, rápido vai longe. Não importa em que parte da câmera a mão está.
+
 ## Celular
 
 1. Instale o `AirTouch.apk`. Se já tinha a versão antiga e der erro na instalação, desinstale a antiga antes.
 2. Abra o app e siga os passos: câmera → controle do celular (acessibilidade) → baixar a inteligência.
-3. Escolha **Este celular**, o modo (mãos, olhos ou os dois) e toque em **LIGAR**.
+3. Escolha **Este celular** e toque em **LIGAR**.
 
 **Poco / Xiaomi / Redmi:** faça o passo "Importante no Poco / Xiaomi" do app (início automático, bateria sem restrições e cadeado nos recentes). Sem isso, o sistema fecha o AirTouch.
 
@@ -35,36 +54,16 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 No Mac, permita o programa do Terminal/Python em *Ajustes > Privacidade > Acessibilidade* e *Câmera*.
 Pausar a qualquer momento: **Ctrl + Alt + P**.
 
-## Gestos
+Dica: deixe a câmera parada, com a mão bem iluminada, a uns 30 a 60 cm.
 
-Cada gesto faz uma coisa só, e mão e olhos se completam.
+## O que mudou na 3.0
 
-**Só mãos** (funciona como um mouse: o cursor anda o quanto a mão anda; tirou a mão, o cursor fica parado)
-
-| Gesto | Celular | PC |
-|---|---|---|
-| Mexer a mão | mexe o cursor | mexe o mouse |
-| Juntar polegar + indicador e soltar | toque | clique |
-| Juntar e segurar parado | toque longo | clique direito |
-| Juntar e mover | arrastar | arrastar |
-| Juntar polegar + dedo do meio e subir/descer a mão | rolagem automática | rolagem automática |
-| Punho fechado, parado | voltar | voltar (Alt+←) |
-| V com dois dedos, parado | tela inicial | área de trabalho |
-| Três dedos, parado | apps recentes | janelas abertas |
-| Indicador + mindinho, parado | notificações | notificações |
-
-**Só olhos**
-- Ao ligar (ou em **Recalibrar olhos**), **aponte o rosto e olhe** para a bolinha nos 5 pontos.
-- Virar levemente o rosto e o olhar mexem o cursor.
-- Fechar os olhos por meio segundo e abrir: toque/clique. Fechar por mais de 1,3 s e abrir: voltar.
-- Opcional nos ajustes: clicar olhando parado (substitui a piscada) e rolar olhando para a borda.
-
-**Mãos e olhos juntos** (um completa o outro)
-- Os **olhos levam** o cursor até onde você olha.
-- A **mão faz o ajuste fino e todas as ações** (os mesmos gestos de "Só mãos").
-- Neste modo, piscar não clica e a borda não rola: quem age é a mão. Para o cursor pular, olhe longe dele.
-
-Dica: deixe a câmera parada na sua frente, com o rosto e a mão bem iluminados. A mão é bem mais precisa que os olhos.
+- Os olhos foram removidos. Agora tudo é com o dedo indicador, e o download da inteligência caiu de 25 MB para 8 MB.
+- Corrigido: movimentos lentos eram ignorados, e o cursor parecia travado quando você mexia devagar.
+- O clique não tira mais o cursor do lugar: é o polegar que mexe, não a ponta do indicador.
+- Apontar com o polegar encostado (o jeito normal) não clica sem querer, nem fechar a mão.
+- Rolagem com dois dedos, como num touchpad.
+- Testado com fotos reais de mãos: apontando, V, punho e mão aberta são reconhecidos certo.
 
 ## O que mudou na 2.3
 

@@ -1,16 +1,19 @@
 """
-O "cérebro" dos gestos do AirTouch PC.
+O "cérebro" dos gestos do AirTouch PC: tudo com o dedo indicador.
 É a mesma lógica do app Android (GestureEngine.kt), só que em Python.
 
-Recebe os pontos da mão/rosto e chama um objeto "out" com:
-  move(x, y), tap(x, y), long_press(x, y), drag_start/drag_move/drag_end(x, y),
-  auto_scroll(v), auto_scroll_end(), scroll_step(dir), nav(nome)
-Coordenadas de 0..1 (0,0 = canto de cima à esquerda).
+  • Indicador levantado e mexendo            → mexe o mouse
+  • Abrir o polegar e fechar de novo          → clique (o mouse não sai do lugar)
+  • Pinça (polegar na ponta do indicador)    → segurar = clique direito, mover = arrastar
+  • Indicador + dedo do meio levantados      → rolar (subindo/descendo a mão)
+  • Fechar o indicador                       → o mouse fica parado (para reposicionar a mão)
+  • Punho / mão aberta / três dedos / chifrinho, parados → voltar / área de trabalho / janelas / notificações
+
+Chama um objeto "out" com: move, tap, long_press, drag_start/drag_move/drag_end,
+scroll_begin/scroll_move/scroll_end, nav(nome). Coordenadas de 0..1.
 """
 import math
 import threading
-
-HAND, EYES, BOTH = "hand", "eyes", "both"
 
 
 class OneEuro:
@@ -43,26 +46,18 @@ class OneEuro:
 
 
 class Config:
-    def __init__(self, mode=HAND, hand_gain=1.0, eye_gain=1.0, dwell=False, screen_hw=9 / 16, edge_scroll=False):
-        self.mode, self.hand_gain, self.eye_gain, self.dwell, self.screen_hw = mode, hand_gain, eye_gain, dwell, screen_hw
-        self.edge_scroll = edge_scroll
+    def __init__(self, speed=1.0, screen_hw=9 / 16):
+        self.speed, self.screen_hw = speed, screen_hw
 
 
 class Hud:
-    """O que a interface precisa mostrar."""
-
-    def __init__(self, visible=False, x=0.5, y=0.5, source=0, progress=0.0, label=None, status="",
-                 calibrating=False, cal=(0.5, 0.5), hand=None):
-        self.visible, self.x, self.y, self.source = visible, x, y, source
-        self.progress, self.label, self.status = progress, label, status
-        self.calibrating, self.cal, self.hand = calibrating, cal, hand
+    def __init__(self, visible=False, x=0.5, y=0.5, progress=0.0, label=None, status="", hand=None):
+        self.visible, self.x, self.y = visible, x, y
+        self.progress, self.label, self.status, self.hand = progress, label, status, hand
 
 
 NAV_NAMES = {"back": "VOLTAR", "home": "ÁREA DE TRABALHO", "recents": "JANELAS", "notifications": "NOTIFICAÇÕES"}
-
-CAL_POINTS = [(0.5, 0.5), (0.12, 0.12), (0.88, 0.12), (0.88, 0.88), (0.12, 0.88)]
-CAL_STEP_MS = 1600
-CAL_SETTLE_MS = 650
+NAV_OF = {"fist": "back", "palm": "home", "three": "recents", "rock": "notifications"}
 
 
 class Engine:
@@ -71,146 +66,179 @@ class Engine:
         self.lock = threading.Lock()
         self.paused = False
         self.cur = [0.5, 0.5]
-        self.hx, self.hy = OneEuro(2.0, 25.0), OneEuro(2.0, 25.0)
-        self.palm = None  # posição anterior da palma (o cursor anda pela diferença, como um mouse)
-        self.last_hand_move = -10_000
-        self.scroll_start_y = 0.0
-        self.gaze_follow = False
-        self.gx, self.gy = OneEuro(0.6, 2.5), OneEuro(0.6, 2.5)
         self.hist = []
-        # mão
+        self.fx, self.fy = OneEuro(1.2, 6.0), OneEuro(1.2, 6.0)
+        self.ref = None
+        self.last_t = 0
         self.hand_since = 0
-        self.last_hand_seen = -10_000
-        self.pinch = 0
-        self.active_pinch = 0
-        self.pinch_start = 0
+        self.pose = None
+        self.candidate, self.candidate_n = None, 0
+        self.pressed = False
+        self.thumb_open_at = -10_000
+        self.thumb_closed = True
+        self.click_pending_at = 0
+        self.frozen_until = 0
+        self.pinch_on = False
+        self.pinch_end_at = -10_000
+        self.press_start = 0
         self.anchor = [0.5, 0.5]
         self.dragging = False
         self.long_fired = False
+        self.scrolling = False
+        self.scroll_ref_y = 0.0
         self.hold_pose = None
         self.hold_since = 0
         self.hold_fired = False
         self.hold_p = (0, 0)
         self.last_nav = -10_000
-        # olhos
-        self.cal_start = -1
-        self.calibrating = False
-        self.cal_samples = []
-        self.model_x = self.model_y = None
-        self.eyes_closed = False
-        self.close_start = 0
-        self.gaze_hist = []
-        self.dwell_p = [0.5, 0.5]
-        self.dwell_since = 0
-        self.dwell_fired = True
-        self.edge_dir = 0
-        self.edge_since = 0
-        self.last_edge = -10_000
-        self.last_face_use = -10_000
-        self.flash_label = None
-        self.flash_until = 0
-        self.now = 0
-
-    # ------------------------------------------------------------ entradas
-    def recalibrate(self):
-        with self.lock:
-            self.cal_start = -1
-            self.calibrating = False
+        self.flash_label, self.flash_until = None, 0
 
     def shutdown(self):
         with self.lock:
-            self._end_pinch(cancel=True)
+            self._release()
+            self._stop_scroll()
 
     def on_hand(self, p, aspect, now):
         with self.lock:
-            self._hand(p, aspect, now)
+            self._frame(p, aspect, now)
 
-    def on_face(self, p, blink_l, blink_r, now):
-        with self.lock:
-            self._face(p, blink_l, blink_r, now)
+    def _flash(self, text):
+        self.flash_label, self.flash_until = text, self.last_t + 700
 
-    # ------------------------------------------------------------ mão
     def _dist(self, dx, dy):
         return math.hypot(dx, dy * self.cfg.screen_hw)
 
-    def _flash(self, text):
-        self.flash_label, self.flash_until = text, self.now + 700
-
-    def _hand(self, p, aspect, now):
-        self.now = now
-        if self.cfg.mode == EYES or self.calibrating:
-            return
+    def _frame(self, p, aspect, now):
         if self.paused:
-            self._end_pinch(cancel=True)
+            self._release()
+            self._stop_scroll()
+            self.pinch_on, self.click_pending_at = False, 0
             self.hud(Hud(status="⏸ PAUSADO"))
             return
         if p is None:
-            self._end_pinch(cancel=False)
-            self.hold_pose = None
+            self._release()
+            self._stop_scroll()
+            self.pinch_on, self.click_pending_at, self.thumb_closed = False, 0, True
             self.hand_since = 0
-            self.hx.reset(); self.hy.reset()
-            self.palm = None
-            if self.cfg.mode == HAND or now - self.last_face_use > 400:
-                self.hud(Hud(status="MÃO: NÃO VEJO"))
+            self.ref = None
+            self.fx.reset(); self.fy.reset()
+            self.pose, self.candidate, self.candidate_n = None, None, 0
+            self.hold_pose = None
+            self.hud(Hud(status="MÃO: NÃO VEJO"))
             return
         if self.hand_since == 0:
             self.hand_since = now
-        self.last_hand_seen = now
 
-        def X(i): return p[i][0]
+        def X(i): return p[i][0] * aspect
         def Y(i): return p[i][1]
-        def d(a, b): return math.hypot((X(a) - X(b)) * aspect, Y(a) - Y(b))
+        def d(a, b): return math.hypot(X(a) - X(b), Y(a) - Y(b))
 
-        size = max(d(0, 9), 0.01)
+        size = max(d(0, 9), 0.02)
         def ext(tip, pip): return d(tip, 0) > d(pip, 0) * 1.08
         idx, mid, ring, pnk = ext(8, 6), ext(12, 10), ext(16, 14), ext(20, 18)
-        r_idx = d(4, 8) / size
-        r_mid = d(4, 12) / size
-        idx_out = d(8, 0) > size * 1.05
-        mid_out = d(12, 0) > size * 1.05
 
-        cx = sum(X(i) for i in (0, 5, 9, 13, 17)) / 5
-        cy = sum(Y(i) for i in (0, 5, 9, 13, 17)) / 5
-        # como um mouse: anda o quanto a mão anda (não importa em que parte da câmera ela está)
-        fx, fy = self.hx.filter(cx, now), self.hy.filter(cy, now)
-        if self.palm:
-            dx, dy = fx - self.palm[0], fy - self.palm[1]
-            dt = max((now - self.palm[2]) / 1000, 0.001)
-            accel = 0.55 + 0.9 * min(math.hypot(dx, dy) / dt, 1.5)
-            g = 2.6 * self.cfg.hand_gain * accel
-            if math.hypot(dx, dy) > 0.0012 and self.active_pinch != 2:
-                self.cur = [min(max(self.cur[0] + dx * g, 0), 1), min(max(self.cur[1] + dy * g * 1.1, 0), 1)]
-                if math.hypot(dx, dy) > 0.004:
-                    self.last_hand_move = now
-        self.palm = (fx, fy, now)
+        if idx and not mid and not ring and not pnk:
+            raw = "point"
+        elif idx and mid and not ring and not pnk:
+            raw = "scroll"
+        elif not idx and not mid and not ring and not pnk:
+            raw = "fist"
+        elif idx and mid and ring and pnk:
+            raw = "palm"
+        elif idx and mid and ring and not pnk:
+            raw = "three"
+        elif idx and not mid and not ring and pnk:
+            raw = "rock"
+        else:
+            raw = "other"
+        if raw == self.candidate:
+            self.candidate_n += 1
+        else:
+            self.candidate, self.candidate_n = raw, 1
+        if self.candidate_n >= 2 or self.pose is None:
+            self.pose = self.candidate
+        pose = self.pose
+
+        # polegar aberto (arminha) ou fechado (encostado no lado do indicador)
+        thumb = min(d(4, 5), d(4, 6)) / size
+        if thumb > 0.70 and not self.pinch_on:
+            self.thumb_open_at = now
+        was_closed = self.thumb_closed
+        if self.thumb_closed and thumb > 0.62:
+            self.thumb_closed = False
+        elif not self.thumb_closed and thumb < 0.42:
+            self.thumb_closed = True
+        # pinça: polegar na ponta do indicador, com o indicador esticado (no punho o dedo fica perto do pulso)
+        tip_ratio, tip_out = d(4, 8) / size, d(8, 0) / size
+        if not self.pinch_on and tip_ratio < 0.30 and tip_out > 1.15 and now - self.hand_since > 200:
+            self.pinch_on = True
+        elif self.pinch_on and (tip_ratio > 0.45 or tip_out < 1.0):
+            self.pinch_on = False
+
+        tx = 0.75 * X(8) + 0.25 * X(7)
+        ty = 0.75 * Y(8) + 0.25 * Y(7)
+        fx, fy = self.fx.filter(tx, now), self.fy.filter(ty, now)
+        dt = 0.033 if self.last_t == 0 else max((now - self.last_t) / 1000, 0.001)
+        self.last_t = now
+
+        label, progress = None, 0.0
+
+        # mover: o cursor só anda quando o dedo se afasta da "guia" (tremida não mexe, lento mexe)
+        can_move = pose == "point" or self.pressed
+        if self.ref is None or not can_move:
+            self.ref = [fx, fy]
+        else:
+            vx, vy = fx - self.ref[0], fy - self.ref[1]
+            dd = math.hypot(vx, vy)
+            dz = 0.018 * size
+            if dd > dz:
+                k = (dd - dz) / dd
+                mx, my = vx * k, vy * k
+                self.ref[0] += mx
+                self.ref[1] += my
+                speed = math.hypot(mx, my) / size / dt
+                accel = min(max(0.35 + 0.32 * speed, 0.35), 2.4)
+                g = 0.55 * self.cfg.speed * accel
+                frozen = now < self.frozen_until or self.click_pending_at or (self.pressed and now - self.press_start < 220)
+                if not frozen:
+                    self.cur[0] = min(max(self.cur[0] + mx / size * g, 0), 1)
+                    self.cur[1] = min(max(self.cur[1] + my / size * g / math.sqrt(max(self.cfg.screen_hw, 0.3)), 0), 1)
         self.hist.append((now, self.cur[0], self.cur[1]))
         del self.hist[:-20]
 
-        prev = self.pinch
-        if self.pinch == 0 and now - self.hand_since > 150:
-            if r_idx < 0.30 and r_idx <= r_mid and idx_out:
-                self.pinch = 1
-            elif r_mid < 0.30 and mid_out:
-                self.pinch = 2
-        elif self.pinch == 1 and r_idx > 0.45:
-            self.pinch = 0
-        elif self.pinch == 2 and r_mid > 0.45:
-            self.pinch = 0
+        # clique: abrir e fechar o polegar
+        if (not was_closed and self.thumb_closed and now - self.thumb_open_at < 1500 and now - self.pinch_end_at > 700
+                and pose == "point" and raw == "point" and not self.pinch_on and not self.pressed and now - self.hand_since > 200):
+            self.click_pending_at = now
+            self._set_anchor(now - 100)
+            self.cur = list(self.anchor)
+        if self.click_pending_at:
+            if self.pinch_on or pose != "point":
+                self.click_pending_at = 0
+            elif now - self.click_pending_at >= 90:
+                self.click_pending_at = 0
+                self.frozen_until = now + 150
+                self.out.tap(*self.anchor)
+                self._flash("CLIQUE")
 
-        label, progress = None, 0.0
-        if self.pinch and not prev:
-            self._start_pinch(now)
-        if not self.pinch and prev:
-            self._end_pinch(cancel=False)
-
-        if self.pinch == 1:
-            moved = self._dist(self.cur[0] - self.anchor[0], self.cur[1] - self.anchor[1])
+        # pinça: segurar = clique direito, mover = arrastar
+        if self.pinch_on and not self.pressed:
+            self.pressed = True
+            self.press_start = now
+            self.dragging = self.long_fired = False
+            self._set_anchor(now - 120)
+            self.cur = list(self.anchor)
+        elif not self.pinch_on and self.pressed:
+            self._release()
+            self.pinch_end_at = now
+        if self.pressed:
             if not self.dragging and not self.long_fired:
-                if moved > 0.05:
+                if self._dist(self.cur[0] - self.anchor[0], self.cur[1] - self.anchor[1]) > 0.035:
                     self.dragging = True
                     self.out.drag_start(*self.anchor)
                 else:
-                    progress = min((now - self.pinch_start) / 650, 1.0)
+                    progress = min((now - self.press_start) / 650, 1.0)
+                    label = "SEGURANDO"
                     if progress >= 1:
                         self.long_fired = True
                         self.out.long_press(*self.anchor)
@@ -219,44 +247,28 @@ class Engine:
             if self.dragging:
                 self.out.drag_move(*self.cur)
                 label = "ARRASTANDO"
-            elif not self.long_fired:
-                label = "SEGURANDO"
-        elif self.pinch == 2:
-            # rolagem automática: suba ou desça a mão a partir de onde começou (como um joystick)
-            sv = min(max((self.palm[1] - self.scroll_start_y) / 0.10, -1), 1)
-            if abs(sv) < 0.15:
-                sv = 0.0
-            self.out.auto_scroll(sv)
-            label = "ROLANDO ↑" if sv < 0 else ("ROLANDO ↓" if sv > 0 else "ROLAR: SUBA OU DESÇA A MÃO")
-        if self.pinch:
-            self.last_hand_move = now
 
-        if self.pinch != 2:
-            if self.pinch == 1 and not self.dragging:
-                self.out.move(*self.anchor)
-            else:
-                self.out.move(*self.cur)
-
-        if self.pinch:
-            pose = None
-        elif not idx and not mid and not ring and not pnk:
-            pose = "fist"
-        elif idx and mid and not ring and not pnk:
-            pose = "peace"
-        elif idx and mid and ring and not pnk:
-            pose = "three"
-        elif idx and not mid and not ring and pnk:
-            pose = "rock"
+        if pose == "scroll" and not self.pressed:
+            if not self.scrolling:
+                self.scrolling = True
+                self.scroll_ref_y = fy
+                self.out.scroll_begin(*self.cur)
+            dy = (fy - self.scroll_ref_y) / size * 0.6 / math.sqrt(max(self.cfg.screen_hw, 0.3)) * self.cfg.speed
+            self.out.scroll_move(self.cur[0], min(max(self.cur[1] + dy, 0), 1))
+            label = "ROLANDO"
         else:
-            pose = None
-        nav = {"fist": "back", "peace": "home", "three": "recents", "rock": "notifications"}.get(pose)
-        if nav and now - self.hand_since > 400:
+            self._stop_scroll()
+
+        nav = NAV_OF.get(pose)
+        if nav and not self.pressed and now - self.hand_since > 400:
+            hx, hy = X(9), Y(9)
             if self.hold_pose != pose:
-                self.hold_pose, self.hold_since, self.hold_fired, self.hold_p = pose, now, False, (cx, cy)
-            if math.hypot(cx - self.hold_p[0], cy - self.hold_p[1]) > 0.05:
-                self.hold_since, self.hold_p = now, (cx, cy)
+                self.hold_pose, self.hold_since, self.hold_fired, self.hold_p = pose, now, False, (hx, hy)
+            if math.hypot(hx - self.hold_p[0], hy - self.hold_p[1]) > size * 0.35:
+                self.hold_since, self.hold_p = now, (hx, hy)
             if not self.hold_fired:
-                progress = min((now - self.hold_since) / 800, 1.0)
+                need = 1000 if pose == "palm" else 800
+                progress = min((now - self.hold_since) / need, 1.0)
                 label = NAV_NAMES[nav]
                 if progress >= 1 and now - self.last_nav > 1200:
                     self.hold_fired = True
@@ -267,225 +279,25 @@ class Engine:
         else:
             self.hold_pose = None
 
-        if self.flash_label and now < self.flash_until:
-            label = self.flash_label
-        self.hud(Hud(True, self.cur[0], self.cur[1], 1, progress, label, "● MÃO", hand=p))
-
-    def _start_pinch(self, now):
-        best = min(self.hist, key=lambda h: abs(h[0] - (now - 120)), default=None)
-        self.anchor = [best[1], best[2]] if best else list(self.cur)
-        self.pinch_start = now
-        self.active_pinch = self.pinch
-        self.dragging = False
-        self.long_fired = False
-        if self.pinch == 2:
-            self.scroll_start_y = self.palm[1] if self.palm else 0.5
-            self.cur = list(self.anchor)
-
-    def _end_pinch(self, cancel):
-        kind = self.active_pinch
-        self.active_pinch = 0
-        self.pinch = 0
-        if kind == 1:
-            if self.dragging:
-                self.out.drag_end(*self.cur)
-            elif not self.long_fired and not cancel:
-                self.out.tap(*self.anchor)
-                self._flash("CLIQUE")
-        elif kind == 2:
-            self.out.auto_scroll_end()
-        self.dragging = False
-        self.long_fired = False
-
-    # ------------------------------------------------------------ olhos
-    def _cal_point(self):
-        if not self.calibrating or self.cal_start < 0:
-            return CAL_POINTS[0]
-        step = min(max(int((self.now - self.cal_start) // CAL_STEP_MS), 0), len(CAL_POINTS) - 1)
-        return CAL_POINTS[step]
-
-    def _face(self, p, blink_l, blink_r, now):
-        self.now = now
-        if self.cfg.mode == HAND:
-            return
-        if self.paused:
-            if self.cfg.mode == EYES:
-                self.hud(Hud(status="⏸ PAUSADO"))
-            return
-        if p is None:
-            self.eyes_closed = False
-            if self.cfg.mode == EYES or (now - self.last_hand_seen > 600 and not self.calibrating):
-                self.hud(Hud(status="OLHOS: NÃO VEJO O ROSTO", calibrating=self.calibrating, cal=self._cal_point()))
-            return
-
-        def px(i): return p[i][0]
-        def py(i): return p[i][1]
-
-        def hr(iris, c1, c2):
-            lo, hi = min(px(c1), px(c2)), max(px(c1), px(c2))
-            return (px(iris) - lo) / max(hi - lo, 1e-4)
-
-        # vertical: íris em relação à linha dos cantos do olho (as pálpebras deixavam o cursor preso embaixo)
-        def vc(iris, c1, c2): return (py(iris) - (py(c1) + py(c2)) / 2) / max(abs(px(c2) - px(c1)), 1e-4)
-
-        h = (hr(468, 33, 133) + hr(473, 362, 263)) / 2
-        v = (vc(468, 33, 133) + vc(473, 362, 263)) / 2
-        # para onde o rosto aponta: nariz em relação ao contorno do rosto
-        fw = max(abs(px(454) - px(234)), 1e-4)
-        fh = max(abs(py(152) - py(10)), 1e-4)
-        nx = (px(1) - (px(234) + px(454)) / 2) / fw
-        ny = (py(1) - (py(10) + py(152)) / 2) / fh
-        closed = (blink_l + blink_r) / 2
-
-        if self.cal_start < 0:
-            self.cal_start, self.calibrating, self.cal_samples = now, True, []
-            self._end_pinch(cancel=True)
-        if self.calibrating:
-            step = int((now - self.cal_start) // CAL_STEP_MS)
-            if step < len(CAL_POINTS):
-                tx, ty = CAL_POINTS[step]
-                if (now - self.cal_start) % CAL_STEP_MS > CAL_SETTLE_MS and closed < 0.4:
-                    self.cal_samples.append((tx, ty, h, v, nx, ny))
-                prog = (now - self.cal_start) / (CAL_STEP_MS * len(CAL_POINTS))
-                self.hud(Hud(True, tx, ty, 2, prog, None, "CALIBRANDO OS OLHOS", True, (tx, ty)))
-                return
-            self.calibrating = False
-            self._fit()
-            self.gx.reset(); self.gy.reset()
-            self.dwell_fired = True
-
-        # mãos e olhos se completam: olhos levam o cursor, a mão ajusta e faz as ações
-        hand_here = self.cfg.mode == BOTH and now - self.last_hand_seen < 300
-        if hand_here and (self.active_pinch or now - self.last_hand_move < 450):
-            return
-        self.last_face_use = now
-        eyes_only = self.cfg.mode == EYES
-        if not eyes_only:
-            self.eyes_closed = False
-            if closed > 0.5:
-                return
-
-        if eyes_only and not self.eyes_closed and closed > 0.6:
-            self.eyes_closed = True
-            self.close_start = now
-            best = min(self.gaze_hist, key=lambda g: abs(g[0] - (now - 180)), default=None)
-            if best:
-                self.cur = [best[1], best[2]]
-        if self.eyes_closed:
-            if closed < 0.35:
-                self.eyes_closed = False
-                dur = now - self.close_start
-                if 400 <= dur < 1300 and not self.cfg.dwell:
-                    self.out.tap(*self.cur)
-                    self._flash("CLIQUE")
-                    self.dwell_p, self.dwell_since, self.dwell_fired = list(self.cur), now, True
-                elif 1300 <= dur <= 3000:
-                    self.out.nav("back")
-                    self._flash("VOLTAR")
-                self.gx.reset(); self.gy.reset()
-            else:
-                held = now - self.close_start
-                prog = min(held / 1300, 1.0)
-                lab = ("ABRA O OLHO (CANCELADO)" if held > 3000 else "ABRA = VOLTAR" if held >= 1300
-                       else "ABRA = CLIQUE" if held >= 400 and not self.cfg.dwell else None)
-                self.hud(Hud(True, self.cur[0], self.cur[1], 2, prog, lab, "● OLHOS"))
-                return
-
-        mx, my = self.model_x, self.model_y
-        gx = mx[0] + mx[1] * h + mx[2] * nx if mx else 0.5
-        gy = my[0] + my[1] * v + my[2] * ny if my else 0.5
-        gx = 0.5 + (gx - 0.5) * self.cfg.eye_gain
-        gy = 0.5 + (gy - 0.5) * self.cfg.eye_gain
-        if mx and my:  # preso fora da tela? recentraliza aos poucos
-            k = 0.03 / max(self.cfg.eye_gain, 0.1)
-            dx = gx - 1.02 if gx > 1.02 else (gx + 0.02 if gx < -0.02 else 0)
-            dy = gy - 1.02 if gy > 1.02 else (gy + 0.02 if gy < -0.02 else 0)
-            self.model_x = mx = (mx[0] - dx * k, mx[1], mx[2])
-            self.model_y = my = (my[0] - dy * k, my[1], my[2])
-        gz = [min(max(self.gx.filter(gx, now), 0), 1), min(max(self.gy.filter(gy, now), 0), 1)]
-        self.gaze_hist.append((now, gz[0], gz[1]))
-        del self.gaze_hist[:-20]
-        if hand_here:
-            far = self._dist(gz[0] - self.cur[0], gz[1] - self.cur[1])
-            if far > 0.22:
-                self.gaze_follow = True
-            elif far < 0.06:
-                self.gaze_follow = False
-            if not self.gaze_follow:
-                self.hud(Hud(True, self.cur[0], self.cur[1], 1, 0.0, None, "● OLHOS + MÃO"))
-                return
-        else:
-            self.gaze_follow = False
-        self.cur = gz
         self.out.move(*self.cur)
-
-        progress, label = 0.0, None
-        if eyes_only and self.cfg.dwell:
-            if self._dist(self.cur[0] - self.dwell_p[0], self.cur[1] - self.dwell_p[1]) > 0.12:
-                self.dwell_p, self.dwell_since, self.dwell_fired = list(self.cur), now, False
-            if not self.dwell_fired:
-                progress = min((now - self.dwell_since) / 1600, 1.0)
-                if progress >= 1:
-                    self.dwell_fired = True
-                    self.out.tap(*self.dwell_p)
-                    self._flash("CLIQUE")
-                    progress = 0.0
-
-        edge = 0 if not (self.cfg.edge_scroll and eyes_only) else (-1 if self.cur[1] < 0.06 else (1 if self.cur[1] > 0.94 else 0))
-        if edge:
-            if self.edge_dir != edge:
-                self.edge_dir, self.edge_since = edge, now
-            elif now - self.edge_since > 700 and now - self.last_edge > 900:
-                self.last_edge = now
-                self.out.scroll_step(edge)
-                self._flash("ROLAR ↑" if edge < 0 else "ROLAR ↓")
-        else:
-            self.edge_dir = 0
-
         if self.flash_label and now < self.flash_until:
             label = self.flash_label
-        self.hud(Hud(True, self.cur[0], self.cur[1], 2, progress, label, "● OLHOS"))
+        status = "● PINÇA" if self.pressed else {"point": "● DEDO", "scroll": "● ROLAR"}.get(pose, "● MÃO (levante o indicador)")
+        self.hud(Hud(True, self.cur[0], self.cur[1], progress, label, status, hand=p))
 
-    def _fit(self):
-        s = self.cal_samples
-        if len(s) >= 12:
-            self.model_x = solve3([(r[2], r[4], r[0]) for r in s])
-            self.model_y = solve3([(r[3], r[5], r[1]) for r in s])
-            if self.model_x and self.model_y:
-                return
-        avg = lambda k, dflt: (sum(r[k] for r in s) / len(s)) if s else dflt
-        h0, v0, nx0, ny0 = avg(2, 0.5), avg(3, 0.5), avg(4, 0.5), avg(5, 0.5)
-        self.model_x = (0.5 - 2 * h0 - 4 * nx0, 2.0, 4.0)
-        self.model_y = (0.5 - 3 * v0 - 5 * ny0, 3.0, 5.0)
+    def _set_anchor(self, t):
+        best = min(self.hist, key=lambda h: abs(h[0] - t), default=None)
+        self.anchor = [best[1], best[2]] if best else list(self.cur)
 
+    def _release(self):
+        if not self.pressed:
+            return
+        self.pressed = False
+        if self.dragging:
+            self.out.drag_end(*self.cur)
+        self.dragging = self.long_fired = False
 
-def solve3(rows):
-    """Mínimos quadrados para alvo = w0 + w1*f1 + w2*f2 (com um pouco de regularização)."""
-    a = [[0.0] * 3 for _ in range(3)]
-    b = [0.0] * 3
-    for f1, f2, y in rows:
-        f = (1.0, f1, f2)
-        for i in range(3):
-            for j in range(3):
-                a[i][j] += f[i] * f[j]
-            b[i] += f[i] * y
-    lam = 1e-4 * len(rows)
-    a[1][1] += lam
-    a[2][2] += lam
-    m = [a[i] + [b[i]] for i in range(3)]
-    for c in range(3):
-        piv = max(range(c, 3), key=lambda r: abs(m[r][c]))
-        if abs(m[piv][c]) < 1e-12:
-            return None
-        m[c], m[piv] = m[piv], m[c]
-        for r in range(3):
-            if r != c:
-                k = m[r][c] / m[c][c]
-                for j in range(c, 4):
-                    m[r][j] -= k * m[c][j]
-    w = tuple(m[i][3] / m[i][i] for i in range(3))
-    preds = [w[0] + w[1] * f1 + w[2] * f2 for f1, f2, _ in rows]
-    spread = max(preds) - min(preds)
-    if not (0.2 <= spread <= 3):
-        return None
-    return w
+    def _stop_scroll(self):
+        if self.scrolling:
+            self.scrolling = False
+            self.out.scroll_end(*self.cur)

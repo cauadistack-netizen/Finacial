@@ -28,8 +28,6 @@ import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
-import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
-import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
 import java.io.File
@@ -46,7 +44,6 @@ class TrackingService : LifecycleService() {
         private const val TAG = "AirTouch"
         private const val CHANNEL = "airtouch_tracking"
         const val ACTION_STOP = "com.airtouch.app.STOP"
-        const val ACTION_CALIBRATE = "com.airtouch.app.CALIBRATE"
         const val ACTION_PAUSE = "com.airtouch.app.PAUSE"
         const val ACTION_SETTINGS = "com.airtouch.app.SETTINGS"
 
@@ -61,7 +58,6 @@ class TrackingService : LifecycleService() {
         }
 
         fun stop(c: Context) = send(c, ACTION_STOP)
-        fun calibrate(c: Context) = send(c, ACTION_CALIBRATE)
         fun togglePause(c: Context) = send(c, ACTION_PAUSE)
         fun settingsChanged(c: Context) = send(c, ACTION_SETTINGS)
 
@@ -75,7 +71,6 @@ class TrackingService : LifecycleService() {
     private var provider: ProcessCameraProvider? = null
     private var analysis: ImageAnalysis? = null
     private var hand: HandLandmarker? = null
-    private var face: FaceLandmarker? = null
     private var engine: GestureEngine? = null
     private var output: Output? = null
     private var display: Display? = null
@@ -84,13 +79,11 @@ class TrackingService : LifecycleService() {
     @Volatile
     private var aspect = 0.75f
     private var handTs = 0L
-    private var faceTs = 0L
     private var frame = 0L
 
     // Só manda um quadro novo para a IA quando ela terminou o anterior.
     // Antes todo quadro era convertido e enfileirado, o que deixava tudo travado.
     @Volatile private var handBusySince = 0L
-    @Volatile private var faceBusySince = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -103,10 +96,6 @@ class TrackingService : LifecycleService() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_CALIBRATE -> {
-                engine?.recalibrate()
                 return START_NOT_STICKY
             }
             ACTION_PAUSE -> {
@@ -152,13 +141,12 @@ class TrackingService : LifecycleService() {
         @Suppress("DEPRECATION")
         val b = Notification.Builder(this, CHANNEL)
             .setContentTitle(if (paused) "AirTouch pausado" else "AirTouch ligado")
-            .setContentText("Controlando $target com a câmera da frente")
+            .setContentText("Controlando $target com o dedo indicador")
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentIntent(open)
             .addAction(0, if (paused) "Continuar" else "Pausar", pi(ACTION_PAUSE, 1))
             .addAction(0, "Desligar", pi(ACTION_STOP, 0))
             .setOngoing(true)
-        if (Prefs.mode(this) != Mode.HAND) b.addAction(0, "Recalibrar olhos", pi(ACTION_CALIBRATE, 2))
         val n = b.build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
@@ -185,20 +173,13 @@ class TrackingService : LifecycleService() {
         engine = GestureEngine(out, cfg) { AirAccessibilityService.instance?.showHud(it) }
         applySettings()
 
-        val mode = cfg.mode
-        val gpu = Prefs.gpu(this)
-        if (mode != Mode.EYES) hand = createHand(gpu)
-        if (mode != Mode.HAND) face = createFace(gpu)
+        hand = createHand(Prefs.gpu(this))
         bindCamera()
     }
 
     private fun applySettings() {
         val cfg = engine?.cfg ?: return
-        cfg.mode = Prefs.mode(this)
-        cfg.handGain = Prefs.handGain(this)
-        cfg.eyeGain = Prefs.eyeGain(this)
-        cfg.dwell = Prefs.dwell(this)
-        cfg.edgeScroll = Prefs.edgeScroll(this)
+        cfg.speed = Prefs.speed(this)
         updateScreenShape()
     }
 
@@ -228,26 +209,12 @@ class TrackingService : LifecycleService() {
                 .setRunningMode(RunningMode.LIVE_STREAM)
                 .setNumHands(1)
                 .setMinHandDetectionConfidence(0.6f)
+                .setMinHandPresenceConfidence(0.5f)
                 .setMinTrackingConfidence(0.5f)
                 .setResultListener { res, _ -> handBusySince = 0L; onHandResult(res) }
                 .setErrorListener { e -> handBusySince = 0L; Log.e(TAG, "mão", e) }
                 .build()
             return HandLandmarker.createFromOptions(this, opts)
-        }
-        return if (gpu) runCatching { make(true) }.getOrElse { make(false) } else make(false)
-    }
-
-    private fun createFace(gpu: Boolean): FaceLandmarker {
-        fun make(useGpu: Boolean): FaceLandmarker {
-            val opts = FaceLandmarker.FaceLandmarkerOptions.builder()
-                .setBaseOptions(base(ModelStore.faceFile(this), useGpu))
-                .setRunningMode(RunningMode.LIVE_STREAM)
-                .setNumFaces(1)
-                .setOutputFaceBlendshapes(true)
-                .setResultListener { res, _ -> faceBusySince = 0L; onFaceResult(res) }
-                .setErrorListener { e -> faceBusySince = 0L; Log.e(TAG, "rosto", e) }
-                .build()
-            return FaceLandmarker.createFromOptions(this, opts)
         }
         return if (gpu) runCatching { make(true) }.getOrElse { make(false) } else make(false)
     }
@@ -286,10 +253,7 @@ class TrackingService : LifecycleService() {
 
             val t = SystemClock.uptimeMillis()
             if (handBusySince != 0L && t - handBusySince > 1000) handBusySince = 0L
-            if (faceBusySince != 0L && t - faceBusySince > 1000) faceBusySince = 0L
-            val runHand = hand != null && handBusySince == 0L
-            val runFace = face != null && faceBusySince == 0L && (hand == null || frame % 2 == 0L || !runHand)
-            if (!runHand && !runFace) return
+            if (hand == null || handBusySince != 0L) return
 
             val src = image.toBitmap()
             val m = Matrix()
@@ -302,16 +266,10 @@ class TrackingService : LifecycleService() {
             aspect = bmp.width.toFloat() / bmp.height.toFloat()
             val mp = BitmapImageBuilder(bmp).build()
             val now = SystemClock.uptimeMillis()
-            if (runHand) hand?.let {
+            hand?.let {
                 handTs = if (now <= handTs) handTs + 1 else now
                 handBusySince = now
                 it.detectAsync(mp, handTs)
-            }
-            // Com mão e olhos juntos, o rosto roda um quadro sim, outro não (fica mais leve)
-            if (runFace) face?.let {
-                faceTs = if (now <= faceTs) faceTs + 1 else now
-                faceBusySince = now
-                it.detectAsync(mp, faceTs)
             }
         } catch (e: Exception) {
             Log.e(TAG, "quadro", e)
@@ -336,38 +294,12 @@ class TrackingService : LifecycleService() {
         e.onHand(a, aspect, now)
     }
 
-    private fun onFaceResult(res: FaceLandmarkerResult) {
-        val e = engine ?: return
-        val lm = res.faceLandmarks().firstOrNull()
-        val now = SystemClock.uptimeMillis()
-        if (lm == null || lm.size < 478) {
-            e.onFace(null, 0f, 0f, now)
-            return
-        }
-        val a = FloatArray(478 * 2)
-        for (i in 0 until 478) {
-            a[i * 2] = lm[i].x()
-            a[i * 2 + 1] = lm[i].y()
-        }
-        var l = 0f
-        var r = 0f
-        val shapes = res.faceBlendshapes().orElse(null)?.firstOrNull()
-        shapes?.forEach {
-            when (it.categoryName()) {
-                "eyeBlinkLeft" -> l = it.score()
-                "eyeBlinkRight" -> r = it.score()
-            }
-        }
-        e.onFace(a, l, r, now)
-    }
-
     override fun onDestroy() {
         running = false
         paused = false
         runCatching { provider?.unbindAll() }
         runCatching { executor.shutdownNow() }
         runCatching { hand?.close() }
-        runCatching { face?.close() }
         engine?.shutdown()
         output?.close()
         super.onDestroy()

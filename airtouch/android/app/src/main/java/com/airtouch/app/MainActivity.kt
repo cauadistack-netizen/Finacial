@@ -47,8 +47,6 @@ class MainActivity : Activity() {
     private lateinit var modelStatus: TextView
     private lateinit var modelBtn: Button
     private lateinit var startBtn: Button
-    private lateinit var calBtn: Button
-    private lateinit var radios: RadioGroup
     private lateinit var targets: RadioGroup
     private lateinit var a11yCard: LinearLayout
     private lateinit var pcCard: LinearLayout
@@ -73,6 +71,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
         window.navigationBarColor = bg
+        // versões antigas baixavam o modelo do rosto (olhos); não é mais usado
+        runCatching { java.io.File(filesDir, "face_landmarker.task").delete() }
         buildUi()
     }
 
@@ -127,7 +127,7 @@ class MainActivity : Activity() {
         batteryBtn.visibility = if (freeBattery) View.GONE else View.VISIBLE
 
         if (!downloading) {
-            setStatus(modelStatus, models, "Inteligência baixada", "Falta baixar a inteligência (uns 25 MB)")
+            setStatus(modelStatus, models, "Inteligência baixada", "Falta baixar a inteligência (uns 8 MB)")
             modelBtn.visibility = if (models) View.GONE else View.VISIBLE
         }
 
@@ -139,8 +139,6 @@ class MainActivity : Activity() {
         styleButton(startBtn, if (running) magenta else cyan, filled = true)
         pauseBtn.visibility = if (running) View.VISIBLE else View.GONE
         pauseBtn.text = if (TrackingService.paused) "Continuar" else "Pausar"
-        calBtn.visibility = if (running && Prefs.mode(this) != Mode.HAND) View.VISIBLE else View.GONE
-        for (i in 0 until radios.childCount) radios.getChildAt(i).isEnabled = !running
         for (i in 0 until targets.childCount) targets.getChildAt(i).isEnabled = !running
         pcHost.isEnabled = !running
         pcCode.isEnabled = !running
@@ -168,7 +166,7 @@ class MainActivity : Activity() {
         setContentView(scroll)
 
         root.addView(text("AIRTOUCH", 30f, cyan, bold = true))
-        root.addView(text("Controle o celular ou o PC com as mãos e os olhos", 14f, dim).also { margin(it, 0, 2, 0, 18) })
+        root.addView(text("Controle o celular ou o PC com o dedo", 14f, dim).also { margin(it, 0, 2, 0, 18) })
 
         // aviso de erro da última vez
         crashCard = card("O app fechou sozinho da última vez")
@@ -276,39 +274,7 @@ class MainActivity : Activity() {
         root.addView(c3)
 
         // modo
-        val c4 = card("Como quer controlar?")
-        radios = RadioGroup(this).apply { orientation = LinearLayout.VERTICAL }
-        val names = listOf("Só as mãos", "Só os olhos", "Mãos e olhos juntos: os olhos levam o cursor, a mão ajusta e faz as ações")
-        val modes = listOf(Mode.HAND, Mode.EYES, Mode.BOTH)
-        names.forEachIndexed { i, n ->
-            radios.addView(RadioButton(this).apply {
-                id = 100 + i
-                text = n
-                setTextColor(Color.WHITE)
-                textSize = 15f
-                isChecked = Prefs.mode(this@MainActivity) == modes[i]
-            })
-        }
-        radios.setOnCheckedChangeListener { _, id -> Prefs.setMode(this, modes[id - 100]); refresh() }
-        c4.addView(radios)
-
-        val dwell = Switch(this).apply {
-            text = "Só olhos: clicar olhando parado (em vez de piscar)"
-            setTextColor(Color.WHITE)
-            isChecked = Prefs.dwell(this@MainActivity)
-            setOnCheckedChangeListener { _: CompoundButton, v: Boolean ->
-                Prefs.setDwell(this@MainActivity, v); TrackingService.settingsChanged(this@MainActivity)
-            }
-        }
-        c4.addView(dwell)
-        c4.addView(Switch(this).apply {
-            text = "Só olhos: rolar olhando para o topo ou o fim da tela"
-            setTextColor(Color.WHITE)
-            isChecked = Prefs.edgeScroll(this@MainActivity)
-            setOnCheckedChangeListener { _: CompoundButton, v: Boolean ->
-                Prefs.setEdgeScroll(this@MainActivity, v); TrackingService.settingsChanged(this@MainActivity)
-            }
-        }.also { margin(it, 0, 8, 0, 0) })
+        val c4 = card("Ajustes")
         val gpu = Switch(this).apply {
             text = "Modo rápido (usa a placa de vídeo; desligue se o app fechar sozinho)"
             setTextColor(Color.WHITE)
@@ -317,11 +283,8 @@ class MainActivity : Activity() {
         }
         margin(gpu, 0, 8, 0, 0)
         c4.addView(gpu)
-        c4.addView(slider("Alcance da mão (maior = mexe menos a mão)", Prefs.handGain(this), 0.6f, 2.0f) {
-            Prefs.setHandGain(this, it)
-        })
-        c4.addView(slider("Força do movimento dos olhos", Prefs.eyeGain(this), 0.5f, 2.0f) {
-            Prefs.setEyeGain(this, it)
+        c4.addView(slider("Velocidade do cursor", Prefs.speed(this), 0.5f, 2.0f) {
+            Prefs.setSpeed(this, it)
         })
         root.addView(c4)
 
@@ -331,34 +294,22 @@ class MainActivity : Activity() {
         root.addView(startBtn)
         pauseBtn = button("Pausar") { TrackingService.togglePause(this); ui.postDelayed({ refresh() }, 300) }
         root.addView(pauseBtn)
-        calBtn = button("Recalibrar olhos") { TrackingService.calibrate(this) }
-        root.addView(calBtn)
 
         // como usar
         val help = card("Como usar")
         help.addView(
             text(
-                "Cada gesto faz uma coisa só.\n\n" +
-                    "SÓ MÃOS (funciona como um mouse)\n" +
-                    "• Mexer a mão: o cursor anda junto, em qualquer parte da câmera\n" +
-                    "• Tirar a mão da câmera: o cursor fica parado onde está\n" +
-                    "• Polegar + indicador, juntar e soltar: toque / clique\n" +
-                    "• Juntar e segurar parado: toque longo / clique direito\n" +
-                    "• Juntar e mover: arrastar\n" +
-                    "• Polegar + dedo do meio, juntar e subir/descer a mão: rolagem automática\n" +
+                "Tudo com o dedo indicador. Levante o indicador com a palma virada para a câmera.\n\n" +
+                    "• Mexer o indicador: mexe o cursor (como um mouse)\n" +
+                    "• Fechar o indicador: o cursor para. Reposicione a mão e levante de novo\n" +
+                    "• Clique: abra o polegar (como uma arminha) e encoste no lado do indicador\n" +
+                    "• Encostar e segurar: toque longo / clique direito\n" +
+                    "• Encostar e mover o indicador: arrastar\n" +
+                    "• Indicador + dedo do meio levantados, subindo/descendo: rolar\n" +
                     "• Punho fechado parado: voltar\n" +
-                    "• V com dois dedos parado: tela inicial (PC: área de trabalho)\n" +
+                    "• Mão aberta parada: tela inicial (PC: área de trabalho)\n" +
                     "• Três dedos parado: recentes (PC: janelas)\n" +
                     "• Indicador + mindinho parado: notificações\n\n" +
-                    "SÓ OLHOS\n" +
-                    "• Ao ligar, aponte o rosto e olhe para a bolinha (5 pontos)\n" +
-                    "• Virar levemente o rosto e o olhar mexem o cursor\n" +
-                    "• Fechar os olhos meio segundo e abrir: toque / clique\n" +
-                    "• Fechar os olhos mais de 1,3 segundo e abrir: voltar\n\n" +
-                    "MÃOS E OLHOS JUNTOS (um completa o outro)\n" +
-                    "• Os olhos levam o cursor até onde você olha\n" +
-                    "• A mão faz o ajuste fino e TODAS as ações (os gestos da mão acima)\n" +
-                    "• Piscar não clica neste modo; olhe longe do cursor para ele pular até lá\n\n" +
                     "Pausar: pela notificação ou pelo botão aqui. " +
                     "Dica: deixe o aparelho parado na sua frente, com o rosto bem iluminado.",
                 13f, Color.WHITE

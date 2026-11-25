@@ -84,22 +84,24 @@ class PcOutput:
             self.mouse.release(Button.left)
             self.down = False
 
-    # rolagem automática: v de -1 (sobe rápido) a +1 (desce rápido)
-    def auto_scroll(self, v):
-        now = time.monotonic()
-        last = getattr(self, "_auto_t", None)
-        self._auto_t = now
-        if last is None or abs(v) < 0.1:
+    # rolar: a mão sobe = o conteúdo sobe (como arrastar uma folha, igual ao celular)
+    def scroll_begin(self, x, y):
+        self.scroll_last = y
+        self.scroll_acc = 0.0
+
+    def scroll_move(self, x, y):
+        if self.scroll_last is None:
+            self.scroll_last = y
             return
-        self.scroll_acc += -v * 18 * min(now - last, 0.1)  # até ~18 "cliques" de roda por segundo
+        self.scroll_acc += (y - self.scroll_last) * 30
+        self.scroll_last = y
         n = int(self.scroll_acc)
         if n:
             self.scroll_acc -= n
             self.mouse.scroll(0, n)
 
-    def auto_scroll_end(self):
-        self._auto_t = None
-        self.scroll_acc = 0.0
+    def scroll_end(self, x, y):
+        self.scroll_last = None
 
     def scroll_step(self, direction):
         self.mouse.scroll(0, -3 if direction > 0 else 3)

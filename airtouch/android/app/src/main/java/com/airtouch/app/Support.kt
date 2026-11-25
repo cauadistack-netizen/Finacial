@@ -6,12 +6,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.abs
 
-enum class Mode { HAND, EYES, BOTH }
-
 /** O que o AirTouch vai controlar: este celular ou um computador na mesma rede Wi-Fi. */
 enum class Target { PHONE, PC }
-
-enum class Pose { NONE, POINT, PEACE, THREE, ROCK, PALM, FIST, OTHER }
 
 /** Tudo que o visual (HUD) precisa saber para desenhar um quadro. */
 class HudState(
@@ -33,9 +29,6 @@ class HudState(
 object Prefs {
     private fun sp(c: Context) = c.getSharedPreferences("airtouch", Context.MODE_PRIVATE)
 
-    fun mode(c: Context): Mode = Mode.values()[sp(c).getInt("mode", 0).coerceIn(0, 2)]
-    fun setMode(c: Context, m: Mode) = sp(c).edit().putInt("mode", m.ordinal).apply()
-
     fun target(c: Context): Target = Target.values()[sp(c).getInt("target", 0).coerceIn(0, 1)]
     fun setTarget(c: Context, t: Target) = sp(c).edit().putInt("target", t.ordinal).apply()
 
@@ -45,19 +38,9 @@ object Prefs {
     fun pcCode(c: Context): String = sp(c).getString("pcCode", "") ?: ""
     fun setPcCode(c: Context, v: String) = sp(c).edit().putString("pcCode", v.trim()).apply()
 
-    // Clique olhando parado: desligado de fábrica (causava toques sem querer).
-    fun dwell(c: Context): Boolean = sp(c).getBoolean("dwell2", false)
-    fun setDwell(c: Context, v: Boolean) = sp(c).edit().putBoolean("dwell2", v).apply()
-
-    fun edgeScroll(c: Context): Boolean = sp(c).getBoolean("edge", false)
-    fun setEdgeScroll(c: Context, v: Boolean) = sp(c).edit().putBoolean("edge", v).apply()
-
-    fun eyeGain(c: Context): Float = sp(c).getFloat("sens", 1.0f)
-    fun setEyeGain(c: Context, v: Float) = sp(c).edit().putFloat("sens", v).apply()
-
-    /** Alcance da mão: quanto maior, menos você precisa mexer a mão. */
-    fun handGain(c: Context): Float = sp(c).getFloat("handGain", 1.0f)
-    fun setHandGain(c: Context, v: Float) = sp(c).edit().putFloat("handGain", v).apply()
+    /** Velocidade do cursor. */
+    fun speed(c: Context): Float = sp(c).getFloat("speed", 1.0f)
+    fun setSpeed(c: Context, v: Float) = sp(c).edit().putFloat("speed", v).apply()
 
     fun gpu(c: Context): Boolean = sp(c).getBoolean("gpu", false)
     fun setGpu(c: Context, v: Boolean) = sp(c).edit().putBoolean("gpu", v).apply()
@@ -67,17 +50,14 @@ object Prefs {
 object ModelStore {
     private const val HAND_URL =
         "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
-    private const val FACE_URL =
-        "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
 
     fun handFile(c: Context) = File(c.filesDir, "hand_landmarker.task")
-    fun faceFile(c: Context) = File(c.filesDir, "face_landmarker.task")
-    fun ready(c: Context) = handFile(c).length() > 0 && faceFile(c).length() > 0
+    fun ready(c: Context) = handFile(c).length() > 0
 
     fun download(c: Context, onProgress: (Int) -> Unit, onDone: (Boolean, String?) -> Unit) {
         Thread {
             try {
-                val items = listOf(HAND_URL to handFile(c), FACE_URL to faceFile(c))
+                val items = listOf(HAND_URL to handFile(c))
                 items.forEachIndexed { i, (url, file) ->
                     if (file.length() > 0) {
                         onProgress(((i + 1) * 100) / items.size)

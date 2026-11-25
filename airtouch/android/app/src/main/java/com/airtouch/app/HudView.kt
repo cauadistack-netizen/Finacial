@@ -94,42 +94,6 @@ class HudView(ctx: Context) : View(ctx) {
             canvas.drawText(s.status, width / 2f, top + h / 2 + 4.5f * dp, paint)
         }
 
-        // ---- calibração: um alvo que passeia pelos cantos ----
-        if (s.calibrating) {
-            val cx = s.calX * width
-            val cy = s.calY * height
-            val pulse = 0.5f + 0.5f * sin(t * 5f)
-            paint.style = Paint.Style.FILL
-            color(0xFF000A14.toInt(), 90)
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-            paint.style = Paint.Style.STROKE
-            for (k in 0..2) {
-                paint.strokeWidth = 2 * dp
-                color(magenta, (120 - k * 35) + (40 * pulse).toInt())
-                canvas.drawCircle(cx, cy, (22 + k * 14 + 5 * pulse) * dp, paint)
-            }
-            paint.style = Paint.Style.FILL
-            color(white, 255)
-            canvas.drawCircle(cx, cy, 5 * dp, paint)
-            paint.textAlign = Paint.Align.CENTER
-            paint.textSize = 15 * dp
-            paint.isFakeBoldText = true
-            val mx = width / 2f
-            val my = height / 2f + if (s.calY > 0.4f && s.calY < 0.6f) 110 * dp else 0f
-            canvas.drawText("OLHE PARA A BOLINHA", mx, my, paint)
-            paint.textSize = 12 * dp
-            color(white, 200)
-            canvas.drawText("aponte o rosto e olhe para ela", mx, my + 20 * dp, paint)
-            val bw = 160 * dp
-            rect.set(mx - bw / 2, my + 32 * dp, mx + bw / 2, my + 38 * dp)
-            color(white, 60)
-            canvas.drawRoundRect(rect, 3 * dp, 3 * dp, paint)
-            rect.set(mx - bw / 2, my + 32 * dp, mx - bw / 2 + bw * s.progress.coerceIn(0f, 1f), my + 38 * dp)
-            color(magenta, 255)
-            canvas.drawRoundRect(rect, 3 * dp, 3 * dp, paint)
-            animate = true
-        }
-
         // ---- mini painel com o esqueleto da mão ----
         val hand = s.hand
         if (hand != null && hand.size >= 42) {
@@ -161,7 +125,7 @@ class HudView(ctx: Context) : View(ctx) {
         }
 
         // ---- cursor ----
-        if (s.visible && s.showCursor && !s.calibrating) {
+        if (s.visible && s.showCursor) {
             val cx = drawX
             val cy = drawY
             val col = if (s.source == 2) magenta else cyan
