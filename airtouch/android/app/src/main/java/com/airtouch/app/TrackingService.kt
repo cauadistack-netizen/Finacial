@@ -189,13 +189,14 @@ class TrackingService : LifecycleService() {
         if (output?.isPc == true) {
             cfg.screenHW = 9f / 16f
             cfg.dock = GestureEngine.pcDock()
+            cfg.rightEdgeBack = false
         } else {
             val s = AirAccessibilityService.instance?.screenPx()
             if (s != null && s[0] > 0) {
                 cfg.screenHW = s[1].toFloat() / s[0]
-                // botões de 56dp na lateral direita
-                val dp = resources.displayMetrics.density
-                cfg.dock = GestureEngine.phoneDock(56 * dp / s[0], 56 * dp / s[1])
+                // no celular a navegação é pelos gestos de borda (sem botões)
+                cfg.dock = emptyList()
+                cfg.rightEdgeBack = true
             }
         }
     }

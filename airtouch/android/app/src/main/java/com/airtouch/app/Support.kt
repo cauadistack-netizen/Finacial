@@ -26,7 +26,8 @@ class HudState(
     val showCursor: Boolean = true,
     val hover: DockItem? = null,          // botão da lateral embaixo do cursor
     val dock: List<DockItem> = emptyList(),
-    val box: FloatArray? = null           // área da câmera que vira a tela (x0, y0, x1, y1)
+    val box: FloatArray? = null,          // área da câmera que vira a tela (x0, y0, x1, y1)
+    val edge: Edge = Edge.NONE            // borda acesa (de onde dá para deslizar)
 )
 
 object Prefs {

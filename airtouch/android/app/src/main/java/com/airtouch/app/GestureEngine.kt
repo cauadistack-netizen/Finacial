@@ -15,6 +15,16 @@ class DockItem(
 
 enum class DockAction { BACK, HOME, RECENTS, NOTIFICATIONS, SCROLL_UP, SCROLL_DOWN }
 
+/** Bordas da tela, de onde saem os gestos de navegação (igual ao HyperOS do Poco). */
+enum class Edge { NONE, BOTTOM, LEFT, RIGHT, TOP }
+
+/** O que o gesto de borda vai fazer quando você soltar. */
+enum class EdgeAction(val label: String) {
+    HOME("INÍCIO"), RECENTS("APPS RECENTES"), BACK("← VOLTAR"),
+    SWITCH_LEFT("◀ TROCAR APP"), SWITCH_RIGHT("TROCAR APP ▶"),
+    NOTIFICATIONS("NOTIFICAÇÕES"), QUICK_SETTINGS("CENTRAL DE CONTROLE")
+}
+
 /**
  * Configuração que pode mudar com o app ligado.
  * reach     = alcance: maior = a "tela no ar" fica menor (mexe menos a mão).
@@ -25,7 +35,8 @@ class EngineConfig(
     @Volatile var reach: Float = 1f,
     @Volatile var pinchMode: Boolean = false,
     @Volatile var screenHW: Float = 2f,
-    @Volatile var dock: List<DockItem> = emptyList()
+    @Volatile var dock: List<DockItem> = emptyList(),
+    @Volatile var rightEdgeBack: Boolean = true   // no PC a borda direita tem os botões de rolar
 )
 
 /**
@@ -38,7 +49,12 @@ class EngineConfig(
  *        empurrar e mover    → arrastar (no celular, é assim que se rola a tela)
  *    (opcional: em vez de empurrar, juntar polegar e indicador)
  *
- * Voltar, início, recentes e notificações: botões na lateral da tela.
+ * Navegação igual à do celular com gestos (HyperOS): empurre o dedo NA BORDA e deslize:
+ *        de baixo para cima          → início   (subir e segurar → apps recentes)
+ *        na borda de baixo, de lado  → trocar de app
+ *        da esquerda/direita p/ dentro → voltar
+ *        de cima para baixo          → notificações (esquerda) / central de controle (direita)
+ * Tocar na borda SEM deslizar continua sendo um toque normal.
  *
  * Não usa nada do Android, para poder ser testado no computador.
  */
@@ -75,6 +91,14 @@ class GestureEngine(
     private var lastRepeat = 0L
     private var frozenUntil = 0L
 
+    // gesto de borda
+    private var edge = Edge.NONE
+    private var edgeActive = false
+    private var edgeAction: EdgeAction? = null
+    private var edgeMovedAt = 0L
+    private var edgeLastX = 0f
+    private var edgeLastY = 0f
+
     private var flashLabel: String? = null
     private var flashUntil = 0L
 
@@ -97,15 +121,33 @@ class GestureEngine(
 
     /** Área da câmera que vira a tela inteira (a "tela no ar"). */
     fun box(): FloatArray {
+        // Fica mais para cima na câmera: o resto da mão fica ABAIXO da ponta do dedo,
+        // então mesmo com o dedo na borda de baixo a mão inteira continua aparecendo.
         val w = (0.6f / cfg.reach).coerceIn(0.25f, 0.95f)
-        return floatArrayOf(0.5f - w / 2, 0.45f - w / 2, 0.5f + w / 2, 0.45f + w / 2)
+        val cy = max(0.33f, w / 2 + 0.02f)
+        return floatArrayOf(0.5f - w / 2, cy - w / 2, 0.5f + w / 2, cy + w / 2)
+    }
+
+    /** Em qual borda o ponto está (as bordas são largas para ficar fácil com o dedo no ar). */
+    fun edgeAt(x: Float, y: Float): Edge = when {
+        y > 0.90f -> Edge.BOTTOM
+        x < 0.08f -> Edge.LEFT
+        x > 0.92f && cfg.rightEdgeBack -> Edge.RIGHT
+        y < 0.06f -> Edge.TOP
+        else -> Edge.NONE
     }
 
     private fun state(visible: Boolean, progress: Float, label: String?, p: FloatArray?, status: String) =
         HudState(
             visible, curX, curY, 1, touching, progress, label, p, status, false,
             showCursor = !out.isPc, hover = if (visible) dockAt(curX, curY) else null,
-            dock = if (out.isPc) emptyList() else cfg.dock, box = box()
+            dock = if (out.isPc) emptyList() else cfg.dock, box = box(),
+            edge = when {
+                !visible -> Edge.NONE
+                touching -> if (edgeActive) edge else Edge.NONE
+                dockAt(curX, curY) != null -> Edge.NONE
+                else -> edgeAt(curX, curY)
+            }
         )
 
     private fun frame(p: FloatArray?, aspect: Float, now: Long) {
@@ -201,6 +243,9 @@ class GestureEngine(
             longFired = false
             dockHit = dockAt(anchorX, anchorY)
             lastRepeat = 0L
+            edge = if (dockHit == null) edgeAt(anchorX, anchorY) else Edge.NONE
+            edgeActive = false
+            edgeAction = null
         } else if (!wantTouch && touching) {
             endTouch(cancel = false)
         }
@@ -216,10 +261,22 @@ class GestureEngine(
                     }
                 }
                 curX = anchorX; curY = anchorY
+            } else if (edgeActive) {
+                updateEdge(now)
+                label = edgeAction?.label ?: edgeHint()
+                progress = if (edgeAction == EdgeAction.HOME) ((now - edgeMovedAt) / 450f).coerceIn(0f, 1f) else 0f
             } else if (!dragging && !longFired) {
                 if (dist(curX - anchorX, curY - anchorY) > 0.04f) {
-                    dragging = true
-                    out.dragStart(anchorX, anchorY)
+                    if (edge != Edge.NONE) {
+                        // começou na borda e deslizou: é gesto de navegação, não arrastar
+                        edgeActive = true
+                        edgeMovedAt = now; edgeLastX = curX; edgeLastY = curY
+                        updateEdge(now)
+                        label = edgeAction?.label ?: edgeHint()
+                    } else {
+                        dragging = true
+                        out.dragStart(anchorX, anchorY)
+                    }
                 } else {
                     progress = ((now - touchStart) / 700f).coerceIn(0f, 1f)
                     if (progress >= 1f) {
@@ -241,12 +298,53 @@ class GestureEngine(
         hud(state(true, progress, label, p, (if (touching) "● TOCANDO" else "● APONTANDO") + pc))
     }
 
+    private fun edgeHint() = when (edge) {
+        Edge.BOTTOM -> "↑ SUBA PARA O INÍCIO"
+        Edge.LEFT, Edge.RIGHT -> "DESLIZE PARA DENTRO = VOLTAR"
+        Edge.TOP -> "↓ DESÇA"
+        Edge.NONE -> null
+    }
+
+    /** Decide o gesto de borda pelo caminho do dedo desde o toque. */
+    private fun updateEdge(now: Long) {
+        if (hypot(curX - edgeLastX, (curY - edgeLastY) * cfg.screenHW) > 0.012f) {
+            edgeMovedAt = now; edgeLastX = curX; edgeLastY = curY
+        }
+        val dx = curX - anchorX
+        val dy = curY - anchorY
+        edgeAction = when (edge) {
+            Edge.BOTTOM -> when {
+                abs(dx) > 0.15f && abs(dx) > -dy * cfg.screenHW -> if (dx > 0) EdgeAction.SWITCH_RIGHT else EdgeAction.SWITCH_LEFT
+                -dy > 0.10f -> if (now - edgeMovedAt > 450) EdgeAction.RECENTS else EdgeAction.HOME
+                else -> null
+            }
+            Edge.LEFT -> if (dx > 0.12f) EdgeAction.BACK else null
+            Edge.RIGHT -> if (-dx > 0.12f) EdgeAction.BACK else null
+            Edge.TOP -> if (dy > 0.08f) {
+                if (anchorX < 0.5f) EdgeAction.NOTIFICATIONS else EdgeAction.QUICK_SETTINGS
+            } else null
+            Edge.NONE -> null
+        }
+    }
+
     private fun endTouch(cancel: Boolean) {
         if (!touching) return
         val dk = dockHit
         when {
             dragging -> out.dragEnd(curX, curY)
             cancel || longFired -> {}
+            edgeActive -> edgeAction?.let { a ->
+                when (a) {
+                    EdgeAction.HOME -> out.nav(Nav.HOME)
+                    EdgeAction.RECENTS -> out.nav(Nav.RECENTS)
+                    EdgeAction.BACK -> out.nav(Nav.BACK)
+                    EdgeAction.SWITCH_LEFT -> out.switchApp(-1)
+                    EdgeAction.SWITCH_RIGHT -> out.switchApp(1)
+                    EdgeAction.NOTIFICATIONS -> out.nav(Nav.NOTIFICATIONS)
+                    EdgeAction.QUICK_SETTINGS -> out.nav(Nav.QUICK_SETTINGS)
+                }
+                flash(a.label, lastT)
+            }
             dk != null -> {
                 when (dk.action) {
                     DockAction.BACK -> out.nav(Nav.BACK)
@@ -268,6 +366,9 @@ class GestureEngine(
         longFired = false
         dockHit = null
         overN = 0
+        edgeActive = false
+        edgeAction = null
+        edge = Edge.NONE
     }
 
     companion object {
@@ -276,21 +377,7 @@ class GestureEngine(
             0.962f, 0.998f, 0.075f,
             listOf(
                 Triple(DockAction.SCROLL_UP, "▲", "ROLAR ↑"),
-                Triple(DockAction.SCROLL_DOWN, "▼", "ROLAR ↓"),
-                Triple(DockAction.BACK, "◀", "VOLTAR"),
-                Triple(DockAction.HOME, "⌂", "ÁREA DE TRABALHO"),
-                Triple(DockAction.RECENTS, "▢", "JANELAS")
-            )
-        )
-
-        /** Barra lateral do celular. w/h = largura/altura do botão em frações da tela. */
-        fun phoneDock(w: Float, h: Float): List<DockItem> = stack(
-            1f - w - 0.01f, 0.99f, h,
-            listOf(
-                Triple(DockAction.BACK, "◀", "VOLTAR"),
-                Triple(DockAction.HOME, "●", "INÍCIO"),
-                Triple(DockAction.RECENTS, "▢", "RECENTES"),
-                Triple(DockAction.NOTIFICATIONS, "▼", "NOTIFICAÇÕES")
+                Triple(DockAction.SCROLL_DOWN, "▼", "ROLAR ↓")
             )
         )
 

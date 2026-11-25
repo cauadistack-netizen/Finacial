@@ -22,6 +22,7 @@ class GestureEngineTest {
         override fun scrollEnd(x: Float, y: Float) {}
         override fun scrollStep(dir: Int) { log.add("step$dir") }
         override fun nav(n: Nav) { log.add("nav:$n") }
+        override fun switchApp(dir: Int) { log.add("switch$dir") }
     }
 
     /**
@@ -31,7 +32,8 @@ class GestureEngineTest {
     private fun hand(tx: Float, ty: Float, scale: Float = 1f, pinch: Boolean = false): FloatArray {
         val u = 0.1f
         // ponta do indicador em (tx, ty); a mão perto da câmera "abre" a partir do centro da imagem
-        val wx = tx + 0.3f * u; val wy = ty + 1.81f * u
+        // (posições dos testes escritas para o centro da "tela no ar" em y = 0.45; ela agora fica em 0.33)
+        val wx = tx + 0.3f * u; val wy = ty - 0.12f + 1.81f * u
         val p = FloatArray(42)
         fun set(i: Int, x: Float, y: Float) {
             p[i * 2] = 0.5f + (wx + x * u - 0.5f) * scale
@@ -159,16 +161,79 @@ class GestureEngineTest {
     }
 
     @Test
-    fun phoneDockIsOnTheRightEdge() {
-        val d = GestureEngine.phoneDock(0.13f, 0.06f)
-        assertTrue(d.size == 4 && d.all { it.x1 <= 1f && it.x0 > 0.8f })
-    }
-
-    @Test
     fun pushNearTheEdgeIsStillATapNotADrag() {
         val o = Fake(); val e = engine(o)
         feed(e, 800, tx = 0.75f, ty = 0.2f)
         push(e, 0.75f, 0.2f)
         assertEquals(listOf("tap"), o.log)
+    }
+
+    // ---------------------------------------------------------------- gestos de borda (HyperOS)
+    // "tela no ar": x da tela = (dedo - 0.2) / 0.6 ; y da tela = (dedo - 0.15) / 0.6
+
+    /** Empurra o dedo em (fx, fy), desliza até (tx, ty), segura holdMs e solta. */
+    private fun edgeSwipe(e: GestureEngine, fx: Float, fy: Float, tx: Float, ty: Float, holdMs: Long = 0) {
+        feed(e, 600, fx, fy)
+        feed(e, 150, fx, fy, scale = 1f, toScale = 1.2f)
+        feed(e, 100, fx, fy, scale = 1.2f)
+        feed(e, 250, fx, fy, toX = tx, toY = ty, scale = 1.2f)
+        if (holdMs > 0) feed(e, holdMs, tx, ty, scale = 1.2f)
+        feed(e, 150, tx, ty, scale = 1.2f, toScale = 1f)
+        feed(e, 300, tx, ty)
+    }
+
+    @Test
+    fun swipeUpFromBottomGoesHome() {
+        val o = Fake(); val e = engine(o)
+        edgeSwipe(e, 0.5f, 0.74f, 0.5f, 0.55f)
+        assertEquals(listOf("nav:HOME"), o.log)
+    }
+
+    @Test
+    fun swipeUpFromBottomAndHoldOpensRecents() {
+        val o = Fake(); val e = engine(o)
+        edgeSwipe(e, 0.5f, 0.74f, 0.5f, 0.55f, holdMs = 700)
+        assertEquals(listOf("nav:RECENTS"), o.log)
+    }
+
+    @Test
+    fun swipeSidewaysOnBottomSwitchesApp() {
+        val o = Fake(); val e = engine(o)
+        edgeSwipe(e, 0.35f, 0.74f, 0.6f, 0.73f)
+        assertEquals(listOf("switch1"), o.log)
+    }
+
+    @Test
+    fun swipeInFromLeftOrRightGoesBack() {
+        for ((from, to) in listOf(0.21f to 0.4f, 0.79f to 0.6f)) {
+            val o = Fake(); val e = engine(o)
+            edgeSwipe(e, from, 0.45f, to, 0.45f)
+            assertEquals("de $from", listOf("nav:BACK"), o.log)
+        }
+    }
+
+    @Test
+    fun swipeDownFromTopOpensNotificationsOrControlCenter() {
+        var o = Fake(); var e = engine(o)
+        edgeSwipe(e, 0.3f, 0.16f, 0.3f, 0.35f)
+        assertEquals(listOf("nav:NOTIFICATIONS"), o.log)
+        o = Fake(); e = engine(o)
+        edgeSwipe(e, 0.7f, 0.16f, 0.7f, 0.35f)
+        assertEquals(listOf("nav:QUICK_SETTINGS"), o.log)
+    }
+
+    @Test
+    fun tapOnEdgeWithoutSlidingIsANormalTap() {
+        val o = Fake(); val e = engine(o)
+        feed(e, 800, 0.21f, 0.16f)          // cantinho de cima à esquerda (ex.: seta de voltar de um app)
+        push(e, 0.21f, 0.16f)
+        assertEquals(listOf("tap"), o.log)
+    }
+
+    @Test
+    fun dragInTheMiddleIsStillADrag() {
+        val o = Fake(); val e = engine(o)
+        edgeSwipe(e, 0.5f, 0.45f, 0.5f, 0.3f)
+        assertEquals(listOf("dragStart", "dragMove", "dragEnd"), o.log)
     }
 }

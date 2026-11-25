@@ -29,7 +29,7 @@ if platform.system() == "Windows":
         except Exception:
             pass
 
-from engine import Config, Engine, Hud, pc_dock  # noqa: E402
+from engine import EDGE_HINTS, Config, Engine, Hud, pc_dock  # noqa: E402
 
 PORT = 47777
 BEACON_PORT = 47778
@@ -248,6 +248,9 @@ class PhoneReceiver(threading.Thread):
             out.auto_scroll_end()
         elif cmd == "step" and f:
             out.scroll_step(int(f[0]))
+        elif cmd == "switch" and f:
+            out.switch_app(int(f[0]))
+            self.app.flash("TROCAR JANELA")
         elif cmd == "nav" and args:
             out.nav(args[0])
             self.app.flash(args[0].upper())
@@ -347,11 +350,14 @@ class App:
         ttk.Label(help_, justify="left", wraplength=360, text=(
             "É como uma tela de toque no ar:\n"
             "☝️ APONTE COM O INDICADOR = o mouse fica na ponta do dedo\n"
-            "👉 EMPURRE O DEDO PARA FRENTE (como quem aperta a tela)\n"
-            "    • empurrar e voltar = clique\n"
-            "    • empurrar e segurar = clique direito\n"
-            "    • empurrar e mover = arrastar\n"
-            "Rolar, voltar, área de trabalho e janelas: botões na lateral direita.\n"
+            "👉 EMPURRE O DEDO PARA FRENTE = clique\n"
+            "    (segurar = clique direito · mover = arrastar)\n"
+            "BORDAS (empurre na borda e deslize):\n"
+            "    • de baixo para cima = área de trabalho (segure = janelas)\n"
+            "    • embaixo, de lado = trocar de janela\n"
+            "    • da esquerda para dentro = voltar\n"
+            "    • de cima para baixo = notificações / central de ações\n"
+            "Rolar: botões ▲ ▼ na direita (segure).\n"
             "Na prévia da câmera, o quadrado verde é a sua \"tela no ar\"."
         )).pack(anchor="w")
 
@@ -532,7 +538,7 @@ class App:
                 lab.configure(bg=CYAN if hot else CARD, fg=BG if hot else "white")
             self.dock.lift()
         # balão perto do mouse
-        label = h.label
+        label = h.label or (EDGE_HINTS.get(h.edge) if getattr(h, "edge", None) else None)
         if self.flash_text and time.monotonic() < self.flash_until:
             label = self.flash_text
         if self.paused:

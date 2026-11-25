@@ -120,6 +120,7 @@ class PcOutput:
                 "home": (Key.f11,),
                 "recents": (Key.ctrl, Key.up),
                 "notifications": (Key.cmd, Key.alt, "n"),
+                "quick_settings": (Key.cmd, Key.alt, "n"),
             }
         elif SYSTEM == "Windows":
             combos = {
@@ -127,6 +128,7 @@ class PcOutput:
                 "home": (Key.cmd, "d"),
                 "recents": (Key.cmd, Key.tab),
                 "notifications": (Key.cmd, "n"),
+                "quick_settings": (Key.cmd, "a"),
             }
         else:
             combos = {
@@ -134,10 +136,19 @@ class PcOutput:
                 "home": (Key.cmd, "d"),
                 "recents": (Key.cmd,),
                 "notifications": (Key.cmd, "v"),
+                "quick_settings": (Key.cmd, "v"),
             }
         keys = combos.get(name)
         if keys:
             self._combo(*keys)
+
+    def switch_app(self, direction):
+        # trocar de janela: Alt+Tab (no Mac, Cmd+Tab); para a esquerda, com Shift
+        main = Key.cmd if SYSTEM == "Darwin" else Key.alt
+        if direction < 0:
+            self._combo(main, Key.shift, Key.tab)
+        else:
+            self._combo(main, Key.tab)
 
     def release_all(self):
         if self.down:

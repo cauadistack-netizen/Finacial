@@ -309,12 +309,16 @@ class MainActivity : Activity() {
             text(
                 "É como uma tela de toque no ar:\n\n" +
                     "☝️ APONTE COM O INDICADOR = o cursor fica na ponta do dedo\n\n" +
-                    "👉 EMPURRE O DEDO PARA FRENTE (como quem aperta a tela)\n" +
-                    "     • empurrar e voltar = toque\n" +
-                    "     • empurrar e segurar = toque longo\n" +
-                    "     • empurrar e mover = arrastar / rolar a tela\n" +
+                    "👉 EMPURRE O DEDO PARA FRENTE = toque\n" +
+                    "     (empurrar e segurar = toque longo · empurrar e mover = arrastar/rolar)\n" +
                     "     O anel do cursor enche conforme você empurra.\n\n" +
-                    "Voltar, início, recentes e notificações: botões na lateral direita. Toque neles do mesmo jeito.\n" +
+                    "NAVEGAÇÃO IGUAL AO SEU CELULAR (empurre na borda e deslize):\n" +
+                    "     • de baixo para cima = início\n" +
+                    "     • de baixo para cima e segurar = apps recentes\n" +
+                    "     • embaixo, para o lado = trocar de app\n" +
+                    "     • da esquerda ou direita para dentro = voltar\n" +
+                    "     • de cima para baixo = notificações (esquerda) / central de controle (direita)\n" +
+                    "     A borda acende em verde quando o cursor chega nela.\n\n" +
                     "O quadrado verde no mini painel é a sua \"tela no ar\": mantenha o dedo dentro dele.\n\n" +
                     "Pausar: pela notificação ou pelo botão aqui. " +
                     "Dica: deixe o aparelho parado na sua frente, com o rosto bem iluminado.",

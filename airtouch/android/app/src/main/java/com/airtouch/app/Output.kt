@@ -10,7 +10,7 @@ import java.net.SocketTimeoutException
 import java.util.Locale
 import java.util.concurrent.Executors
 
-enum class Nav { BACK, HOME, RECENTS, NOTIFICATIONS }
+enum class Nav { BACK, HOME, RECENTS, NOTIFICATIONS, QUICK_SETTINGS }
 
 /**
  * Para onde vão as ações decididas pelo GestureEngine.
@@ -34,6 +34,9 @@ interface Output {
     /** Rolagem de um "passo". dir = -1 sobe, +1 desce. */
     fun scrollStep(dir: Int)
     fun nav(n: Nav)
+
+    /** Trocar de app (como deslizar na barrinha de baixo). dir = -1 esquerda, +1 direita. */
+    fun switchApp(dir: Int)
     fun close() {}
 }
 
@@ -60,6 +63,12 @@ class PhoneOutput : Output {
 
     override fun nav(n: Nav) {
         s?.nav(n)
+    }
+
+    // Igual ao seu dedo: desliza de lado na barrinha de navegação lá embaixo.
+    override fun switchApp(dir: Int) {
+        if (dir > 0) s?.swipe(0.25f, 0.993f, 0.75f, 0.993f, 220)
+        else s?.swipe(0.75f, 0.993f, 0.25f, 0.993f, 220)
     }
 }
 
@@ -102,6 +111,7 @@ class PcOutput(host: String, private val code: String) : Output {
     override fun scrollEnd(x: Float, y: Float) = send("send ${f(x)} ${f(y)}")
     override fun scrollStep(dir: Int) = send("step $dir")
     override fun nav(n: Nav) = send("nav ${n.name.lowercase(Locale.US)}")
+    override fun switchApp(dir: Int) = send("switch $dir")
     override fun close() {
         exec.execute { runCatching { socket.close() } }
         exec.shutdown()

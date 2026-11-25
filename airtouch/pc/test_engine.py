@@ -18,12 +18,13 @@ class Fake:
     def drag_end(self, x, y): self.log.append("dragEnd")
     def scroll_step(self, d): self.log.append(f"step{d}")
     def nav(self, n): self.log.append("nav:" + n)
+    def switch_app(self, d): self.log.append(f"switch{d}")
 
 
 def hand(tx, ty, scale=1.0, pinch=False):
     """Mão apontando; ponta do indicador em (tx, ty); scale > 1 = mais perto da câmera."""
     u = 0.1
-    wx, wy = tx + 0.3 * u, ty + 1.81 * u
+    wx, wy = tx + 0.3 * u, ty - 0.12 + 1.81 * u  # testes escritos para a "tela no ar" em y=0.45 (agora 0.33)
     p = [(0.0, 0.0)] * 21
     def s(i, x, y): p[i] = (0.5 + (wx + x * u - 0.5) * scale, 0.5 + (wy + (y - 0.8) * u - 0.5) * scale)
     s(0, 0, 0.8)
@@ -104,7 +105,33 @@ class T(unittest.TestCase):
         self.assertEqual(o.log, [])
         self.feed(e, 200, pinch=True); self.feed(e, 400)
         self.assertEqual(o.log, ["tap"])
-        self.assertEqual(len(pc_dock()), 5)
+        self.assertEqual(len(pc_dock()), 2)
+
+    def edge_swipe(self, e, fx, fy, tx, ty, hold=0):
+        self.feed(e, 600, fx, fy)
+        self.feed(e, 150, fx, fy, scale=1.0, to_scale=1.2)
+        self.feed(e, 100, fx, fy, scale=1.2)
+        self.feed(e, 250, fx, fy, to_x=tx, to_y=ty, scale=1.2)
+        if hold:
+            self.feed(e, hold, tx, ty, scale=1.2)
+        self.feed(e, 150, tx, ty, scale=1.2, to_scale=1.0)
+        self.feed(e, 300, tx, ty)
+
+    def test_edges(self):
+        cases = [((0.5, 0.74, 0.5, 0.55, 0), ["nav:home"]),
+                 ((0.5, 0.74, 0.5, 0.55, 700), ["nav:recents"]),
+                 ((0.35, 0.74, 0.6, 0.73, 0), ["switch1"]),
+                 ((0.21, 0.45, 0.4, 0.45, 0), ["nav:back"]),
+                 ((0.3, 0.16, 0.3, 0.35, 0), ["nav:notifications"]),
+                 ((0.7, 0.16, 0.7, 0.35, 0), ["nav:quick_settings"]),
+                 ((0.5, 0.45, 0.5, 0.3, 0), ["dragStart", "dragMove", "dragEnd"])]
+        for (fx, fy, tx, ty, hold), want in cases:
+            o = Fake(); e = self.eng(o)
+            self.edge_swipe(e, fx, fy, tx, ty, hold)
+            self.assertEqual(o.log, want, (fx, fy, tx, ty, hold))
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 800, 0.21, 0.16); self.push(e, 0.21, 0.16)
+        self.assertEqual(o.log, ["tap"])
 
     def test_noise(self):
         rnd = random.Random(7)

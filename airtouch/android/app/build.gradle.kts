@@ -11,8 +11,8 @@ android {
         applicationId = "com.airtouch.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "5.0"
+        versionCode = 9
+        versionName = "6.0"
     }
 
     buildFeatures { buildConfig = true }

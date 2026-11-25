@@ -94,6 +94,29 @@ class HudView(ctx: Context) : View(ctx) {
             canvas.drawText(s.status, width / 2f, top + h / 2 + 4.5f * dp, paint)
         }
 
+        // ---- borda acesa: dali dá para deslizar (início, voltar, notificações...)
+        if (s.edge != Edge.NONE) {
+            val th = 6 * dp
+            val w = width.toFloat()
+            val h = height.toFloat()
+            when (s.edge) {
+                Edge.BOTTOM -> rect.set(w * 0.25f, h - th - 4 * dp, w * 0.75f, h - 4 * dp)
+                Edge.LEFT -> rect.set(2 * dp, h * 0.3f, 2 * dp + th, h * 0.7f)
+                Edge.RIGHT -> rect.set(w - th - 2 * dp, h * 0.3f, w - 2 * dp, h * 0.7f)
+                Edge.TOP -> rect.set(w * 0.25f, 4 * dp, w * 0.75f, 4 * dp + th)
+                Edge.NONE -> {}
+            }
+            paint.style = Paint.Style.FILL
+            for (k in 3 downTo 1) {
+                color(lime, 40 * (4 - k))
+                val g = k * 4 * dp
+                canvas.drawRoundRect(rect.left - g, rect.top - g, rect.right + g, rect.bottom + g, th + g, th + g, paint)
+            }
+            color(lime, 255)
+            canvas.drawRoundRect(rect, th, th, paint)
+            animate = true
+        }
+
         // ---- barra lateral (voltar, início, recentes, notificações)
         if (s.dock.isNotEmpty() && s.status.isNotEmpty()) {
             val first = s.dock.first()

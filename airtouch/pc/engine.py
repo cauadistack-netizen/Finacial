@@ -8,7 +8,12 @@ O "cérebro" dos gestos do AirTouch PC. Mesma lógica do app Android (GestureEng
         empurrar e segurar  → clique direito
         empurrar e mover    → arrastar
     (opcional: em vez de empurrar, juntar polegar e indicador)
-Rolar, voltar, área de trabalho e janelas: botões na lateral direita da tela.
+Navegação pelas bordas (igual ao celular com gestos): empurre o dedo NA BORDA e deslize:
+    de baixo para cima → área de trabalho (subir e segurar → todas as janelas)
+    na borda de baixo, de lado → trocar de janela (Alt+Tab)
+    da esquerda para dentro → voltar
+    de cima para baixo → notificações (esquerda) / central de ações (direita)
+Rolar: botões ▲ ▼ na lateral direita (segure).
 """
 import math
 import threading
@@ -62,21 +67,26 @@ def pc_dock():
     return _stack(0.962, 0.998, 0.075, [
         ("scroll_up", "▲", "ROLAR ↑"),
         ("scroll_down", "▼", "ROLAR ↓"),
-        ("back", "◀", "VOLTAR"),
-        ("home", "⌂", "ÁREA DE TRABALHO"),
-        ("recents", "▢", "JANELAS"),
     ])
 
 
+EDGE_LABELS = {"home": "ÁREA DE TRABALHO", "recents": "TODAS AS JANELAS", "back": "← VOLTAR",
+               "switch_left": "◀ TROCAR JANELA", "switch_right": "TROCAR JANELA ▶",
+               "notifications": "NOTIFICAÇÕES", "quick_settings": "CENTRAL DE AÇÕES"}
+EDGE_HINTS = {"bottom": "↑ SUBA = ÁREA DE TRABALHO", "left": "DESLIZE PARA DENTRO = VOLTAR",
+              "right": "DESLIZE PARA DENTRO = VOLTAR", "top": "↓ DESÇA"}
+
+
 class Config:
-    def __init__(self, reach=1.0, pinch_mode=False, screen_hw=9 / 16, dock=None):
+    def __init__(self, reach=1.0, pinch_mode=False, screen_hw=9 / 16, dock=None, right_edge_back=False):
         self.reach, self.pinch_mode, self.screen_hw = reach, pinch_mode, screen_hw
+        self.right_edge_back = right_edge_back  # no PC a borda direita tem os botões de rolar
         self.dock = pc_dock() if dock is None else dock
 
 
 class Hud:
-    def __init__(self, visible=False, x=0.5, y=0.5, progress=0.0, label=None, status="", hand=None, hover=None):
-        self.visible, self.x, self.y = visible, x, y
+    def __init__(self, visible=False, x=0.5, y=0.5, progress=0.0, label=None, status="", hand=None, hover=None, edge=None):
+        self.visible, self.x, self.y, self.edge = visible, x, y, edge
         self.progress, self.label, self.status, self.hand, self.hover = progress, label, status, hand, hover
 
 
@@ -100,6 +110,11 @@ class Engine:
         self.dock_hit = None
         self.last_repeat = 0
         self.frozen_until = 0
+        self.edge = None
+        self.edge_active = False
+        self.edge_action = None
+        self.edge_moved_at = 0
+        self.edge_last = (0, 0)
         self.flash_label, self.flash_until = None, 0
 
     def shutdown(self):
@@ -121,12 +136,31 @@ class Engine:
 
     def box(self):
         """Área da câmera que vira a tela inteira (a "tela no ar")."""
+        # mais para cima na câmera: com o dedo na borda de baixo, a mão inteira continua aparecendo
         w = min(max(0.6 / self.cfg.reach, 0.25), 0.95)
-        return (0.5 - w / 2, 0.45 - w / 2, 0.5 + w / 2, 0.45 + w / 2)
+        cy = max(0.33, w / 2 + 0.02)
+        return (0.5 - w / 2, cy - w / 2, 0.5 + w / 2, cy + w / 2)
+
+    def edge_at(self, x, y):
+        if y > 0.90:
+            return "bottom"
+        if x < 0.08:
+            return "left"
+        if x > 0.92 and self.cfg.right_edge_back:
+            return "right"
+        if y < 0.06:
+            return "top"
+        return None
 
     def _hud(self, visible, progress=0.0, label=None, hand=None, status=""):
-        self.hud(Hud(visible, self.cur[0], self.cur[1], progress, label, status, hand,
-                     self._dock_at(*self.cur) if visible else None))
+        hover = self._dock_at(*self.cur) if visible else None
+        if not visible:
+            edge = None
+        elif self.touching:
+            edge = self.edge if self.edge_active else None
+        else:
+            edge = None if hover else self.edge_at(*self.cur)
+        self.hud(Hud(visible, self.cur[0], self.cur[1], progress, label, status, hand, hover, edge))
 
     def _frame(self, p, aspect, now):
         dt = 0.033 if self.last_t == 0 else min(max((now - self.last_t) / 1000, 0.001), 0.2)
@@ -199,6 +233,8 @@ class Engine:
             self.dragging = self.long_fired = False
             self.dock_hit = self._dock_at(*self.anchor)
             self.last_repeat = 0
+            self.edge = None if self.dock_hit else self.edge_at(*self.anchor)
+            self.edge_active, self.edge_action = False, None
         elif not want and self.touching:
             self._end_touch(cancel=False)
 
@@ -210,10 +246,21 @@ class Engine:
                     self.last_repeat = now
                     self.out.scroll_step(-1 if dk.action == "scroll_up" else 1)
                 self.cur = list(self.anchor)
+            elif self.edge_active:
+                self._update_edge(now)
+                label = EDGE_LABELS.get(self.edge_action) or EDGE_HINTS.get(self.edge)
+                if self.edge_action == "home":
+                    progress = min((now - self.edge_moved_at) / 450, 1.0)
             elif not self.dragging and not self.long_fired:
                 if self._dist(self.cur[0] - self.anchor[0], self.cur[1] - self.anchor[1]) > 0.04:
-                    self.dragging = True
-                    self.out.drag_start(*self.anchor)
+                    if self.edge:  # começou na borda e deslizou: gesto de navegação
+                        self.edge_active = True
+                        self.edge_moved_at, self.edge_last = now, tuple(self.cur)
+                        self._update_edge(now)
+                        label = EDGE_LABELS.get(self.edge_action) or EDGE_HINTS.get(self.edge)
+                    else:
+                        self.dragging = True
+                        self.out.drag_start(*self.anchor)
                 else:
                     progress = min((now - self.touch_start) / 700, 1.0)
                     if progress >= 1:
@@ -230,6 +277,24 @@ class Engine:
             label = self.flash_label
         self._hud(True, progress, label, p, "● TOCANDO" if self.touching else "● APONTANDO")
 
+    def _update_edge(self, now):
+        if math.hypot(self.cur[0] - self.edge_last[0], (self.cur[1] - self.edge_last[1]) * self.cfg.screen_hw) > 0.012:
+            self.edge_moved_at, self.edge_last = now, tuple(self.cur)
+        dx, dy = self.cur[0] - self.anchor[0], self.cur[1] - self.anchor[1]
+        a = None
+        if self.edge == "bottom":
+            if abs(dx) > 0.15 and abs(dx) > -dy * self.cfg.screen_hw:
+                a = "switch_right" if dx > 0 else "switch_left"
+            elif -dy > 0.10:
+                a = "recents" if now - self.edge_moved_at > 450 else "home"
+        elif self.edge == "left":
+            a = "back" if dx > 0.12 else None
+        elif self.edge == "right":
+            a = "back" if -dx > 0.12 else None
+        elif self.edge == "top" and dy > 0.08:
+            a = "notifications" if self.anchor[0] < 0.5 else "quick_settings"
+        self.edge_action = a
+
     def _end_touch(self, cancel):
         if not self.touching:
             return
@@ -238,6 +303,14 @@ class Engine:
             self.out.drag_end(*self.cur)
         elif cancel or self.long_fired:
             pass
+        elif self.edge_active:
+            a = self.edge_action
+            if a in ("switch_left", "switch_right"):
+                self.out.switch_app(-1 if a == "switch_left" else 1)
+            elif a:
+                self.out.nav(a)
+            if a:
+                self._flash(EDGE_LABELS[a])
         elif dk:
             if dk.action in ("scroll_up", "scroll_down"):
                 if self.last_repeat == 0:
@@ -251,3 +324,4 @@ class Engine:
         self.touching = self.dragging = self.long_fired = False
         self.dock_hit = None
         self.over_n = 0
+        self.edge, self.edge_active, self.edge_action = None, False, None

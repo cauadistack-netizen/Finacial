@@ -1,4 +1,4 @@
-# AirTouch 5.0
+# AirTouch 6.0
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -21,14 +21,18 @@ Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com
 - O quadrado verde (no mini painel do celular e na prévia do PC) é a sua "tela no ar": mantenha o dedo dentro dele. O ajuste **Alcance** muda o tamanho do quadrado.
 - Se preferir, nos ajustes dá para tocar **juntando polegar e indicador**, em vez de empurrar.
 
-**Botões na lateral direita da tela:** leve o cursor até o botão e faça a pinça.
+**Navegação igual à do seu celular (gestos do HyperOS):** empurre o dedo **na borda** e deslize. A borda acende em verde quando o cursor chega nela.
 
-| Celular | PC |
-|---|---|
-| ◀ Voltar | ▲ ▼ Rolar (segure a pinça) |
-| ● Início | ◀ Voltar |
-| ▢ Recentes | ⌂ Área de trabalho |
-| ▼ Notificações | ▢ Janelas |
+| No ar | Celular | PC |
+|---|---|---|
+| De baixo para cima | Início | Área de trabalho |
+| De baixo para cima e segurar | Apps recentes | Todas as janelas |
+| Na borda de baixo, para o lado | Trocar de app | Trocar de janela (Alt+Tab) |
+| Da esquerda (ou direita) para dentro | Voltar | Voltar (só pela esquerda) |
+| De cima para baixo, lado esquerdo | Notificações | Notificações |
+| De cima para baixo, lado direito | Central de controle | Central de ações |
+
+Tocar numa borda **sem deslizar** é um toque normal (serve para botões perto da borda). No PC, para rolar, use os botões ▲ ▼ na direita (segure).
 
 ## Celular
 
@@ -58,6 +62,12 @@ No Mac, permita o programa do Terminal/Python em *Ajustes > Privacidade > Acessi
 Pausar a qualquer momento: **Ctrl + Alt + P**.
 
 Dica: deixe a câmera parada, com a mão bem iluminada, a uns 30 a 60 cm.
+
+## O que mudou na 6.0
+
+- A navegação é igual à do celular com gestos: deslizar a partir das bordas (início, recentes, trocar de app, voltar, notificações e central de controle). Os botões da lateral saíram do celular.
+- A "tela no ar" subiu na câmera: com o dedo na borda de baixo, a mão inteira continua visível para a IA.
+- Testado com uma foto real de mão passando pela IA: os 6 gestos de borda e o arrastar funcionaram.
 
 ## O que mudou na 5.0
 

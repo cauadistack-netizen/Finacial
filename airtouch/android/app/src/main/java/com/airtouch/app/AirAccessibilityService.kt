@@ -123,6 +123,7 @@ class AirAccessibilityService : AccessibilityService() {
                 Nav.HOME -> GLOBAL_ACTION_HOME
                 Nav.RECENTS -> GLOBAL_ACTION_RECENTS
                 Nav.NOTIFICATIONS -> GLOBAL_ACTION_NOTIFICATIONS
+                Nav.QUICK_SETTINGS -> GLOBAL_ACTION_QUICK_SETTINGS
             }
         )
     }
