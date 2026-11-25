@@ -174,7 +174,6 @@ class HudView(ctx: Context) : View(ctx) {
                 color(white, 255)
                 canvas.drawText(label, w / 2f, h / 2f + 2 * dp, paint)
             }
-            animate = true
             if (animate) postInvalidateOnAnimation()
             return
         }
@@ -185,7 +184,6 @@ class HudView(ctx: Context) : View(ctx) {
             paint.style = Paint.Style.FILL
             color(cyan, 18)
             canvas.drawRect(0f, sy, w, sy + 2 * dp, paint)
-            animate = true
         }
 
         // ---- borda acesa: dali dá para deslizar

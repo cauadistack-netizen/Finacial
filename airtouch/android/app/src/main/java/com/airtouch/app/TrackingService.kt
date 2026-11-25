@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Matrix
@@ -13,6 +15,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.util.Size
@@ -85,10 +88,37 @@ class TrackingService : LifecycleService() {
     // Antes todo quadro era convertido e enfileirado, o que deixava tudo travado.
     @Volatile private var handBusySince = 0L
 
+    // Bateria: sem mão na frente da câmera por 3 s, a IA olha só ~4 vezes por segundo.
+    // Tela apagada ou pausado: a câmera desliga de vez.
+    @Volatile private var lastHandAt = 0L
+    @Volatile private var lastRunAt = 0L
+    private var cameraOn = false
+    private val screenRx = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) = updateCamera()
+    }
+
     override fun onCreate() {
         super.onCreate()
         executor = Executors.newSingleThreadExecutor()
         display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        registerReceiver(screenRx, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON)
+        })
+    }
+
+    /** Liga a câmera só quando serve para algo (tela acesa e não pausado). */
+    private fun updateCamera() {
+        if (!started || hand == null) return
+        val interactive = getSystemService(PowerManager::class.java).isInteractive
+        val want = interactive && !paused
+        if (want && !cameraOn) {
+            lastHandAt = SystemClock.uptimeMillis()
+            bindCamera()
+        } else if (!want && cameraOn) {
+            cameraOn = false
+            runCatching { provider?.unbindAll() }
+            engine?.onHands(emptyList(), aspect, SystemClock.uptimeMillis())  // mostra "pausado" / solta toques
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -102,6 +132,7 @@ class TrackingService : LifecycleService() {
                 paused = !paused
                 engine?.paused = paused
                 goForeground()
+                updateCamera()
                 return START_NOT_STICKY
             }
             ACTION_SETTINGS -> {
@@ -247,6 +278,7 @@ class TrackingService : LifecycleService() {
                 analysis = a
                 p.unbindAll()
                 p.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, a)
+                cameraOn = true
             } catch (e: Exception) {
                 Log.e(TAG, "Câmera", e)
                 Toast.makeText(this, "Erro na câmera: ${e.message}", Toast.LENGTH_LONG).show()
@@ -266,6 +298,8 @@ class TrackingService : LifecycleService() {
             val t = SystemClock.uptimeMillis()
             if (handBusySince != 0L && t - handBusySince > 1000) handBusySince = 0L
             if (hand == null || handBusySince != 0L) return
+            if (t - lastHandAt > 3000 && t - lastRunAt < 250) return  // ninguém na frente: economiza
+            lastRunAt = t
 
             val src = image.toBitmap()
             val m = Matrix()
@@ -293,6 +327,7 @@ class TrackingService : LifecycleService() {
     private fun onHandResult(res: HandLandmarkerResult) {
         val e = engine ?: return
         val now = SystemClock.uptimeMillis()
+        if (res.landmarks().isNotEmpty()) lastHandAt = now
         val hands = res.landmarks().filter { it.size >= 21 }.map { lm ->
             FloatArray(42).also { a ->
                 for (i in 0 until 21) {
@@ -317,6 +352,7 @@ class TrackingService : LifecycleService() {
     override fun onDestroy() {
         running = false
         paused = false
+        runCatching { unregisterReceiver(screenRx) }
         runCatching { provider?.unbindAll() }
         runCatching { executor.shutdownNow() }
         runCatching { hand?.close() }

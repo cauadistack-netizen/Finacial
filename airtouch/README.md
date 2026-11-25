@@ -1,4 +1,4 @@
-# AirTouch 11.2
+# AirTouch 11.3
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -90,6 +90,13 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 11.3
+
+- **Gasta bem menos bateria:**
+  - sem mão na frente da câmera por 3 s, a IA passa a olhar só ~4 vezes por segundo (antes era o tempo todo). Quando a mão aparece, volta ao normal em menos de 0,3 s;
+  - com a **tela apagada** ou **pausado**, a câmera desliga de vez e liga sozinha quando você volta;
+  - o desenho na tela não fica mais se redesenhando sem parar (antes era 90 a 120 vezes por segundo, mesmo sem nada mudar).
 
 ## O que mudou na 11.2
 
