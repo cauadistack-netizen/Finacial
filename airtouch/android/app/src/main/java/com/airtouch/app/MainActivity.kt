@@ -267,6 +267,14 @@ class MainActivity : Activity() {
             }
         }
         c4.addView(dwell)
+        c4.addView(Switch(this).apply {
+            text = "Olhos: rolar olhando para o topo ou o fim da tela"
+            setTextColor(Color.WHITE)
+            isChecked = Prefs.edgeScroll(this@MainActivity)
+            setOnCheckedChangeListener { _: CompoundButton, v: Boolean ->
+                Prefs.setEdgeScroll(this@MainActivity, v); TrackingService.settingsChanged(this@MainActivity)
+            }
+        }.also { margin(it, 0, 8, 0, 0) })
         val gpu = Switch(this).apply {
             text = "Modo rápido (usa a placa de vídeo; desligue se o app fechar sozinho)"
             setTextColor(Color.WHITE)
@@ -307,10 +315,10 @@ class MainActivity : Activity() {
                     "• Três dedos parado: apps recentes (no PC: janelas)\n" +
                     "• Indicador e mindinho (chifrinho) parado: notificações\n\n" +
                     "OLHOS\n" +
-                    "• Ao ligar, siga a bolinha com o olhar (5 pontos): é a calibração\n" +
-                    "• O olhar mexe o cursor\n" +
+                    "• Ao ligar, aponte o rosto e olhe para a bolinha (5 pontos): é a calibração\n" +
+                    "• Virar levemente o rosto e o olhar mexem o cursor\n" +
                     "• Fechar os dois olhos por meio segundo e abrir: toque / clique\n" +
-                    "• Olhar no topo ou no fim da tela: rolar\n\n" +
+                    "• (opcional) Olhar no topo ou no fim da tela: rolar\n\n" +
                     "Pausar: pela notificação ou pelo botão aqui. " +
                     "Dica: deixe o aparelho parado na sua frente, com o rosto bem iluminado.",
                 13f, Color.WHITE

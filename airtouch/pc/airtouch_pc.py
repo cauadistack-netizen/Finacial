@@ -122,6 +122,7 @@ class CameraWorker(threading.Thread):
             raise RuntimeError("Não consegui abrir a webcam. Feche outros programas que usam a câmera.")
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # sem fila de quadros velhos (era um atraso grande)
         self.app.events.put(("status", "Ligado! Mostre a mão para a webcam."))
 
         engine = self.app.engine
@@ -342,6 +343,9 @@ class App:
         self.dwell = tk.BooleanVar(value=False)
         ttk.Checkbutton(card, text="Olhos: clicar olhando parado num ponto", variable=self.dwell,
                         command=self._apply).pack(anchor="w", pady=(6, 0))
+        self.edge = tk.BooleanVar(value=False)
+        ttk.Checkbutton(card, text="Olhos: rolar olhando para o topo ou o fim da tela", variable=self.edge,
+                        command=self._apply).pack(anchor="w")
         ttk.Label(card, text="Alcance da mão (maior = mexe menos a mão)").pack(anchor="w", pady=(8, 0))
         self.hand_gain = tk.DoubleVar(value=1.0)
         ttk.Scale(card, from_=0.6, to=2.0, variable=self.hand_gain, command=lambda _: self._apply()).pack(fill="x")
@@ -389,7 +393,7 @@ class App:
             "• V com dois dedos parado: área de trabalho\n"
             "• Três dedos parado: janelas abertas\n"
             "• Chifrinho (indicador + mindinho): notificações\n"
-            "• Olhos: siga a bolinha na calibração; feche os olhos meio segundo = clique"
+            "• Olhos: aponte o rosto e olhe para a bolinha na calibração;\n   virar o rosto/olhar mexe o mouse; fechar os olhos meio segundo = clique"
         )).pack(anchor="w")
 
     def _build_overlays(self):
@@ -428,6 +432,7 @@ class App:
         self.cfg.hand_gain = float(self.hand_gain.get())
         self.cfg.eye_gain = float(self.eye_gain.get())
         self.cfg.dwell = bool(self.dwell.get())
+        self.cfg.edge_scroll = bool(self.edge.get())
 
     # ------------------------------------------------------------ ações
     def _running(self, on):
@@ -552,7 +557,7 @@ class App:
             c.create_oval(x - 6, y - 6, x + 6, y + 6, fill="white", outline="")
             c.create_text(self.sw / 2, self.sh / 2 + 120, text="OLHE PARA A BOLINHA", fill="white",
                           font=("Segoe UI", 22, "bold"))
-            c.create_text(self.sw / 2, self.sh / 2 + 155, text="fique parado e acompanhe com o olhar", fill=DIM,
+            c.create_text(self.sw / 2, self.sh / 2 + 155, text="aponte o rosto e olhe para ela", fill=DIM,
                           font=("Segoe UI", 13))
             bw = 300
             c.create_rectangle(self.sw / 2 - bw / 2, self.sh / 2 + 180, self.sw / 2 + bw / 2, self.sh / 2 + 186, fill="#223", outline="")

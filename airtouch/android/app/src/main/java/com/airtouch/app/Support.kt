@@ -49,6 +49,9 @@ object Prefs {
     fun dwell(c: Context): Boolean = sp(c).getBoolean("dwell2", false)
     fun setDwell(c: Context, v: Boolean) = sp(c).edit().putBoolean("dwell2", v).apply()
 
+    fun edgeScroll(c: Context): Boolean = sp(c).getBoolean("edge", false)
+    fun setEdgeScroll(c: Context, v: Boolean) = sp(c).edit().putBoolean("edge", v).apply()
+
     fun eyeGain(c: Context): Float = sp(c).getFloat("sens", 1.0f)
     fun setEyeGain(c: Context, v: Float) = sp(c).edit().putFloat("sens", v).apply()
 

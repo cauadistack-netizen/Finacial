@@ -153,6 +153,7 @@ class GestureEngineTest {
         set(159, 0.43f, 0.45f); set(145, 0.43f, 0.47f)
         set(362, 0.54f, 0.46f); set(263, 0.60f, 0.46f); set(473, 0.54f + 0.06f * h, 0.45f + 0.02f * v)
         set(386, 0.57f, 0.45f); set(374, 0.57f, 0.47f)
+        set(234, 0.35f, 0.5f); set(454, 0.65f, 0.5f); set(10, 0.5f, 0.35f); set(152, 0.5f, 0.75f)
         set(1, 0.5f, 0.55f)
         return p
     }
@@ -209,5 +210,28 @@ class GestureEngineTest {
         calibrate(e)
         repeat(5) { e.onFace(face(0.5f, 0.5f), 0f, 0f, t); t += 33 }
         assertEquals(listOf("on", "off", "on", "off"), cals)
+    }
+
+    @Test
+    fun cursorStuckAtBottomRecentersByItself() {
+        val o = Fake(true)
+        val e = GestureEngine(o, EngineConfig(mode = Mode.EYES)) {}
+        calibrate(e)
+        // a pessoa mudou de posição: agora o olhar "normal" cairia bem abaixo da tela
+        repeat(30) { e.onFace(face(0.5f, 1.6f), 0f, 0f, t); t += 33 }
+        assertTrue("y=${o.lastMove[1]}", o.lastMove[1] > 0.99f)
+        repeat(300) { e.onFace(face(0.5f, 1.6f), 0f, 0f, t); t += 33 }
+        // olhando só um pouco para cima, o cursor já sai do fundo (antes ficava preso)
+        repeat(60) { e.onFace(face(0.5f, 1.3f), 0f, 0f, t); t += 33 }
+        assertTrue("y=${o.lastMove[1]}", o.lastMove[1] < 0.85f)
+    }
+
+    @Test
+    fun edgeScrollOffByDefault() {
+        val o = Fake(true)
+        val e = GestureEngine(o, EngineConfig(mode = Mode.EYES)) {}
+        calibrate(e)
+        repeat(90) { e.onFace(face(0.5f, 0.99f), 0f, 0f, t); t += 33 }
+        assertTrue(o.log.toString(), o.log.none { it.startsWith("step") })
     }
 }

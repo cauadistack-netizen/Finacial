@@ -100,7 +100,8 @@ class T(unittest.TestCase):
             h, v = 0.3 + 0.4 * tx, 0.35 + 0.3 * ty
             pts = {33: (0.40, 0.46), 133: (0.46, 0.46), 468: (0.40 + 0.06 * h, 0.45 + 0.02 * v),
                    159: (0.43, 0.45), 145: (0.43, 0.47), 362: (0.54, 0.46), 263: (0.60, 0.46),
-                   473: (0.54 + 0.06 * h, 0.45 + 0.02 * v), 386: (0.57, 0.45), 374: (0.57, 0.47), 1: (0.5, 0.55)}
+                   473: (0.54 + 0.06 * h, 0.45 + 0.02 * v), 386: (0.57, 0.45), 374: (0.57, 0.47), 1: (0.5, 0.55),
+                   234: (0.35, 0.5), 454: (0.65, 0.5), 10: (0.5, 0.35), 152: (0.5, 0.75)}
             for i, xy in pts.items():
                 p[i] = xy
             return p
@@ -113,6 +114,13 @@ class T(unittest.TestCase):
         for _ in range(60):
             e.on_face(face(0.8, 0.3), 0, 0, self.t); self.t += 33
         self.assertLess(math.hypot(o.last[0] - 0.8, o.last[1] - 0.3), 0.07)
+        # preso embaixo: recentraliza e um olhar um pouco para cima já tira do fundo
+        for _ in range(330):
+            e.on_face(face(0.5, 1.6), 0, 0, self.t); self.t += 33
+        for _ in range(60):
+            e.on_face(face(0.5, 1.3), 0, 0, self.t); self.t += 33
+        self.assertLess(o.last[1], 0.85)
+        self.assertFalse(any(x.startswith("step") for x in o.log))
         # recalibrar funciona de novo
         e.recalibrate()
         e.on_face(face(0.5, 0.5), 0, 0, self.t); self.t += 33

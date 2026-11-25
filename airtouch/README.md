@@ -1,4 +1,4 @@
-# AirTouch 2.0
+# AirTouch 2.1
 
 Controle o **celular** ou o **computador** inteiro com as mãos e os olhos, pela câmera.
 
@@ -50,12 +50,17 @@ Pausar a qualquer momento: **Ctrl + Alt + P**.
 | Indicador + mindinho, parado | notificações | notificações |
 
 **Olhos**
-- Ao ligar (ou em **Recalibrar olhos**), siga a bolinha pelos 5 pontos.
-- O olhar mexe o cursor. Feche os dois olhos por meio segundo e abra: toque/clique.
-- Olhar no topo ou no fim da tela: rola.
-- Opcional: clicar olhando parado num ponto.
+- Ao ligar (ou em **Recalibrar olhos**), **aponte o rosto e olhe** para a bolinha nos 5 pontos.
+- Virar levemente o rosto e o olhar mexem o cursor. Feche os dois olhos por meio segundo e abra: toque/clique.
+- Opcional (nos ajustes): rolar olhando para o topo ou o fim da tela, e clicar olhando parado num ponto.
 
 Dica: deixe a câmera parada na sua frente, com o rosto e a mão bem iluminados. A mão é bem mais precisa que os olhos.
+
+## O que mudou na 2.1
+
+- O cursor dos olhos não fica mais preso no fim da tela. Ele usa a direção do rosto junto com os olhos e se recentraliza sozinho se você mudar de posição.
+- A rolagem olhando para a borda agora vem desligada (antes rolava sem parar quando o cursor ficava preso embaixo).
+- O cursor está bem mais liso: a IA não fica mais entupida de quadros, a imagem é menor, e o cursor desliza entre uma leitura e outra (no celular e no PC). A webcam do PC também não acumula mais quadros atrasados.
 
 ## O que mudou na 2.0
 

@@ -14,6 +14,7 @@ class EngineConfig(
     @Volatile var handGain: Float = 1f,
     @Volatile var eyeGain: Float = 1f,
     @Volatile var dwell: Boolean = false,
+    @Volatile var edgeScroll: Boolean = false,
     @Volatile var screenHW: Float = 2f
 )
 
@@ -37,10 +38,10 @@ class GestureEngine(
     // ------------------------------------------------------------------ cursor
     private var curX = 0.5f
     private var curY = 0.5f
-    private val hxF = OneEuro(1.0f, 9f)
-    private val hyF = OneEuro(1.0f, 9f)
-    private val gxF = OneEuro(0.35f, 1.5f)
-    private val gyF = OneEuro(0.35f, 1.5f)
+    private val hxF = OneEuro(1.6f, 8f)
+    private val hyF = OneEuro(1.6f, 8f)
+    private val gxF = OneEuro(0.6f, 2.5f)
+    private val gyF = OneEuro(0.6f, 2.5f)
     private val hist = ArrayList<FloatArray>() // t, x, y (só da mão)
 
     // ------------------------------------------------------------------ mão
@@ -348,10 +349,20 @@ class GestureEngine(
         }
         fun vr(iris: Int, t: Int, b: Int) = (py(iris) - py(t)) / max(py(b) - py(t), 1e-4f)
 
+        // Olho na horizontal: íris entre os cantos do olho.
         val h = (hr(468, 33, 133) + hr(473, 362, 263)) / 2f
-        val v = (vr(468, 159, 145) + vr(473, 386, 374)) / 2f
-        val nx = px(1)
-        val ny = py(1)
+        // Olho na vertical: íris em relação à linha dos cantos do olho.
+        // (Antes usava as pálpebras: quando o olho fechava um pouco o número explodia
+        //  e o cursor ficava preso no fim da tela.)
+        fun vc(iris: Int, c1: Int, c2: Int) =
+            (py(iris) - (py(c1) + py(c2)) / 2f) / max(abs(px(c2) - px(c1)), 1e-4f)
+        val v = (vc(468, 33, 133) + vc(473, 362, 263)) / 2f
+        // Para onde o rosto aponta: o nariz em relação ao contorno do rosto.
+        // Não muda se você só afastar/aproximar ou mudar o celular de lugar.
+        val fw = max(abs(px(454) - px(234)), 1e-4f)
+        val fh = max(abs(py(152) - py(10)), 1e-4f)
+        val nx = (px(1) - (px(234) + px(454)) / 2f) / fw
+        val ny = (py(1) - (py(10) + py(152)) / 2f) / fh
         val closed = (blinkL + blinkR) / 2f
 
         // ---- calibração: olhe para 5 pontos
@@ -421,6 +432,13 @@ class GestureEngine(
         var gy = if (my != null) my[0] + my[1] * v + my[2] * ny else 0.5f
         gx = 0.5f + (gx - 0.5f) * cfg.eyeGain
         gy = 0.5f + (gy - 0.5f) * cfg.eyeGain
+        // Se o cursor fica "empurrado" para fora da tela, recentraliza aos poucos
+        // (você mudou de posição desde a calibração).
+        if (mx != null && my != null) {
+            val k = 0.03f / max(cfg.eyeGain, 0.1f)
+            if (gx > 1.02f) mx[0] -= (gx - 1.02f) * k else if (gx < -0.02f) mx[0] -= (gx + 0.02f) * k
+            if (gy > 1.02f) my[0] -= (gy - 1.02f) * k else if (gy < -0.02f) my[0] -= (gy + 0.02f) * k
+        }
         curX = gxF.filter(gx, now).coerceIn(0f, 1f)
         curY = gyF.filter(gy, now).coerceIn(0f, 1f)
         gazeHist.add(floatArrayOf(now.toFloat(), curX, curY))
@@ -447,7 +465,7 @@ class GestureEngine(
         }
 
         // ---- olhar no topo ou no rodapé rola a tela
-        val edge = when {
+        val edge = if (!cfg.edgeScroll) 0 else when {
             curY < 0.06f -> -1
             curY > 0.94f -> 1
             else -> 0
@@ -492,8 +510,8 @@ class GestureEngine(
         val v0 = if (s.isEmpty()) 0.5f else s.map { it[3] }.average().toFloat()
         val nx0 = if (s.isEmpty()) 0.5f else s.map { it[4] }.average().toFloat()
         val ny0 = if (s.isEmpty()) 0.5f else s.map { it[5] }.average().toFloat()
-        modelX = floatArrayOf(0.5f - 5f * h0 - 6f * nx0, 5f, 6f)
-        modelY = floatArrayOf(0.5f - 4f * v0 - 6f * ny0, 4f, 6f)
+        modelX = floatArrayOf(0.5f - 2f * h0 - 4f * nx0, 2f, 4f)
+        modelY = floatArrayOf(0.5f - 3f * v0 - 5f * ny0, 3f, 5f)
     }
 
     /** rows = (f1, f2, alvo). Resolve [1 f1 f2] * w = alvo com um pouco de regularização. */

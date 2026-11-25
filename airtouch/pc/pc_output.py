@@ -1,5 +1,6 @@
 """Mexe no mouse e no teclado do computador (Windows, Mac e Linux)."""
 import platform
+import threading
 import time
 
 from pynput.keyboard import Controller as Keyboard, Key
@@ -17,6 +18,31 @@ class PcOutput:
         self.scroll_last = None
         self.scroll_acc = 0.0
         self.on_action = on_action or (lambda text: None)
+        # o mouse desliza até o alvo 120x por segundo (fica liso mesmo com a câmera mais lenta)
+        self.target = None
+        self.pos = None
+        self.lock = threading.Lock()
+        threading.Thread(target=self._glide, daemon=True).start()
+
+    def _glide(self):
+        while True:
+            time.sleep(1 / 120)
+            with self.lock:
+                if self.target is None:
+                    continue
+                if self.pos is None:
+                    self.pos = list(self.target)
+                self.pos[0] += (self.target[0] - self.pos[0]) * 0.35
+                self.pos[1] += (self.target[1] - self.pos[1]) * 0.35
+                if abs(self.target[0] - self.pos[0]) < 1 and abs(self.target[1] - self.pos[1]) < 1:
+                    self.pos = list(self.target)
+                    self.target = None  # chegou: solta o mouse (você pode usar o mouse de verdade)
+                p = (int(self.pos[0]), int(self.pos[1]))
+            try:
+                if self.mouse.position != p:
+                    self.mouse.position = p
+            except Exception:
+                pass
 
     def _px(self, x, y):
         x = min(max(x, 0.0), 1.0)
@@ -24,18 +50,27 @@ class PcOutput:
         return int(x * (self.w - 1)), int(y * (self.h - 1))
 
     def move(self, x, y):
-        self.mouse.position = self._px(x, y)
+        with self.lock:
+            self.target = self._px(x, y)
+
+    def _jump(self, x, y):
+        # clique precisa ir exatamente no ponto, sem esperar deslizar
+        p = self._px(x, y)
+        with self.lock:
+            self.target = p
+            self.pos = list(p)
+        self.mouse.position = p
 
     def tap(self, x, y):
-        self.move(x, y)
+        self._jump(x, y)
         self.mouse.click(Button.left)
 
     def long_press(self, x, y):
-        self.move(x, y)
+        self._jump(x, y)
         self.mouse.click(Button.right)
 
     def drag_start(self, x, y):
-        self.move(x, y)
+        self._jump(x, y)
         if not self.down:
             self.mouse.press(Button.left)
             self.down = True
@@ -44,7 +79,7 @@ class PcOutput:
         self.move(x, y)
 
     def drag_end(self, x, y):
-        self.move(x, y)
+        self._jump(x, y)
         if self.down:
             self.mouse.release(Button.left)
             self.down = False

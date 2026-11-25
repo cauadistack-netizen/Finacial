@@ -43,8 +43,9 @@ class OneEuro:
 
 
 class Config:
-    def __init__(self, mode=HAND, hand_gain=1.0, eye_gain=1.0, dwell=False, screen_hw=9 / 16):
+    def __init__(self, mode=HAND, hand_gain=1.0, eye_gain=1.0, dwell=False, screen_hw=9 / 16, edge_scroll=False):
         self.mode, self.hand_gain, self.eye_gain, self.dwell, self.screen_hw = mode, hand_gain, eye_gain, dwell, screen_hw
+        self.edge_scroll = edge_scroll
 
 
 class Hud:
@@ -70,8 +71,8 @@ class Engine:
         self.lock = threading.Lock()
         self.paused = False
         self.cur = [0.5, 0.5]
-        self.hx, self.hy = OneEuro(1.0, 9.0), OneEuro(1.0, 9.0)
-        self.gx, self.gy = OneEuro(0.35, 1.5), OneEuro(0.35, 1.5)
+        self.hx, self.hy = OneEuro(1.6, 8.0), OneEuro(1.6, 8.0)
+        self.gx, self.gy = OneEuro(0.6, 2.5), OneEuro(0.6, 2.5)
         self.hist = []
         # mão
         self.hand_since = 0
@@ -304,11 +305,16 @@ class Engine:
             lo, hi = min(px(c1), px(c2)), max(px(c1), px(c2))
             return (px(iris) - lo) / max(hi - lo, 1e-4)
 
-        def vr(iris, t, b): return (py(iris) - py(t)) / max(py(b) - py(t), 1e-4)
+        # vertical: íris em relação à linha dos cantos do olho (as pálpebras deixavam o cursor preso embaixo)
+        def vc(iris, c1, c2): return (py(iris) - (py(c1) + py(c2)) / 2) / max(abs(px(c2) - px(c1)), 1e-4)
 
         h = (hr(468, 33, 133) + hr(473, 362, 263)) / 2
-        v = (vr(468, 159, 145) + vr(473, 386, 374)) / 2
-        nx, ny = px(1), py(1)
+        v = (vc(468, 33, 133) + vc(473, 362, 263)) / 2
+        # para onde o rosto aponta: nariz em relação ao contorno do rosto
+        fw = max(abs(px(454) - px(234)), 1e-4)
+        fh = max(abs(py(152) - py(10)), 1e-4)
+        nx = (px(1) - (px(234) + px(454)) / 2) / fw
+        ny = (py(1) - (py(10) + py(152)) / 2) / fh
         closed = (blink_l + blink_r) / 2
 
         if self.cal_start < 0:
@@ -358,6 +364,12 @@ class Engine:
         gy = my[0] + my[1] * v + my[2] * ny if my else 0.5
         gx = 0.5 + (gx - 0.5) * self.cfg.eye_gain
         gy = 0.5 + (gy - 0.5) * self.cfg.eye_gain
+        if mx and my:  # preso fora da tela? recentraliza aos poucos
+            k = 0.03 / max(self.cfg.eye_gain, 0.1)
+            dx = gx - 1.02 if gx > 1.02 else (gx + 0.02 if gx < -0.02 else 0)
+            dy = gy - 1.02 if gy > 1.02 else (gy + 0.02 if gy < -0.02 else 0)
+            self.model_x = mx = (mx[0] - dx * k, mx[1], mx[2])
+            self.model_y = my = (my[0] - dy * k, my[1], my[2])
         self.cur = [min(max(self.gx.filter(gx, now), 0), 1), min(max(self.gy.filter(gy, now), 0), 1)]
         self.gaze_hist.append((now, self.cur[0], self.cur[1]))
         del self.gaze_hist[:-20]
@@ -375,7 +387,7 @@ class Engine:
                     self._flash("CLIQUE")
                     progress = 0.0
 
-        edge = -1 if self.cur[1] < 0.06 else (1 if self.cur[1] > 0.94 else 0)
+        edge = 0 if not self.cfg.edge_scroll else (-1 if self.cur[1] < 0.06 else (1 if self.cur[1] > 0.94 else 0))
         if edge:
             if self.edge_dir != edge:
                 self.edge_dir, self.edge_since = edge, now
@@ -399,8 +411,8 @@ class Engine:
                 return
         avg = lambda k, dflt: (sum(r[k] for r in s) / len(s)) if s else dflt
         h0, v0, nx0, ny0 = avg(2, 0.5), avg(3, 0.5), avg(4, 0.5), avg(5, 0.5)
-        self.model_x = (0.5 - 5 * h0 - 6 * nx0, 5.0, 6.0)
-        self.model_y = (0.5 - 4 * v0 - 6 * ny0, 4.0, 6.0)
+        self.model_x = (0.5 - 2 * h0 - 4 * nx0, 2.0, 4.0)
+        self.model_y = (0.5 - 3 * v0 - 5 * ny0, 3.0, 5.0)
 
 
 def solve3(rows):

@@ -21,6 +21,11 @@ class HudView(ctx: Context) : View(ctx) {
     private val white = 0xFFFFFFFF.toInt()
 
     private var state: HudState? = null
+
+    // posição desenhada: corre atrás da posição real a cada quadro da tela (60x por segundo),
+    // então o cursor desliza liso mesmo quando a câmera entrega menos quadros
+    private var drawX = -1f
+    private var drawY = -1f
     private val trail = ArrayList<FloatArray>()
     private val ripples = ArrayList<FloatArray>() // x, y, t0
 
@@ -58,6 +63,11 @@ class HudView(ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         val s = state ?: return
         val now = SystemClock.uptimeMillis()
+        val tx = s.x * width
+        val ty = s.y * height
+        if (drawX < 0f || !s.visible) { drawX = tx; drawY = ty }
+        drawX += (tx - drawX) * 0.45f
+        drawY += (ty - drawY) * 0.45f
         val t = (now % 100000L) / 1000f
         var animate = false
 
@@ -109,7 +119,7 @@ class HudView(ctx: Context) : View(ctx) {
             canvas.drawText("OLHE PARA A BOLINHA", mx, my, paint)
             paint.textSize = 12 * dp
             color(white, 200)
-            canvas.drawText("fique parado e acompanhe com o olhar", mx, my + 20 * dp, paint)
+            canvas.drawText("aponte o rosto e olhe para ela", mx, my + 20 * dp, paint)
             val bw = 160 * dp
             rect.set(mx - bw / 2, my + 32 * dp, mx + bw / 2, my + 38 * dp)
             color(white, 60)
@@ -152,8 +162,8 @@ class HudView(ctx: Context) : View(ctx) {
 
         // ---- cursor ----
         if (s.visible && s.showCursor && !s.calibrating) {
-            val cx = s.x * width
-            val cy = s.y * height
+            val cx = drawX
+            val cy = drawY
             val col = if (s.source == 2) magenta else cyan
 
             // rastro

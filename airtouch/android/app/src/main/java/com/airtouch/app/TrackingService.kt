@@ -87,6 +87,11 @@ class TrackingService : LifecycleService() {
     private var faceTs = 0L
     private var frame = 0L
 
+    // Só manda um quadro novo para a IA quando ela terminou o anterior.
+    // Antes todo quadro era convertido e enfileirado, o que deixava tudo travado.
+    @Volatile private var handBusySince = 0L
+    @Volatile private var faceBusySince = 0L
+
     override fun onCreate() {
         super.onCreate()
         executor = Executors.newSingleThreadExecutor()
@@ -193,6 +198,7 @@ class TrackingService : LifecycleService() {
         cfg.handGain = Prefs.handGain(this)
         cfg.eyeGain = Prefs.eyeGain(this)
         cfg.dwell = Prefs.dwell(this)
+        cfg.edgeScroll = Prefs.edgeScroll(this)
         updateScreenShape()
     }
 
@@ -223,8 +229,8 @@ class TrackingService : LifecycleService() {
                 .setNumHands(1)
                 .setMinHandDetectionConfidence(0.6f)
                 .setMinTrackingConfidence(0.5f)
-                .setResultListener { res, _ -> onHandResult(res) }
-                .setErrorListener { e -> Log.e(TAG, "mão", e) }
+                .setResultListener { res, _ -> handBusySince = 0L; onHandResult(res) }
+                .setErrorListener { e -> handBusySince = 0L; Log.e(TAG, "mão", e) }
                 .build()
             return HandLandmarker.createFromOptions(this, opts)
         }
@@ -238,8 +244,8 @@ class TrackingService : LifecycleService() {
                 .setRunningMode(RunningMode.LIVE_STREAM)
                 .setNumFaces(1)
                 .setOutputFaceBlendshapes(true)
-                .setResultListener { res, _ -> onFaceResult(res) }
-                .setErrorListener { e -> Log.e(TAG, "rosto", e) }
+                .setResultListener { res, _ -> faceBusySince = 0L; onFaceResult(res) }
+                .setErrorListener { e -> faceBusySince = 0L; Log.e(TAG, "rosto", e) }
                 .build()
             return FaceLandmarker.createFromOptions(this, opts)
         }
@@ -278,25 +284,34 @@ class TrackingService : LifecycleService() {
             analysis?.let { if (it.targetRotation != rot) main.post { it.targetRotation = rot } }
             if (frame % 30 == 0L) updateScreenShape()
 
+            val t = SystemClock.uptimeMillis()
+            if (handBusySince != 0L && t - handBusySince > 1000) handBusySince = 0L
+            if (faceBusySince != 0L && t - faceBusySince > 1000) faceBusySince = 0L
+            val runHand = hand != null && handBusySince == 0L
+            val runFace = face != null && faceBusySince == 0L && (hand == null || frame % 2 == 0L || !runHand)
+            if (!runHand && !runFace) return
+
             val src = image.toBitmap()
             val m = Matrix()
             m.postRotate(image.imageInfo.rotationDegrees.toFloat())
-            m.postScale(-1f, 1f) // espelho, como selfie
+            // espelho (como selfie) e imagem menor: a IA fica bem mais rápida
+            val scale = minOf(1f, 480f / maxOf(src.width, src.height))
+            m.postScale(-scale, scale)
             val bmp = Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
             if (bmp != src) src.recycle()
             aspect = bmp.width.toFloat() / bmp.height.toFloat()
             val mp = BitmapImageBuilder(bmp).build()
             val now = SystemClock.uptimeMillis()
-            hand?.let {
+            if (runHand) hand?.let {
                 handTs = if (now <= handTs) handTs + 1 else now
+                handBusySince = now
                 it.detectAsync(mp, handTs)
             }
             // Com mão e olhos juntos, o rosto roda um quadro sim, outro não (fica mais leve)
-            face?.let {
-                if (hand == null || frame % 2 == 0L) {
-                    faceTs = if (now <= faceTs) faceTs + 1 else now
-                    it.detectAsync(mp, faceTs)
-                }
+            if (runFace) face?.let {
+                faceTs = if (now <= faceTs) faceTs + 1 else now
+                faceBusySince = now
+                it.detectAsync(mp, faceTs)
             }
         } catch (e: Exception) {
             Log.e(TAG, "quadro", e)
