@@ -25,7 +25,8 @@ class HudState(
     val calY: Float = 0.5f,
     val showCursor: Boolean = true,
     val hover: DockItem? = null,          // botão da lateral embaixo do cursor
-    val dock: List<DockItem> = emptyList()
+    val dock: List<DockItem> = emptyList(),
+    val box: FloatArray? = null           // área da câmera que vira a tela (x0, y0, x1, y1)
 )
 
 object Prefs {
@@ -41,8 +42,13 @@ object Prefs {
     fun setPcCode(c: Context, v: String) = sp(c).edit().putString("pcCode", v.trim()).apply()
 
     /** Velocidade do cursor. */
-    fun speed(c: Context): Float = sp(c).getFloat("speed", 1.0f)
-    fun setSpeed(c: Context, v: Float) = sp(c).edit().putFloat("speed", v).apply()
+    /** Alcance: maior = a "tela no ar" fica menor (mexe menos a mão). */
+    fun reach(c: Context): Float = sp(c).getFloat("reach", 1.0f)
+    fun setReach(c: Context, v: Float) = sp(c).edit().putFloat("reach", v).apply()
+
+    /** Tocar juntando polegar e indicador, em vez de empurrar o dedo. */
+    fun pinchMode(c: Context): Boolean = sp(c).getBoolean("pinchMode", false)
+    fun setPinchMode(c: Context, v: Boolean) = sp(c).edit().putBoolean("pinchMode", v).apply()
 
     fun gpu(c: Context): Boolean = sp(c).getBoolean("gpu", false)
     fun setGpu(c: Context, v: Boolean) = sp(c).edit().putBoolean("gpu", v).apply()

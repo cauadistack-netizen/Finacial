@@ -1,6 +1,6 @@
-# AirTouch 4.0
+# AirTouch 5.0
 
-Controle o **celular** ou o **computador** inteiro com a mão, pela câmera. Só dois movimentos.
+Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
 | Pasta | O que é |
 |---|---|
@@ -10,13 +10,16 @@ Controle o **celular** ou o **computador** inteiro com a mão, pela câmera. Só
 
 ## Gestos
 
-Só duas coisas:
+É como uma tela de toque invisível no ar:
 
-- ✋ **Mexer a mão** = mexe o cursor. Devagar fica preciso, rápido vai longe. A mão pode estar em qualquer parte da câmera.
-- 🤏 **Juntar polegar e indicador (pinça):**
-  - juntar e soltar = toque / clique
-  - segurar parado = toque longo / clique direito
-  - segurar e mover = arrastar (no celular, é assim que se rola a tela)
+- ☝️ **Aponte com o indicador:** o cursor fica na ponta do dedo. Dedo para a direita, cursor para a direita.
+- 👉 **Empurre o dedo para frente**, como quem aperta a tela:
+  - empurrar e voltar = toque / clique
+  - empurrar e segurar = toque longo / clique direito
+  - empurrar e mover = arrastar (no celular, é assim que se rola a tela)
+- O anel do cursor enche conforme você empurra. Chegar perto da câmera devagar não conta como toque.
+- O quadrado verde (no mini painel do celular e na prévia do PC) é a sua "tela no ar": mantenha o dedo dentro dele. O ajuste **Alcance** muda o tamanho do quadrado.
+- Se preferir, nos ajustes dá para tocar **juntando polegar e indicador**, em vez de empurrar.
 
 **Botões na lateral direita da tela:** leve o cursor até o botão e faça a pinça.
 
@@ -55,6 +58,12 @@ No Mac, permita o programa do Terminal/Python em *Ajustes > Privacidade > Acessi
 Pausar a qualquer momento: **Ctrl + Alt + P**.
 
 Dica: deixe a câmera parada, com a mão bem iluminada, a uns 30 a 60 cm.
+
+## O que mudou na 5.0
+
+- Funciona como uma tela de toque no ar: o cursor fica na ponta do indicador, e empurrar o dedo para frente é o toque.
+- Opção de tocar com a pinça, no lugar de empurrar.
+- Testado com uma foto real de mão passando pela IA: empurrar e voltar dá exatamente um toque. Chegar perto devagar e mexer para o lado não tocam.
 
 ## O que mudou na 4.0
 

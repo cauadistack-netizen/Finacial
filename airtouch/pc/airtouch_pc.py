@@ -145,7 +145,10 @@ class CameraWorker(threading.Thread):
 
                 # prévia pequena com o esqueleto da mão
                 small = cv2.resize(frame, (320, 240))
+                bx = engine.box()  # a "tela no ar": deixe a ponta do indicador dentro do quadrado verde
+                cv2.rectangle(small, (int(bx[0] * 320), int(bx[1] * 240)), (int(bx[2] * 320), int(bx[3] * 240)), (91, 255, 157), 2)
                 if pts:
+                    cv2.circle(small, (int(pts[8][0] * 320), int(pts[8][1] * 240)), 7, (91, 255, 157), 2)
                     for a, b in HAND_LINKS:
                         cv2.line(small, (int(pts[a][0] * 320), int(pts[a][1] * 240)),
                                  (int(pts[b][0] * 320), int(pts[b][1] * 240)), (255, 229, 0), 2)
@@ -306,9 +309,12 @@ class App:
         card = ttk.Frame(root, style="Card.TFrame", padding=12)
         card.pack(fill="x", pady=4)
         ttk.Label(card, text="Ajustes", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(card, text="Velocidade do cursor").pack(anchor="w", pady=(4, 0))
-        self.speed = tk.DoubleVar(value=1.0)
-        ttk.Scale(card, from_=0.5, to=2.0, variable=self.speed, command=lambda _: self._apply()).pack(fill="x")
+        ttk.Label(card, text="Alcance (maior = mexe menos a mão)").pack(anchor="w", pady=(4, 0))
+        self.reach = tk.DoubleVar(value=1.0)
+        ttk.Scale(card, from_=0.6, to=2.0, variable=self.reach, command=lambda _: self._apply()).pack(fill="x")
+        self.pinch = tk.BooleanVar(value=False)
+        ttk.Checkbutton(card, text="Tocar juntando polegar e indicador (em vez de empurrar)",
+                        variable=self.pinch, command=self._apply).pack(anchor="w", pady=(6, 0))
         row = ttk.Frame(card, style="Card.TFrame")
         row.pack(anchor="w", pady=(8, 0))
         ttk.Label(row, text="Webcam número: ").pack(side="left")
@@ -339,14 +345,14 @@ class App:
         help_.pack(fill="x", pady=4)
         ttk.Label(help_, text="Gestos", style="Head.TLabel").pack(anchor="w")
         ttk.Label(help_, justify="left", wraplength=360, text=(
-            "Só duas coisas:\n"
-            "✋ MEXER A MÃO = mexe o mouse (devagar = preciso, rápido = longe)\n"
-            "🤏 JUNTAR POLEGAR E INDICADOR (pinça)\n"
-            "    • juntar e soltar = clique\n"
-            "    • segurar parado = clique direito\n"
-            "    • segurar e mover = arrastar\n"
+            "É como uma tela de toque no ar:\n"
+            "☝️ APONTE COM O INDICADOR = o mouse fica na ponta do dedo\n"
+            "👉 EMPURRE O DEDO PARA FRENTE (como quem aperta a tela)\n"
+            "    • empurrar e voltar = clique\n"
+            "    • empurrar e segurar = clique direito\n"
+            "    • empurrar e mover = arrastar\n"
             "Rolar, voltar, área de trabalho e janelas: botões na lateral direita.\n"
-            "Leve o mouse até lá e faça a pinça (para rolar, segure)."
+            "Na prévia da câmera, o quadrado verde é a sua \"tela no ar\"."
         )).pack(anchor="w")
 
     def _build_overlays(self):
@@ -403,7 +409,8 @@ class App:
             self.hk = None
 
     def _apply(self):
-        self.cfg.speed = float(self.speed.get())
+        self.cfg.reach = float(self.reach.get())
+        self.cfg.pinch_mode = bool(self.pinch.get())
 
     # ------------------------------------------------------------ ações
     def _running(self, on):

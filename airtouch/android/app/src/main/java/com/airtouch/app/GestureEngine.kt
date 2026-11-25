@@ -3,7 +3,7 @@ package com.airtouch.app
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.sqrt
+import kotlin.math.min
 
 /** Um botão da barra lateral (coordenadas 0..1 da tela controlada). */
 class DockItem(
@@ -17,25 +17,28 @@ enum class DockAction { BACK, HOME, RECENTS, NOTIFICATIONS, SCROLL_UP, SCROLL_DO
 
 /**
  * Configuração que pode mudar com o app ligado.
- * screenHW = altura / largura da tela controlada (celular em pé ~2.1, PC ~0.56).
+ * reach     = alcance: maior = a "tela no ar" fica menor (mexe menos a mão).
+ * pinchMode = tocar juntando polegar e indicador, em vez de empurrar o dedo.
+ * screenHW  = altura / largura da tela controlada (celular em pé ~2.1, PC ~0.56).
  */
 class EngineConfig(
-    @Volatile var speed: Float = 1f,
+    @Volatile var reach: Float = 1f,
+    @Volatile var pinchMode: Boolean = false,
     @Volatile var screenHW: Float = 2f,
     @Volatile var dock: List<DockItem> = emptyList()
 )
 
 /**
- * O "cérebro" dos gestos. Só dois movimentos:
+ * O "cérebro" dos gestos: é como uma tela de toque invisível no ar.
  *
- *  • Mexer a mão  → mexe o cursor (como um mouse; a mão pode estar em qualquer parte da câmera)
- *  • Pinça (juntar polegar e indicador):
- *        juntar e soltar  → toque / clique
- *        segurar parado   → toque longo / clique direito
- *        segurar e mover  → arrastar (no celular, é assim que se rola a tela)
+ *  • A ponta do indicador é o cursor: onde o dedo está, o cursor está.
+ *  • Empurrar o dedo para frente (como quem aperta a tela) = tocar:
+ *        empurrar e voltar   → toque / clique
+ *        empurrar e segurar  → toque longo / clique direito
+ *        empurrar e mover    → arrastar (no celular, é assim que se rola a tela)
+ *    (opcional: em vez de empurrar, juntar polegar e indicador)
  *
- * Voltar, início, recentes e notificações ficam em botões na lateral da tela:
- * leve o cursor até o botão e faça a pinça.
+ * Voltar, início, recentes e notificações: botões na lateral da tela.
  *
  * Não usa nada do Android, para poder ser testado no computador.
  */
@@ -52,18 +55,18 @@ class GestureEngine(
     private var curX = 0.5f
     private var curY = 0.5f
     private val hist = ArrayList<FloatArray>() // t, x, y
-
-    // centro da palma (filtrado). O cursor anda quando a palma se afasta da "guia".
-    private val fxF = OneEuro(1.2f, 6f)
-    private val fyF = OneEuro(1.2f, 6f)
-    private var refX = Float.NaN
-    private var refY = Float.NaN
+    private val fxF = OneEuro(1.0f, 3f)
+    private val fyF = OneEuro(1.0f, 3f)
     private var lastT = 0L
     private var handSince = 0L
 
-    // pinça
-    private var pinchOn = false
-    private var pressStart = 0L
+    // empurrar: tamanho da mão na câmera comparado com o "normal" (que se ajusta devagar)
+    private var base = Float.NaN
+    private var overN = 0
+
+    // toque
+    private var touching = false
+    private var touchStart = 0L
     private var anchorX = 0.5f
     private var anchorY = 0.5f
     private var dragging = false
@@ -76,7 +79,7 @@ class GestureEngine(
     private var flashUntil = 0L
 
     fun shutdown() = synchronized(lock) {
-        endPinch(cancel = true)
+        endTouch(cancel = true)
         hud(HudState(false, 0f, 0f, 0, false, 0f, null, null, "", false))
     }
 
@@ -92,79 +95,97 @@ class GestureEngine(
 
     private fun dockAt(x: Float, y: Float) = cfg.dock.firstOrNull { it.contains(x, y) }
 
+    /** Área da câmera que vira a tela inteira (a "tela no ar"). */
+    fun box(): FloatArray {
+        val w = (0.6f / cfg.reach).coerceIn(0.25f, 0.95f)
+        return floatArrayOf(0.5f - w / 2, 0.45f - w / 2, 0.5f + w / 2, 0.45f + w / 2)
+    }
+
     private fun state(visible: Boolean, progress: Float, label: String?, p: FloatArray?, status: String) =
         HudState(
-            visible, curX, curY, 1, pinchOn, progress, label, p, status, false,
+            visible, curX, curY, 1, touching, progress, label, p, status, false,
             showCursor = !out.isPc, hover = if (visible) dockAt(curX, curY) else null,
-            dock = if (out.isPc) emptyList() else cfg.dock
+            dock = if (out.isPc) emptyList() else cfg.dock, box = box()
         )
 
     private fun frame(p: FloatArray?, aspect: Float, now: Long) {
+        val dt = if (lastT == 0L) 0.033f else ((now - lastT) / 1000f).coerceIn(0.001f, 0.2f)
         lastT = now
         val pc = if (out.isPc) " → PC" else ""
         if (paused) {
-            endPinch(cancel = true)
+            endTouch(cancel = true)
             hud(state(false, 0f, null, null, "⏸ PAUSADO"))
             return
         }
         if (p == null || p.size < 42) {
-            endPinch(cancel = true)
+            endTouch(cancel = true)
             handSince = 0L
-            refX = Float.NaN
+            base = Float.NaN
+            overN = 0
             fxF.reset(); fyF.reset()
-            hud(state(false, 0f, null, null, "MOSTRE A MÃO PARA A CÂMERA$pc"))
+            hud(state(false, 0f, null, null, "MOSTRE O INDICADOR PARA A CÂMERA$pc"))
             return
         }
         if (handSince == 0L) handSince = now
 
-        fun x(i: Int) = p[i * 2] * aspect   // x em unidades iguais às de y
+        fun x(i: Int) = p[i * 2] * aspect   // x em unidades iguais às de y (para medir distâncias)
         fun y(i: Int) = p[i * 2 + 1]
         fun d(a: Int, b: Int) = hypot(x(a) - x(b), y(a) - y(b))
-        val size = max(d(0, 9), 0.02f)
 
-        // ---------- cursor: segue o centro da palma (quase não mexe quando você junta os dedos)
-        val cx = (x(0) + x(5) + x(9) + x(13) + x(17)) / 5f
-        val cy = (y(0) + y(5) + y(9) + y(13) + y(17)) / 5f
-        val fx = fxF.filter(cx, now)
-        val fy = fyF.filter(cy, now)
-        if (refX.isNaN()) {
-            refX = fx; refY = fy
-        } else {
-            val vx = fx - refX
-            val vy = fy - refY
-            val dd = hypot(vx, vy)
-            val dz = 0.015f * size // folga pequena: tremidinha não mexe, movimento lento SIM
-            if (dd > dz) {
-                val k = (dd - dz) / dd
-                val mx = vx * k
-                val my = vy * k
-                refX += mx; refY += my
-                val dt = max(hist.lastOrNull()?.let { (now - it[0].toLong()) / 1000f } ?: 0.033f, 0.001f)
-                val speed = hypot(mx, my) / size / dt                      // "tamanhos de mão" por segundo
-                val accel = (0.45f + 0.35f * speed).coerceIn(0.45f, 2.6f)  // devagar = preciso, rápido = longe
-                val g = 0.9f * cfg.speed * accel
-                if (now >= frozenUntil) {
-                    curX = (curX + mx / size * g).coerceIn(0f, 1f)
-                    curY = (curY + my / size * g / sqrt(max(cfg.screenHW, 0.3f))).coerceIn(0f, 1f)
-                }
-            }
+        // ---------- quanto a mão está mais perto que o normal (empurrando)
+        val s = d(0, 5) + d(0, 17) + d(5, 17)
+        if (base.isNaN()) base = s
+        val ratio = s / base
+
+        // ---------- cursor = ponta do indicador dentro da "tela no ar"
+        var tx = 0.8f * p[16] + 0.2f * p[14]
+        var ty = 0.8f * p[17] + 0.2f * p[15]
+        if (!cfg.pinchMode) {
+            // Ao empurrar, a mão chega perto e a imagem "abre" a partir do centro da câmera:
+            // desfaz isso para o cursor não escorregar no toque.
+            tx = 0.5f + (tx - 0.5f) / ratio
+            ty = 0.5f + (ty - 0.5f) / ratio
+        }
+        val b = box()
+        val rx = ((tx - b[0]) / (b[2] - b[0])).coerceIn(-0.05f, 1.05f)
+        val ry = ((ty - b[1]) / (b[3] - b[1])).coerceIn(-0.05f, 1.05f)
+        val fx = fxF.filter(rx, now).coerceIn(0f, 1f)
+        val fy = fyF.filter(ry, now).coerceIn(0f, 1f)
+        if (now >= frozenUntil) {
+            curX = fx; curY = fy
         }
         hist.add(floatArrayOf(now.toFloat(), curX, curY))
         while (hist.size > 20) hist.removeAt(0)
 
-        // ---------- pinça: polegar na ponta do indicador
-        // (no punho fechado o polegar também encosta, mas o indicador fica perto do pulso)
-        val tipRatio = d(4, 8) / size
-        val tipOut = d(8, 0) / size
-        val was = pinchOn
-        if (!pinchOn && tipRatio < 0.30f && tipOut > 1.05f && now - handSince > 200) pinchOn = true
-        else if (pinchOn && tipRatio > 0.45f) pinchOn = false
+        // ---------- tocar
+        var pushProgress = 0f
+        val wantTouch: Boolean
+        if (cfg.pinchMode) {
+            // polegar na ponta do indicador (no punho o indicador fica perto do pulso: não conta)
+            val size = max(d(0, 9), 0.02f)
+            val tipRatio = d(4, 8) / size
+            val tipOut = d(8, 0) / size
+            wantTouch = if (touching) tipRatio < 0.45f else tipRatio < 0.30f && tipOut > 1.05f
+            pushProgress = if (touching) 0f else ((0.6f - tipRatio) / 0.3f).coerceIn(0f, 1f)
+        } else {
+            // empurrar: a mão chega perto da câmera e fica maior na imagem
+            if (!touching) {
+                // o "normal" acompanha devagar (se você só chegar mais perto aos poucos, não toca)
+                base += (s - base) * min(1f, dt / 1.0f)
+                overN = if (ratio > 1.10f) overN + 1 else 0
+                wantTouch = overN >= 2 && now - handSince > 300
+                pushProgress = ((ratio - 1f) / 0.10f).coerceIn(0f, 1f)
+            } else {
+                wantTouch = ratio > 1.05f
+            }
+        }
 
         var label: String? = null
-        var progress = 0f
+        var progress = if (touching) 0f else pushProgress
 
-        if (pinchOn && !was) {
-            // o lugar do cursor ~120ms antes: antes da mão balançar para juntar os dedos
+        if (wantTouch && !touching) {
+            touching = true
+            // o lugar do cursor um instante antes (empurrar o dedo entorta um pouco a imagem)
             var best: FloatArray? = null
             var bestDiff = Long.MAX_VALUE
             for (h in hist) {
@@ -174,21 +195,19 @@ class GestureEngine(
             anchorX = best?.get(1) ?: curX
             anchorY = best?.get(2) ?: curY
             curX = anchorX; curY = anchorY
-            frozenUntil = now + 200
-            pressStart = now
+            frozenUntil = now + 180
+            touchStart = now
             dragging = false
             longFired = false
             dockHit = dockAt(anchorX, anchorY)
             lastRepeat = 0L
-        } else if (!pinchOn && was) {
-            pinchOn = true // para o endPinch saber o que terminar
-            endPinch(cancel = false)
+        } else if (!wantTouch && touching) {
+            endTouch(cancel = false)
         }
 
-        if (pinchOn) {
+        if (touching) {
             val dk = dockHit
             if (dk != null) {
-                // botão da lateral: rolar repete enquanto segura; os outros agem ao soltar
                 label = dk.name
                 if (dk.action == DockAction.SCROLL_UP || dk.action == DockAction.SCROLL_DOWN) {
                     if (now - lastRepeat > 220) {
@@ -198,11 +217,11 @@ class GestureEngine(
                 }
                 curX = anchorX; curY = anchorY
             } else if (!dragging && !longFired) {
-                if (dist(curX - anchorX, curY - anchorY) > 0.035f) {
+                if (dist(curX - anchorX, curY - anchorY) > 0.04f) {
                     dragging = true
                     out.dragStart(anchorX, anchorY)
                 } else {
-                    progress = ((now - pressStart) / 700f).coerceIn(0f, 1f)
+                    progress = ((now - touchStart) / 700f).coerceIn(0f, 1f)
                     if (progress >= 1f) {
                         longFired = true
                         out.longPress(anchorX, anchorY)
@@ -219,11 +238,11 @@ class GestureEngine(
 
         out.move(curX, curY)
         if (flashLabel != null && now < flashUntil) label = flashLabel
-        hud(state(true, progress, label, p, (if (pinchOn) "● PINÇA" else "● MÃO") + pc))
+        hud(state(true, progress, label, p, (if (touching) "● TOCANDO" else "● APONTANDO") + pc))
     }
 
-    private fun endPinch(cancel: Boolean) {
-        if (!pinchOn) return
+    private fun endTouch(cancel: Boolean) {
+        if (!touching) return
         val dk = dockHit
         when {
             dragging -> out.dragEnd(curX, curY)
@@ -244,10 +263,11 @@ class GestureEngine(
                 flash(if (out.isPc) "CLIQUE" else "TOQUE", lastT)
             }
         }
-        pinchOn = false
+        touching = false
         dragging = false
         longFired = false
         dockHit = null
+        overN = 0
     }
 
     companion object {

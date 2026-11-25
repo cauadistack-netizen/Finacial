@@ -1,14 +1,14 @@
 """
 O "cérebro" dos gestos do AirTouch PC. Mesma lógica do app Android (GestureEngine.kt).
 
-Só dois movimentos:
-  • Mexer a mão  → mexe o mouse (como um mouse; a mão pode estar em qualquer parte da câmera)
-  • Pinça (juntar polegar e indicador):
-        juntar e soltar  → clique
-        segurar parado   → clique direito
-        segurar e mover  → arrastar
-Rolar, voltar, área de trabalho e janelas: botões na lateral direita da tela
-(leve o mouse até lá e faça a pinça; nos botões de rolar, segure).
+É como uma tela de toque invisível no ar:
+  • A ponta do indicador é o mouse: onde o dedo está, o mouse está.
+  • Empurrar o dedo para frente (como quem aperta a tela) = tocar:
+        empurrar e voltar   → clique
+        empurrar e segurar  → clique direito
+        empurrar e mover    → arrastar
+    (opcional: em vez de empurrar, juntar polegar e indicador)
+Rolar, voltar, área de trabalho e janelas: botões na lateral direita da tela.
 """
 import math
 import threading
@@ -69,8 +69,8 @@ def pc_dock():
 
 
 class Config:
-    def __init__(self, speed=1.0, screen_hw=9 / 16, dock=None):
-        self.speed, self.screen_hw = speed, screen_hw
+    def __init__(self, reach=1.0, pinch_mode=False, screen_hw=9 / 16, dock=None):
+        self.reach, self.pinch_mode, self.screen_hw = reach, pinch_mode, screen_hw
         self.dock = pc_dock() if dock is None else dock
 
 
@@ -87,12 +87,13 @@ class Engine:
         self.paused = False
         self.cur = [0.5, 0.5]
         self.hist = []
-        self.fx, self.fy = OneEuro(1.2, 6.0), OneEuro(1.2, 6.0)
-        self.ref = None
+        self.fx, self.fy = OneEuro(1.0, 3.0), OneEuro(1.0, 3.0)
         self.last_t = 0
         self.hand_since = 0
-        self.pinch_on = False
-        self.press_start = 0
+        self.base = None
+        self.over_n = 0
+        self.touching = False
+        self.touch_start = 0
         self.anchor = [0.5, 0.5]
         self.dragging = False
         self.long_fired = False
@@ -103,7 +104,7 @@ class Engine:
 
     def shutdown(self):
         with self.lock:
-            self._end_pinch(cancel=True)
+            self._end_touch(cancel=True)
 
     def on_hand(self, p, aspect, now):
         with self.lock:
@@ -118,22 +119,29 @@ class Engine:
     def _dock_at(self, x, y):
         return next((d for d in self.cfg.dock if d.contains(x, y)), None)
 
+    def box(self):
+        """Área da câmera que vira a tela inteira (a "tela no ar")."""
+        w = min(max(0.6 / self.cfg.reach, 0.25), 0.95)
+        return (0.5 - w / 2, 0.45 - w / 2, 0.5 + w / 2, 0.45 + w / 2)
+
     def _hud(self, visible, progress=0.0, label=None, hand=None, status=""):
         self.hud(Hud(visible, self.cur[0], self.cur[1], progress, label, status, hand,
                      self._dock_at(*self.cur) if visible else None))
 
     def _frame(self, p, aspect, now):
+        dt = 0.033 if self.last_t == 0 else min(max((now - self.last_t) / 1000, 0.001), 0.2)
         self.last_t = now
         if self.paused:
-            self._end_pinch(cancel=True)
+            self._end_touch(cancel=True)
             self._hud(False, status="⏸ PAUSADO")
             return
         if p is None:
-            self._end_pinch(cancel=True)
+            self._end_touch(cancel=True)
             self.hand_since = 0
-            self.ref = None
+            self.base = None
+            self.over_n = 0
             self.fx.reset(); self.fy.reset()
-            self._hud(False, status="MOSTRE A MÃO PARA A CÂMERA")
+            self._hud(False, status="MOSTRE O INDICADOR PARA A CÂMERA")
             return
         if self.hand_since == 0:
             self.hand_since = now
@@ -141,56 +149,60 @@ class Engine:
         def X(i): return p[i][0] * aspect
         def Y(i): return p[i][1]
         def d(a, b): return math.hypot(X(a) - X(b), Y(a) - Y(b))
-        size = max(d(0, 9), 0.02)
 
-        # cursor: segue o centro da palma (quase não mexe quando você junta os dedos)
-        cx = sum(X(i) for i in (0, 5, 9, 13, 17)) / 5
-        cy = sum(Y(i) for i in (0, 5, 9, 13, 17)) / 5
-        fx, fy = self.fx.filter(cx, now), self.fy.filter(cy, now)
-        if self.ref is None:
-            self.ref = [fx, fy]
-        else:
-            vx, vy = fx - self.ref[0], fy - self.ref[1]
-            dd = math.hypot(vx, vy)
-            dz = 0.015 * size  # tremidinha não mexe, movimento lento SIM
-            if dd > dz:
-                k = (dd - dz) / dd
-                mx, my = vx * k, vy * k
-                self.ref[0] += mx
-                self.ref[1] += my
-                dt = max((now - self.hist[-1][0]) / 1000, 0.001) if self.hist else 0.033
-                speed = math.hypot(mx, my) / size / dt
-                accel = min(max(0.45 + 0.35 * speed, 0.45), 2.6)
-                g = 0.9 * self.cfg.speed * accel
-                if now >= self.frozen_until:
-                    self.cur[0] = min(max(self.cur[0] + mx / size * g, 0), 1)
-                    self.cur[1] = min(max(self.cur[1] + my / size * g / math.sqrt(max(self.cfg.screen_hw, 0.3)), 0), 1)
+        # quanto a mão está mais perto que o normal (empurrando)
+        s = d(0, 5) + d(0, 17) + d(5, 17)
+        if self.base is None:
+            self.base = s
+        ratio = s / self.base
+
+        # mouse = ponta do indicador dentro da "tela no ar"
+        tx = 0.8 * p[8][0] + 0.2 * p[7][0]
+        ty = 0.8 * p[8][1] + 0.2 * p[7][1]
+        if not self.cfg.pinch_mode:  # desfaz o "abrir" da imagem quando a mão chega perto
+            tx = 0.5 + (tx - 0.5) / ratio
+            ty = 0.5 + (ty - 0.5) / ratio
+        b = self.box()
+        rx = min(max((tx - b[0]) / (b[2] - b[0]), -0.05), 1.05)
+        ry = min(max((ty - b[1]) / (b[3] - b[1]), -0.05), 1.05)
+        fx = min(max(self.fx.filter(rx, now), 0), 1)
+        fy = min(max(self.fy.filter(ry, now), 0), 1)
+        if now >= self.frozen_until:
+            self.cur = [fx, fy]
         self.hist.append((now, self.cur[0], self.cur[1]))
         del self.hist[:-20]
 
-        # pinça: polegar na ponta do indicador (no punho o indicador fica perto do pulso: não conta)
-        tip_ratio, tip_out = d(4, 8) / size, d(8, 0) / size
-        was = self.pinch_on
-        if not self.pinch_on and tip_ratio < 0.30 and tip_out > 1.05 and now - self.hand_since > 200:
-            self.pinch_on = True
-        elif self.pinch_on and tip_ratio > 0.45:
-            self.pinch_on = False
+        # tocar
+        if self.cfg.pinch_mode:
+            size = max(d(0, 9), 0.02)
+            tip_ratio, tip_out = d(4, 8) / size, d(8, 0) / size
+            want = tip_ratio < 0.45 if self.touching else (tip_ratio < 0.30 and tip_out > 1.05)
+            push_progress = 0.0 if self.touching else min(max((0.6 - tip_ratio) / 0.3, 0), 1)
+        elif not self.touching:
+            self.base += (s - self.base) * min(1.0, dt / 1.0)  # o "normal" acompanha devagar
+            self.over_n = self.over_n + 1 if ratio > 1.10 else 0
+            want = self.over_n >= 2 and now - self.hand_since > 300
+            push_progress = min(max((ratio - 1) / 0.10, 0), 1)
+        else:
+            want = ratio > 1.05
+            push_progress = 0.0
 
-        label, progress = None, 0.0
-        if self.pinch_on and not was:
+        label = None
+        progress = 0.0 if self.touching else push_progress
+        if want and not self.touching:
+            self.touching = True
             best = min(self.hist, key=lambda h: abs(h[0] - (now - 120)), default=None)
             self.anchor = [best[1], best[2]] if best else list(self.cur)
             self.cur = list(self.anchor)
-            self.frozen_until = now + 200
-            self.press_start = now
+            self.frozen_until = now + 180
+            self.touch_start = now
             self.dragging = self.long_fired = False
             self.dock_hit = self._dock_at(*self.anchor)
             self.last_repeat = 0
-        elif not self.pinch_on and was:
-            self.pinch_on = True
-            self._end_pinch(cancel=False)
+        elif not want and self.touching:
+            self._end_touch(cancel=False)
 
-        if self.pinch_on:
+        if self.touching:
             dk = self.dock_hit
             if dk:
                 label = dk.name
@@ -199,11 +211,11 @@ class Engine:
                     self.out.scroll_step(-1 if dk.action == "scroll_up" else 1)
                 self.cur = list(self.anchor)
             elif not self.dragging and not self.long_fired:
-                if self._dist(self.cur[0] - self.anchor[0], self.cur[1] - self.anchor[1]) > 0.035:
+                if self._dist(self.cur[0] - self.anchor[0], self.cur[1] - self.anchor[1]) > 0.04:
                     self.dragging = True
                     self.out.drag_start(*self.anchor)
                 else:
-                    progress = min((now - self.press_start) / 700, 1.0)
+                    progress = min((now - self.touch_start) / 700, 1.0)
                     if progress >= 1:
                         self.long_fired = True
                         self.out.long_press(*self.anchor)
@@ -216,10 +228,10 @@ class Engine:
         self.out.move(*self.cur)
         if self.flash_label and now < self.flash_until:
             label = self.flash_label
-        self._hud(True, progress, label, p, "● PINÇA" if self.pinch_on else "● MÃO")
+        self._hud(True, progress, label, p, "● TOCANDO" if self.touching else "● APONTANDO")
 
-    def _end_pinch(self, cancel):
-        if not self.pinch_on:
+    def _end_touch(self, cancel):
+        if not self.touching:
             return
         dk = self.dock_hit
         if self.dragging:
@@ -236,5 +248,6 @@ class Engine:
         else:
             self.out.tap(*self.anchor)
             self._flash("CLIQUE")
-        self.pinch_on = self.dragging = self.long_fired = False
+        self.touching = self.dragging = self.long_fired = False
         self.dock_hit = None
+        self.over_n = 0

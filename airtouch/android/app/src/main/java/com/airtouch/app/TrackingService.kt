@@ -179,7 +179,8 @@ class TrackingService : LifecycleService() {
 
     private fun applySettings() {
         val cfg = engine?.cfg ?: return
-        cfg.speed = Prefs.speed(this)
+        cfg.reach = Prefs.reach(this)
+        cfg.pinchMode = Prefs.pinchMode(this)
         updateScreenShape()
     }
 

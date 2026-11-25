@@ -283,9 +283,17 @@ class MainActivity : Activity() {
         }
         margin(gpu, 0, 8, 0, 0)
         c4.addView(gpu)
-        c4.addView(slider("Velocidade do cursor", Prefs.speed(this), 0.5f, 2.0f) {
-            Prefs.setSpeed(this, it)
+        c4.addView(slider("Alcance (maior = mexe menos a mão)", Prefs.reach(this), 0.6f, 2.0f) {
+            Prefs.setReach(this, it)
         })
+        c4.addView(Switch(this).apply {
+            text = "Tocar juntando polegar e indicador (em vez de empurrar o dedo)"
+            setTextColor(Color.WHITE)
+            isChecked = Prefs.pinchMode(this@MainActivity)
+            setOnCheckedChangeListener { _: CompoundButton, v: Boolean ->
+                Prefs.setPinchMode(this@MainActivity, v); TrackingService.settingsChanged(this@MainActivity)
+            }
+        }.also { margin(it, 0, 8, 0, 0) })
         root.addView(c4)
 
         // ligar
@@ -299,15 +307,15 @@ class MainActivity : Activity() {
         val help = card("Como usar")
         help.addView(
             text(
-                "Só duas coisas:\n\n" +
-                    "✋ MEXER A MÃO = mexe o cursor\n" +
-                    "     (devagar = preciso, rápido = longe)\n\n" +
-                    "🤏 JUNTAR POLEGAR E INDICADOR (pinça)\n" +
-                    "     • juntar e soltar = toque\n" +
-                    "     • segurar parado = toque longo\n" +
-                    "     • segurar e mover = arrastar / rolar a tela\n\n" +
-                    "Voltar, início, recentes e notificações: são os botões na lateral direita da tela. " +
-                    "Leve o cursor até lá e faça a pinça.\n\n" +
+                "É como uma tela de toque no ar:\n\n" +
+                    "☝️ APONTE COM O INDICADOR = o cursor fica na ponta do dedo\n\n" +
+                    "👉 EMPURRE O DEDO PARA FRENTE (como quem aperta a tela)\n" +
+                    "     • empurrar e voltar = toque\n" +
+                    "     • empurrar e segurar = toque longo\n" +
+                    "     • empurrar e mover = arrastar / rolar a tela\n" +
+                    "     O anel do cursor enche conforme você empurra.\n\n" +
+                    "Voltar, início, recentes e notificações: botões na lateral direita. Toque neles do mesmo jeito.\n" +
+                    "O quadrado verde no mini painel é a sua \"tela no ar\": mantenha o dedo dentro dele.\n\n" +
                     "Pausar: pela notificação ou pelo botão aqui. " +
                     "Dica: deixe o aparelho parado na sua frente, com o rosto bem iluminado.",
                 13f, Color.WHITE

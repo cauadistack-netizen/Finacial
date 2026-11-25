@@ -153,6 +153,14 @@ class HudView(ctx: Context) : View(ctx) {
             val inner = size - 2 * pad
             fun sx(i: Int) = l + pad + hand[i * 2] * inner
             fun sy(i: Int) = top + pad + hand[i * 2 + 1] * inner
+            // a "tela no ar": deixe a ponta do indicador dentro deste quadrado
+            s.box?.let { bx ->
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1.5f * dp
+                color(lime, 200)
+                canvas.drawRect(l + pad + bx[0] * inner, top + pad + bx[1] * inner,
+                    l + pad + bx[2] * inner, top + pad + bx[3] * inner, paint)
+            }
             paint.strokeWidth = 2 * dp
             color(cyan, 230)
             var i = 0
