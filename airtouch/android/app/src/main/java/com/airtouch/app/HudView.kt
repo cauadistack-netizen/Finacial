@@ -94,6 +94,47 @@ class HudView(ctx: Context) : View(ctx) {
             canvas.drawText(s.status, width / 2f, top + h / 2 + 4.5f * dp, paint)
         }
 
+        // ---- barra lateral (voltar, início, recentes, notificações)
+        if (s.dock.isNotEmpty() && s.status.isNotEmpty()) {
+            val first = s.dock.first()
+            val last = s.dock.last()
+            rect.set(first.x0 * width - 4 * dp, first.y0 * height - 4 * dp, last.x1 * width + 2 * dp, last.y1 * height + 4 * dp)
+            paint.style = Paint.Style.FILL
+            color(0xFF000A14.toInt(), 150)
+            canvas.drawRoundRect(rect, 18 * dp, 18 * dp, paint)
+            for (item in s.dock) {
+                val cxI = (item.x0 + item.x1) / 2f * width
+                val cyI = (item.y0 + item.y1) / 2f * height
+                val hot = s.hover === item
+                paint.style = Paint.Style.FILL
+                color(if (hot) cyan else white, if (hot) 90 else 30)
+                canvas.drawCircle(cxI, cyI, 22 * dp, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1.5f * dp
+                color(cyan, if (hot) 255 else 120)
+                canvas.drawCircle(cxI, cyI, 22 * dp, paint)
+                paint.style = Paint.Style.FILL
+                paint.textAlign = Paint.Align.CENTER
+                paint.textSize = 18 * dp
+                paint.isFakeBoldText = true
+                color(white, 240)
+                canvas.drawText(item.icon, cxI, cyI + 6 * dp, paint)
+            }
+            val hv = s.hover
+            if (hv != null) {
+                paint.textSize = 12 * dp
+                paint.textAlign = Paint.Align.RIGHT
+                val ty = (hv.y0 + hv.y1) / 2f * height + 4 * dp
+                val tx = hv.x0 * width - 10 * dp
+                val tw = paint.measureText(hv.name)
+                rect.set(tx - tw - 8 * dp, ty - 14 * dp, tx + 6 * dp, ty + 6 * dp)
+                color(0xFF000A14.toInt(), 200)
+                canvas.drawRoundRect(rect, 10 * dp, 10 * dp, paint)
+                color(white, 255)
+                canvas.drawText(hv.name, tx, ty, paint)
+            }
+        }
+
         // ---- mini painel com o esqueleto da mão ----
         val hand = s.hand
         if (hand != null && hand.size >= 42) {

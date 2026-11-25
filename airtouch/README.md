@@ -1,6 +1,6 @@
-# AirTouch 3.0
+# AirTouch 4.0
 
-Controle o **celular** ou o **computador** inteiro com o **dedo indicador**, pela câmera.
+Controle o **celular** ou o **computador** inteiro com a mão, pela câmera. Só dois movimentos.
 
 | Pasta | O que é |
 |---|---|
@@ -10,22 +10,22 @@ Controle o **celular** ou o **computador** inteiro com o **dedo indicador**, pel
 
 ## Gestos
 
-Levante o indicador com a **palma virada para a câmera**. Cada gesto faz uma coisa só.
+Só duas coisas:
 
-| Gesto | Celular | PC |
-|---|---|---|
-| Mexer o indicador | mexe o cursor (como um mouse) | mexe o mouse |
-| Fechar o indicador | o cursor para (reposicione a mão) | o mouse para |
-| Abrir o polegar e fechar de novo | toque | clique |
-| Pinça (polegar na ponta do indicador), segurando | toque longo | clique direito |
-| Pinça e mover | arrastar | arrastar |
-| Indicador + dedo do meio, subindo/descendo | rolar | rolar |
-| Punho fechado, parado | voltar | voltar (Alt+←) |
-| Mão aberta, parada | tela inicial | área de trabalho |
-| Três dedos, parado | apps recentes | janelas abertas |
-| Indicador + mindinho, parado | notificações | notificações |
+- ✋ **Mexer a mão** = mexe o cursor. Devagar fica preciso, rápido vai longe. A mão pode estar em qualquer parte da câmera.
+- 🤏 **Juntar polegar e indicador (pinça):**
+  - juntar e soltar = toque / clique
+  - segurar parado = toque longo / clique direito
+  - segurar e mover = arrastar (no celular, é assim que se rola a tela)
 
-O cursor anda o quanto o dedo anda: devagar é preciso, rápido vai longe. Não importa em que parte da câmera a mão está.
+**Botões na lateral direita da tela:** leve o cursor até o botão e faça a pinça.
+
+| Celular | PC |
+|---|---|
+| ◀ Voltar | ▲ ▼ Rolar (segure a pinça) |
+| ● Início | ◀ Voltar |
+| ▢ Recentes | ⌂ Área de trabalho |
+| ▼ Notificações | ▢ Janelas |
 
 ## Celular
 
@@ -55,6 +55,12 @@ No Mac, permita o programa do Terminal/Python em *Ajustes > Privacidade > Acessi
 Pausar a qualquer momento: **Ctrl + Alt + P**.
 
 Dica: deixe a câmera parada, com a mão bem iluminada, a uns 30 a 60 cm.
+
+## O que mudou na 4.0
+
+- Muito mais simples: só mexer a mão e fazer a pinça. Os gestos de punho, V, três dedos, chifrinho e o polegar "arminha" saíram.
+- Voltar, início, recentes e notificações (no PC: rolar, voltar, área de trabalho e janelas) viraram botões na lateral da tela.
+- O cursor segue a palma: juntar os dedos não tira o cursor do lugar.
 
 ## O que mudou na 3.0
 

@@ -3,8 +3,17 @@ package com.airtouch.app
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sqrt
+
+/** Um botão da barra lateral (coordenadas 0..1 da tela controlada). */
+class DockItem(
+    val x0: Float, val y0: Float, val x1: Float, val y1: Float,
+    val action: DockAction, val icon: String, val name: String
+) {
+    fun contains(x: Float, y: Float) = x in x0..x1 && y in y0..y1
+}
+
+enum class DockAction { BACK, HOME, RECENTS, NOTIFICATIONS, SCROLL_UP, SCROLL_DOWN }
 
 /**
  * Configuração que pode mudar com o app ligado.
@@ -12,18 +21,21 @@ import kotlin.math.sqrt
  */
 class EngineConfig(
     @Volatile var speed: Float = 1f,
-    @Volatile var screenHW: Float = 2f
+    @Volatile var screenHW: Float = 2f,
+    @Volatile var dock: List<DockItem> = emptyList()
 )
 
 /**
- * O "cérebro" dos gestos: tudo é feito com o dedo indicador.
+ * O "cérebro" dos gestos. Só dois movimentos:
  *
- *  • Indicador levantado e mexendo           → mexe o cursor (como um mouse)
- *  • Abrir o polegar e fechar de novo         → toque / clique (o cursor não sai do lugar)
- *  • Pinça (polegar na ponta do indicador)    → segurar = toque longo / clique direito, mover = arrastar
- *  • Indicador + dedo do meio levantados     → rolar (subindo/descendo a mão)
- *  • Fechar o indicador                      → o cursor fica parado (para reposicionar a mão)
- *  • Punho / mão aberta / três dedos / chifrinho, parados → voltar / início / recentes / notificações
+ *  • Mexer a mão  → mexe o cursor (como um mouse; a mão pode estar em qualquer parte da câmera)
+ *  • Pinça (juntar polegar e indicador):
+ *        juntar e soltar  → toque / clique
+ *        segurar parado   → toque longo / clique direito
+ *        segurar e mover  → arrastar (no celular, é assim que se rola a tela)
+ *
+ * Voltar, início, recentes e notificações ficam em botões na lateral da tela:
+ * leve o cursor até o botão e faça a pinça.
  *
  * Não usa nada do Android, para poder ser testado no computador.
  */
@@ -37,61 +49,34 @@ class GestureEngine(
     @Volatile
     var paused = false
 
-    enum class P { NONE, POINT, SCROLL, FIST, PALM, THREE, ROCK, OTHER }
-
-    // cursor (0..1 na tela)
     private var curX = 0.5f
     private var curY = 0.5f
     private val hist = ArrayList<FloatArray>() // t, x, y
 
-    // ponta do dedo (filtrada, em unidades da imagem)
+    // centro da palma (filtrado). O cursor anda quando a palma se afasta da "guia".
     private val fxF = OneEuro(1.2f, 6f)
     private val fyF = OneEuro(1.2f, 6f)
-    private var refX = Float.NaN   // "guia": o cursor só anda quando o dedo se afasta dela
+    private var refX = Float.NaN
     private var refY = Float.NaN
     private var lastT = 0L
-
     private var handSince = 0L
 
-    // pose com "confirmação" (2 quadros seguidos) para não piscar entre gestos
-    private var pose = P.NONE
-    private var candidate = P.NONE
-    private var candidateN = 0
-
-    // clique: "piscada" do polegar (abre e fecha)
-    private var thumbClosed = true
-    private var thumbOpenAt = -10_000L
-    private var clickPendingAt = 0L    // esperando 90ms para ter certeza que não é pinça
-    private var frozenUntil = 0L       // segura o cursor parado no instante do clique
+    // pinça
+    private var pinchOn = false
+    private var pressStart = 0L
     private var anchorX = 0.5f
     private var anchorY = 0.5f
-
-    // pinça: segurar / arrastar
-    private var pinchOn = false
-    private var pinchEndAt = -10_000L // logo depois de soltar a pinça o polegar volta: isso não é clique
-    private var pressed = false
-    private var pressStart = 0L
     private var dragging = false
     private var longFired = false
-
-    // rolar
-    private var scrolling = false
-    private var scrollRefY = 0f
-
-    // gestos de segurar
-    private var holdPose = P.NONE
-    private var holdSince = 0L
-    private var holdFired = false
-    private var holdX = 0f
-    private var holdY = 0f
-    private var lastNav = -10_000L
+    private var dockHit: DockItem? = null
+    private var lastRepeat = 0L
+    private var frozenUntil = 0L
 
     private var flashLabel: String? = null
     private var flashUntil = 0L
 
     fun shutdown() = synchronized(lock) {
-        release()
-        stopScroll()
+        endPinch(cancel = true)
         hud(HudState(false, 0f, 0f, 0, false, 0f, null, null, "", false))
     }
 
@@ -105,26 +90,29 @@ class GestureEngine(
 
     private fun dist(dx: Float, dy: Float) = hypot(dx, dy * cfg.screenHW)
 
+    private fun dockAt(x: Float, y: Float) = cfg.dock.firstOrNull { it.contains(x, y) }
+
+    private fun state(visible: Boolean, progress: Float, label: String?, p: FloatArray?, status: String) =
+        HudState(
+            visible, curX, curY, 1, pinchOn, progress, label, p, status, false,
+            showCursor = !out.isPc, hover = if (visible) dockAt(curX, curY) else null,
+            dock = if (out.isPc) emptyList() else cfg.dock
+        )
+
     private fun frame(p: FloatArray?, aspect: Float, now: Long) {
-        val pcSuffix = if (out.isPc) " → PC" else ""
+        lastT = now
+        val pc = if (out.isPc) " → PC" else ""
         if (paused) {
-            release(); stopScroll()
-            pinchOn = false
-            clickPendingAt = 0L
-            hud(HudState(false, curX, curY, 0, false, 0f, null, null, "⏸ PAUSADO", false, showCursor = !out.isPc))
+            endPinch(cancel = true)
+            hud(state(false, 0f, null, null, "⏸ PAUSADO"))
             return
         }
         if (p == null || p.size < 42) {
-            release(); stopScroll()
-            pinchOn = false
-            clickPendingAt = 0L
-            thumbClosed = true
+            endPinch(cancel = true)
             handSince = 0L
             refX = Float.NaN
             fxF.reset(); fyF.reset()
-            pose = P.NONE; candidate = P.NONE; candidateN = 0
-            holdPose = P.NONE
-            hud(HudState(false, curX, curY, 0, false, 0f, null, null, "MÃO: NÃO VEJO$pcSuffix", false))
+            hud(state(false, 0f, null, null, "MOSTRE A MÃO PARA A CÂMERA$pc"))
             return
         }
         if (handSince == 0L) handSince = now
@@ -132,71 +120,30 @@ class GestureEngine(
         fun x(i: Int) = p[i * 2] * aspect   // x em unidades iguais às de y
         fun y(i: Int) = p[i * 2 + 1]
         fun d(a: Int, b: Int) = hypot(x(a) - x(b), y(a) - y(b))
-
         val size = max(d(0, 9), 0.02f)
-        fun ext(tip: Int, pip: Int) = d(tip, 0) > d(pip, 0) * 1.08f
-        val idx = ext(8, 6)
-        val mid = ext(12, 10)
-        val ring = ext(16, 14)
-        val pnk = ext(20, 18)
 
-        val raw = when {
-            idx && !mid && !ring && !pnk -> P.POINT
-            idx && mid && !ring && !pnk -> P.SCROLL
-            !idx && !mid && !ring && !pnk -> P.FIST
-            idx && mid && ring && pnk -> P.PALM
-            idx && mid && ring && !pnk -> P.THREE
-            idx && !mid && !ring && pnk -> P.ROCK
-            else -> P.OTHER
-        }
-        if (raw == candidate) candidateN++ else { candidate = raw; candidateN = 1 }
-        if (candidateN >= 2 || pose == P.NONE) pose = candidate
-
-        // polegar: aberto (arminha) ou fechado (encostado no lado do indicador)
-        val thumb = min(d(4, 5), d(4, 6)) / size
-        if (thumb > 0.70f && !pinchOn) thumbOpenAt = now
-        val wasClosed = thumbClosed
-        if (thumbClosed && thumb > 0.62f) thumbClosed = false
-        else if (!thumbClosed && thumb < 0.42f) thumbClosed = true
-
-        // pinça: polegar na PONTA do indicador, com o indicador esticado para fora
-        // (no punho fechado o polegar também encosta na ponta, mas o dedo fica perto do pulso)
-        val tipRatio = d(4, 8) / size
-        val tipOut = d(8, 0) / size
-        if (!pinchOn && tipRatio < 0.30f && tipOut > 1.15f && now - handSince > 200) pinchOn = true
-        else if (pinchOn && (tipRatio > 0.45f || tipOut < 1.0f)) pinchOn = false
-
-        // ponta do dedo: um pouco da junta de baixo junto, treme menos
-        val tx = 0.75f * x(8) + 0.25f * x(7)
-        val ty = 0.75f * y(8) + 0.25f * y(7)
-        val fx = fxF.filter(tx, now)
-        val fy = fyF.filter(ty, now)
-        val dt = if (lastT == 0L) 0.033f else max((now - lastT) / 1000f, 0.001f)
-        lastT = now
-
-        var label: String? = null
-        var progress = 0f
-
-        // ---------------- mover (só com o indicador levantado)
-        val canMove = pose == P.POINT || pressed
-        if (refX.isNaN() || !canMove) {
+        // ---------- cursor: segue o centro da palma (quase não mexe quando você junta os dedos)
+        val cx = (x(0) + x(5) + x(9) + x(13) + x(17)) / 5f
+        val cy = (y(0) + y(5) + y(9) + y(13) + y(17)) / 5f
+        val fx = fxF.filter(cx, now)
+        val fy = fyF.filter(cy, now)
+        if (refX.isNaN()) {
             refX = fx; refY = fy
         } else {
             val vx = fx - refX
             val vy = fy - refY
             val dd = hypot(vx, vy)
-            val dz = 0.018f * size // folga pequena: tremidinha não mexe, movimento lento SIM
+            val dz = 0.015f * size // folga pequena: tremidinha não mexe, movimento lento SIM
             if (dd > dz) {
                 val k = (dd - dz) / dd
                 val mx = vx * k
                 val my = vy * k
                 refX += mx; refY += my
-                val hu = hypot(mx, my) / size                    // em "tamanhos de mão"
-                val speed = hu / dt
-                val accel = (0.35f + 0.32f * speed).coerceIn(0.35f, 2.4f) // devagar = preciso, rápido = longe
-                val g = 0.55f * cfg.speed * accel
-                val frozen = now < frozenUntil || clickPendingAt != 0L || (pressed && now - pressStart < 220)
-                if (!frozen) {
+                val dt = max(hist.lastOrNull()?.let { (now - it[0].toLong()) / 1000f } ?: 0.033f, 0.001f)
+                val speed = hypot(mx, my) / size / dt                      // "tamanhos de mão" por segundo
+                val accel = (0.45f + 0.35f * speed).coerceIn(0.45f, 2.6f)  // devagar = preciso, rápido = longe
+                val g = 0.9f * cfg.speed * accel
+                if (now >= frozenUntil) {
                     curX = (curX + mx / size * g).coerceIn(0f, 1f)
                     curY = (curY + my / size * g / sqrt(max(cfg.screenHW, 0.3f))).coerceIn(0f, 1f)
                 }
@@ -205,45 +152,57 @@ class GestureEngine(
         hist.add(floatArrayOf(now.toFloat(), curX, curY))
         while (hist.size > 20) hist.removeAt(0)
 
-        // ---------------- clique: abrir e fechar o polegar
-        if (!wasClosed && thumbClosed && now - thumbOpenAt < 1500 && now - pinchEndAt > 700 &&
-            pose == P.POINT && raw == P.POINT && !pinchOn && !pressed && now - handSince > 200
-        ) {
-            clickPendingAt = now
-            setAnchor(now - 100)
-            curX = anchorX; curY = anchorY
-        }
-        if (clickPendingAt != 0L) {
-            if (pinchOn || pose != P.POINT) {
-                clickPendingAt = 0L // virou pinça ou fechou a mão: não é clique
-            } else if (now - clickPendingAt >= 90) {
-                clickPendingAt = 0L
-                frozenUntil = now + 150
-                out.tap(anchorX, anchorY)
-                flash(if (out.isPc) "CLIQUE" else "TOQUE", now)
-            }
-        }
+        // ---------- pinça: polegar na ponta do indicador
+        // (no punho fechado o polegar também encosta, mas o indicador fica perto do pulso)
+        val tipRatio = d(4, 8) / size
+        val tipOut = d(8, 0) / size
+        val was = pinchOn
+        if (!pinchOn && tipRatio < 0.30f && tipOut > 1.05f && now - handSince > 200) pinchOn = true
+        else if (pinchOn && tipRatio > 0.45f) pinchOn = false
 
-        // ---------------- pinça: segurar = toque longo, mover = arrastar
-        if (pinchOn && !pressed) {
-            pressed = true
+        var label: String? = null
+        var progress = 0f
+
+        if (pinchOn && !was) {
+            // o lugar do cursor ~120ms antes: antes da mão balançar para juntar os dedos
+            var best: FloatArray? = null
+            var bestDiff = Long.MAX_VALUE
+            for (h in hist) {
+                val diff = abs(h[0].toLong() - (now - 120))
+                if (diff < bestDiff) { bestDiff = diff; best = h }
+            }
+            anchorX = best?.get(1) ?: curX
+            anchorY = best?.get(2) ?: curY
+            curX = anchorX; curY = anchorY
+            frozenUntil = now + 200
             pressStart = now
             dragging = false
             longFired = false
-            setAnchor(now - 120)
-            curX = anchorX; curY = anchorY
-        } else if (!pinchOn && pressed) {
-            release()
-            pinchEndAt = now
+            dockHit = dockAt(anchorX, anchorY)
+            lastRepeat = 0L
+        } else if (!pinchOn && was) {
+            pinchOn = true // para o endPinch saber o que terminar
+            endPinch(cancel = false)
         }
-        if (pressed) {
-            if (!dragging && !longFired) {
+
+        if (pinchOn) {
+            val dk = dockHit
+            if (dk != null) {
+                // botão da lateral: rolar repete enquanto segura; os outros agem ao soltar
+                label = dk.name
+                if (dk.action == DockAction.SCROLL_UP || dk.action == DockAction.SCROLL_DOWN) {
+                    if (now - lastRepeat > 220) {
+                        lastRepeat = now
+                        out.scrollStep(if (dk.action == DockAction.SCROLL_UP) -1 else 1)
+                    }
+                }
+                curX = anchorX; curY = anchorY
+            } else if (!dragging && !longFired) {
                 if (dist(curX - anchorX, curY - anchorY) > 0.035f) {
                     dragging = true
                     out.dragStart(anchorX, anchorY)
                 } else {
-                    progress = ((now - pressStart) / 650f).coerceIn(0f, 1f)
-                    label = "SEGURANDO"
+                    progress = ((now - pressStart) / 700f).coerceIn(0f, 1f)
                     if (progress >= 1f) {
                         longFired = true
                         out.longPress(anchorX, anchorY)
@@ -254,97 +213,72 @@ class GestureEngine(
             }
             if (dragging) {
                 out.dragMove(curX, curY)
-                label = "ARRASTANDO"
+                label = if (out.isPc) "ARRASTANDO" else "ARRASTANDO / ROLANDO"
             }
-        }
-
-        // ---------------- rolar (indicador + dedo do meio)
-        if (pose == P.SCROLL && !pressed) {
-            if (!scrolling) {
-                scrolling = true
-                scrollRefY = fy
-                out.scrollBegin(curX, curY)
-            }
-            val dy = (fy - scrollRefY) / size * 0.6f / sqrt(max(cfg.screenHW, 0.3f)) * cfg.speed
-            out.scrollMove(curX, (curY + dy).coerceIn(0f, 1f))
-            label = "ROLANDO"
-        } else {
-            stopScroll()
-        }
-
-        // ---------------- gestos de segurar parado
-        val nav = when (pose) {
-            P.FIST -> Nav.BACK
-            P.PALM -> Nav.HOME
-            P.THREE -> Nav.RECENTS
-            P.ROCK -> Nav.NOTIFICATIONS
-            else -> null
-        }
-        if (nav != null && !pressed && now - handSince > 400) {
-            val hx = x(9); val hy = y(9)
-            if (holdPose != pose) {
-                holdPose = pose; holdSince = now; holdFired = false; holdX = hx; holdY = hy
-            }
-            if (hypot(hx - holdX, hy - holdY) > size * 0.35f) { // a mão está andando: não conta
-                holdSince = now; holdX = hx; holdY = hy
-            }
-            if (!holdFired) {
-                val need = if (pose == P.PALM) 1000f else 800f
-                progress = ((now - holdSince) / need).coerceIn(0f, 1f)
-                label = navName(nav)
-                if (progress >= 1f && now - lastNav > 1200) {
-                    holdFired = true
-                    lastNav = now
-                    out.nav(nav)
-                    flash(navName(nav), now)
-                    progress = 0f
-                }
-            }
-        } else {
-            holdPose = P.NONE
         }
 
         out.move(curX, curY)
         if (flashLabel != null && now < flashUntil) label = flashLabel
-        val status = when {
-            pressed -> "● PINÇA"
-            pose == P.POINT -> "● DEDO"
-            pose == P.SCROLL -> "● ROLAR"
-            else -> "● MÃO (levante o indicador)"
-        } + pcSuffix
-        hud(HudState(true, curX, curY, 1, pressed, progress, label, p, status, false, showCursor = !out.isPc))
+        hud(state(true, progress, label, p, (if (pinchOn) "● PINÇA" else "● MÃO") + pc))
     }
 
-    private fun navName(n: Nav) = when (n) {
-        Nav.BACK -> "VOLTAR"
-        Nav.HOME -> if (out.isPc) "ÁREA DE TRABALHO" else "INÍCIO"
-        Nav.RECENTS -> if (out.isPc) "JANELAS" else "RECENTES"
-        Nav.NOTIFICATIONS -> "NOTIFICAÇÕES"
-    }
-
-    private fun setAnchor(t: Long) {
-        // o lugar do cursor um instante antes (antes do dedo balançar com o polegar)
-        var best: FloatArray? = null
-        var bestDiff = Long.MAX_VALUE
-        for (h in hist) {
-            val diff = abs(h[0].toLong() - t)
-            if (diff < bestDiff) { bestDiff = diff; best = h }
+    private fun endPinch(cancel: Boolean) {
+        if (!pinchOn) return
+        val dk = dockHit
+        when {
+            dragging -> out.dragEnd(curX, curY)
+            cancel || longFired -> {}
+            dk != null -> {
+                when (dk.action) {
+                    DockAction.BACK -> out.nav(Nav.BACK)
+                    DockAction.HOME -> out.nav(Nav.HOME)
+                    DockAction.RECENTS -> out.nav(Nav.RECENTS)
+                    DockAction.NOTIFICATIONS -> out.nav(Nav.NOTIFICATIONS)
+                    DockAction.SCROLL_UP, DockAction.SCROLL_DOWN ->
+                        if (lastRepeat == 0L) out.scrollStep(if (dk.action == DockAction.SCROLL_UP) -1 else 1)
+                }
+                flash(dk.name, lastT)
+            }
+            else -> {
+                out.tap(anchorX, anchorY)
+                flash(if (out.isPc) "CLIQUE" else "TOQUE", lastT)
+            }
         }
-        anchorX = best?.get(1) ?: curX
-        anchorY = best?.get(2) ?: curY
-    }
-
-    private fun release() {
-        if (!pressed) return
-        pressed = false
-        if (dragging) out.dragEnd(curX, curY)
+        pinchOn = false
         dragging = false
         longFired = false
+        dockHit = null
     }
 
-    private fun stopScroll() {
-        if (!scrolling) return
-        scrolling = false
-        out.scrollEnd(curX, curY)
+    companion object {
+        /** Barra lateral do PC (direita da tela). Igual no programa do PC. */
+        fun pcDock(): List<DockItem> = stack(
+            0.962f, 0.998f, 0.075f,
+            listOf(
+                Triple(DockAction.SCROLL_UP, "▲", "ROLAR ↑"),
+                Triple(DockAction.SCROLL_DOWN, "▼", "ROLAR ↓"),
+                Triple(DockAction.BACK, "◀", "VOLTAR"),
+                Triple(DockAction.HOME, "⌂", "ÁREA DE TRABALHO"),
+                Triple(DockAction.RECENTS, "▢", "JANELAS")
+            )
+        )
+
+        /** Barra lateral do celular. w/h = largura/altura do botão em frações da tela. */
+        fun phoneDock(w: Float, h: Float): List<DockItem> = stack(
+            1f - w - 0.01f, 0.99f, h,
+            listOf(
+                Triple(DockAction.BACK, "◀", "VOLTAR"),
+                Triple(DockAction.HOME, "●", "INÍCIO"),
+                Triple(DockAction.RECENTS, "▢", "RECENTES"),
+                Triple(DockAction.NOTIFICATIONS, "▼", "NOTIFICAÇÕES")
+            )
+        )
+
+        private fun stack(x0: Float, x1: Float, h: Float, items: List<Triple<DockAction, String, String>>): List<DockItem> {
+            val top = 0.5f - h * items.size / 2f
+            return items.mapIndexed { i, (a, icon, name) ->
+                DockItem(x0, top + i * h, x1, top + (i + 1) * h, a, icon, name)
+            }
+        }
     }
 }

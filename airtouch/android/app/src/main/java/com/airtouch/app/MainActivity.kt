@@ -299,17 +299,15 @@ class MainActivity : Activity() {
         val help = card("Como usar")
         help.addView(
             text(
-                "Tudo com o dedo indicador. Levante o indicador com a palma virada para a câmera.\n\n" +
-                    "• Mexer o indicador: mexe o cursor (como um mouse)\n" +
-                    "• Fechar o indicador: o cursor para. Reposicione a mão e levante de novo\n" +
-                    "• Clique: abra o polegar (como uma arminha) e encoste no lado do indicador\n" +
-                    "• Encostar e segurar: toque longo / clique direito\n" +
-                    "• Encostar e mover o indicador: arrastar\n" +
-                    "• Indicador + dedo do meio levantados, subindo/descendo: rolar\n" +
-                    "• Punho fechado parado: voltar\n" +
-                    "• Mão aberta parada: tela inicial (PC: área de trabalho)\n" +
-                    "• Três dedos parado: recentes (PC: janelas)\n" +
-                    "• Indicador + mindinho parado: notificações\n\n" +
+                "Só duas coisas:\n\n" +
+                    "✋ MEXER A MÃO = mexe o cursor\n" +
+                    "     (devagar = preciso, rápido = longe)\n\n" +
+                    "🤏 JUNTAR POLEGAR E INDICADOR (pinça)\n" +
+                    "     • juntar e soltar = toque\n" +
+                    "     • segurar parado = toque longo\n" +
+                    "     • segurar e mover = arrastar / rolar a tela\n\n" +
+                    "Voltar, início, recentes e notificações: são os botões na lateral direita da tela. " +
+                    "Leve o cursor até lá e faça a pinça.\n\n" +
                     "Pausar: pela notificação ou pelo botão aqui. " +
                     "Dica: deixe o aparelho parado na sua frente, com o rosto bem iluminado.",
                 13f, Color.WHITE

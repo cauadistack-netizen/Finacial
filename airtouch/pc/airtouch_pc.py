@@ -29,7 +29,7 @@ if platform.system() == "Windows":
         except Exception:
             pass
 
-from engine import Config, Engine, Hud  # noqa: E402
+from engine import Config, Engine, Hud, pc_dock  # noqa: E402
 
 PORT = 47777
 BEACON_PORT = 47778
@@ -273,6 +273,7 @@ class App:
 
         self._build()
         self._build_overlays()
+        self._build_dock()
         self._hotkey()
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
         self.root.after(30, self.tick)
@@ -338,15 +339,14 @@ class App:
         help_.pack(fill="x", pady=4)
         ttk.Label(help_, text="Gestos", style="Head.TLabel").pack(anchor="w")
         ttk.Label(help_, justify="left", wraplength=360, text=(
-            "Levante o indicador com a palma virada para a câmera.\n"
-            "• Mexer o indicador: mexe o mouse (como um mouse de verdade)\n"
-            "• Fechar o indicador: o mouse para (reposicione a mão)\n"
-            "• Abrir o polegar e fechar de novo: clique\n"
-            "• Pinça (polegar na ponta do indicador) segurando: clique direito\n"
-            "• Pinça e mover: arrastar\n"
-            "• Indicador + dedo do meio, subir/descer: rolar\n"
-            "• Punho parado: voltar · Mão aberta parada: área de trabalho\n"
-            "• Três dedos parado: janelas · Chifrinho: notificações"
+            "Só duas coisas:\n"
+            "✋ MEXER A MÃO = mexe o mouse (devagar = preciso, rápido = longe)\n"
+            "🤏 JUNTAR POLEGAR E INDICADOR (pinça)\n"
+            "    • juntar e soltar = clique\n"
+            "    • segurar parado = clique direito\n"
+            "    • segurar e mover = arrastar\n"
+            "Rolar, voltar, área de trabalho e janelas: botões na lateral direita.\n"
+            "Leve o mouse até lá e faça a pinça (para rolar, segure)."
         )).pack(anchor="w")
 
     def _build_overlays(self):
@@ -362,6 +362,36 @@ class App:
         self.tip.withdraw()
         self.tip_shown = False
 
+
+    def _build_dock(self):
+        # barra lateral com botões (os mesmos que o app do celular usa quando controla o PC)
+        self.dock_items = pc_dock()
+        first, last = self.dock_items[0], self.dock_items[-1]
+        x0, y0 = int(first.x0 * self.sw), int(first.y0 * self.sh)
+        w, h = int((last.x1 - first.x0) * self.sw), int((last.y1 - first.y0) * self.sh)
+        self.dock = tk.Toplevel(self.root)
+        self.dock.overrideredirect(True)
+        self.dock.attributes("-topmost", True)
+        try:
+            self.dock.attributes("-alpha", 0.85)
+        except tk.TclError:
+            pass
+        self.dock.geometry(f"{w}x{h}+{x0}+{y0}")
+        self.dock.configure(bg=BG)
+        self.dock_labels = []
+        for it in self.dock_items:
+            lab = tk.Label(self.dock, text=it.icon, bg=CARD, fg="white", font=("Segoe UI", 16, "bold"))
+            lab.place(x=2, y=int((it.y0 - first.y0) * self.sh) + 2, width=w - 4, height=int((it.y1 - it.y0) * self.sh) - 4)
+            lab.bind("<Button-1>", lambda _e, a=it.action: self._dock_action(a))
+            self.dock_labels.append(lab)
+        self.dock.withdraw()
+        self.dock_shown = False
+
+    def _dock_action(self, action):
+        if action in ("scroll_up", "scroll_down"):
+            self.output.scroll_step(-1 if action == "scroll_up" else 1)
+        else:
+            self.output.nav(action)
 
     def _hotkey(self):
         try:
@@ -479,6 +509,21 @@ class App:
 
     def _draw_overlays(self):
         h = self.hud_state
+        # barra lateral: aparece enquanto está ligado; acende o botão embaixo do mouse
+        if self.worker and not self.dock_shown:
+            self.dock.deiconify(); self.dock_shown = True
+        elif not self.worker and self.dock_shown:
+            self.dock.withdraw(); self.dock_shown = False
+        if self.dock_shown:
+            try:
+                mx, my = self.output.mouse.position
+            except Exception:
+                mx, my = -1, -1
+            nx, ny = mx / self.sw, my / self.sh
+            for it, lab in zip(self.dock_items, self.dock_labels):
+                hot = it.contains(nx, ny)
+                lab.configure(bg=CYAN if hot else CARD, fg=BG if hot else "white")
+            self.dock.lift()
         # balão perto do mouse
         label = h.label
         if self.flash_text and time.monotonic() < self.flash_until:

@@ -23,7 +23,9 @@ class HudState(
     val calibrating: Boolean,
     val calX: Float = 0.5f,    // alvo da calibração
     val calY: Float = 0.5f,
-    val showCursor: Boolean = true
+    val showCursor: Boolean = true,
+    val hover: DockItem? = null,          // botão da lateral embaixo do cursor
+    val dock: List<DockItem> = emptyList()
 )
 
 object Prefs {
