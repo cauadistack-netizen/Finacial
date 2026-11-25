@@ -1,4 +1,4 @@
-# AirTouch 10.2
+# AirTouch 10.3
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -117,6 +117,10 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 10.3
+
+- Corrigido: arrastar abria o item que estava embaixo. No plano B, as deslizadas muito curtas eram entendidas pelo Android como toque. Agora cada uma é bem maior que o limite de toque do próprio celular. Um teste com o serviço real do Android, num simulador, confere isso.
 
 ## O que mudou na 10.2
 

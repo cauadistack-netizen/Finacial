@@ -278,7 +278,16 @@ class AirAccessibilityService : AccessibilityService() {
     // Quando isso acontece, trocamos para pequenas deslizadas seguidas (20 por segundo)
     // que acompanham a mão: a tela continua andando em tempo real em qualquer aparelho.
     // ---------------------------------------------------------------
-    private var liveBroken = false   // vale enquanto o serviço estiver ligado: não tenta de novo o jeito contínuo
+    internal var liveBroken = false  // vale enquanto o serviço estiver ligado: não tenta de novo o jeito contínuo
+
+    /** Só para testes: recebe os gestos em vez do sistema. */
+    internal var gestureSink: ((GestureDescription) -> Unit)? = null
+
+    private fun send(g: GestureDescription, cb: GestureResultCallback?): Boolean {
+        val sink = gestureSink
+        if (sink != null) { sink(g); return true }
+        return dispatchGesture(g, cb, if (cb != null) main else null)
+    }
 
     private var chunkActive = false
     private var chunkMoved = false
@@ -293,27 +302,35 @@ class AirAccessibilityService : AccessibilityService() {
         override fun run() {
             if (!chunkActive) return
             val dx = chunkTarget[0] - chunkLast[0]; val dy = chunkTarget[1] - chunkLast[1]
-            if (kotlin.math.hypot(dx, dy) >= 4f) {
+            val d = kotlin.math.hypot(dx, dy)
+            // Cada deslizada precisa ser BEM maior que o limite de "toque" do Android (touch slop);
+            // senão o Android acha que foi um toque e abre o que está embaixo do dedo.
+            val minChunk = 3f * android.view.ViewConfiguration.get(this@AirAccessibilityService).scaledTouchSlop
+            if (d >= minChunk || (chunkEnding && chunkMoved && d >= minChunk * 0.6f)) {
                 chunkMoved = true
                 val p = Path().apply { moveTo(chunkLast[0], chunkLast[1]); lineTo(chunkTarget[0], chunkTarget[1]) }
-                dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 50)).build(), null, null)
+                val dur = (d / 1.5f).toLong().coerceIn(60L, 160L)
+                send(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, dur)).build(), null)
                 chunkLast = chunkTarget.copyOf()
+            } else if (d >= minChunk * 0.25f) {
+                chunkMoved = true   // a mão já está andando: não é toque nem toque longo (só ainda não andou o suficiente)
             } else if (!chunkMoved && !chunkLongDone && android.os.SystemClock.uptimeMillis() - chunkDownAt > 600) {
                 // parado: o Android faria toque longo com o dedo encostado; aqui fazemos um toque longo de verdade
                 chunkLongDone = true
                 val p = Path().apply { moveTo(chunkStart[0], chunkStart[1]) }
-                dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 800)).build(), null, null)
+                send(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 800)).build(), null)
                 buzz(40)
             }
             if (chunkEnding) {
+                // só é toque se a mão NÃO andou nada
                 if (!chunkMoved && !chunkLongDone) {
                     val p = Path().apply { moveTo(chunkStart[0], chunkStart[1]) }
-                    dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
+                    send(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null)
                 }
                 chunkActive = false
                 return
             }
-            main.postDelayed(this, 50)
+            main.postDelayed(this, 60)
         }
     }
 
