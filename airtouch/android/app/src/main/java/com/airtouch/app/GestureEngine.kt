@@ -1,9 +1,12 @@
 package com.airtouch.app
 
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /** Um botão da barra lateral (coordenadas 0..1 da tela controlada). */
 class DockItem(
@@ -13,7 +16,19 @@ class DockItem(
     fun contains(x: Float, y: Float) = x in x0..x1 && y in y0..y1
 }
 
-enum class DockAction { BACK, HOME, RECENTS, NOTIFICATIONS, SCROLL_UP, SCROLL_DOWN }
+enum class DockAction { BACK, HOME, RECENTS, NOTIFICATIONS, SCROLL_UP, SCROLL_DOWN, KEYBOARD }
+
+/** Um comando pronto do menu (ex.: abrir YouTube, volume, print). */
+class MenuItem(val id: String, val icon: String, val label: String)
+
+/** Onde um item do menu está desenhado na tela (centro e "raio" em frações da tela). */
+class MenuSlot(val item: MenuItem, val cx: Float, val cy: Float, val rx: Float, val ry: Float) {
+    fun contains(x: Float, y: Float): Boolean {
+        val dx = (x - cx) / rx
+        val dy = (y - cy) / ry
+        return dx * dx + dy * dy <= 1.3f
+    }
+}
 
 /** Bordas da tela, de onde saem os gestos de navegação (igual ao HyperOS do Poco). */
 enum class Edge { NONE, BOTTOM, LEFT, RIGHT, TOP }
@@ -29,12 +44,14 @@ enum class EdgeAction(val label: String) {
  * Configuração que pode mudar com o app ligado.
  * reach     = alcance: maior = a "tela no ar" fica menor (mexe menos a mão).
  * screenHW  = altura / largura da tela controlada (celular em pé ~2.1, PC ~0.56).
+ * menu      = comandos prontos do menu (mão aberta).
  */
 class EngineConfig(
     @Volatile var reach: Float = 1f,
     @Volatile var screenHW: Float = 2f,
     @Volatile var dock: List<DockItem> = emptyList(),
-    @Volatile var rightEdgeBack: Boolean = true   // no PC a borda direita tem os botões de rolar
+    @Volatile var rightEdgeBack: Boolean = true,  // no PC a borda direita tem os botões
+    @Volatile var menu: List<MenuItem> = emptyList()
 )
 
 /**
@@ -46,7 +63,9 @@ class EngineConfig(
  *        fechar e abrir      → toque / clique
  *        fechar e manter     → toque longo / clique direito
  *        fechar e mover      → arrastar (no celular, é assim que se rola a tela)
- *  • Passar o dedo RÁPIDO para cima/baixo (sem fechar o polegar) → próximo/anterior (feed, reels)
+ *  • Dedo RÁPIDO para cima/baixo (polegar aberto) → próximo/anterior (feed, reels)
+ *  • Mão ABERTA parada (meio segundo) → abre/fecha o menu de comandos prontos
+ *  • DUAS mãos em L, feche os dois polegares e afaste/aproxime → zoom
  *
  * Navegação igual à do celular com gestos (HyperOS): feche o polegar NA BORDA e deslize:
  *        de baixo para cima          → início   (subir e segurar → apps recentes)
@@ -67,6 +86,17 @@ class GestureEngine(
     @Volatile
     var paused = false
 
+    /** O que dá para saber de uma mão num quadro. */
+    private class HandInfo(
+        val p: FloatArray,
+        val tipX: Float, val tipY: Float,   // ponta do indicador (na imagem)
+        val thumb: Float,                    // distância polegar→indicador (em "tamanhos de mão")
+        val pointing: Boolean,               // indicador esticado
+        val palmOpen: Boolean,               // mão aberta (os 4 dedos e o polegar)
+        val size: Float,
+        val cx: Float, val cy: Float         // centro da palma
+    )
+
     private var curX = 0.5f
     private var curY = 0.5f
     private val hist = ArrayList<FloatArray>() // t, x, y
@@ -74,15 +104,33 @@ class GestureEngine(
     private val fyF = OneEuro(1.0f, 3f)
     private var lastT = 0L
     private var handSince = 0L
+    private var lastTipX = Float.NaN
+    private var lastTipY = Float.NaN
 
     // polegar: só toca depois de ter visto o polegar ABERTO (o "L"), para não tocar sozinho
     private var thumbArmed = false
     private var closeN = 0
 
+    // segunda mão (zoom)
+    private var armed2 = false
+    private var closeN2 = 0
+    private var zooming = false
+    private var zoomD0 = 1f
+    private var zoomScale = 1f
+
     // deslizar rápido (feed, reels)
     private val rawHist = ArrayList<FloatArray>() // t, x, y sem filtro
     private var lastFling = -10_000L
     private var lastFlingDir = 0
+
+    // menu de comandos prontos
+    private var menu: List<MenuSlot>? = null
+    private var menuOpenedAt = 0L
+    private var palmSince = 0L
+    private var palmFired = false
+    private var palmX = 0f
+    private var palmY = 0f
+    private var menuTouch = false
 
     // toque
     private var touching = false
@@ -107,12 +155,20 @@ class GestureEngine(
     private var flashUntil = 0L
 
     fun shutdown() = synchronized(lock) {
+        stopZoom()
         endTouch(cancel = true)
+        menu = null
         hud(HudState(false, 0f, 0f, 0, false, 0f, null, null, "", false))
     }
 
-    /** p = 21 pontos (x,y) da mão já espelhada, ou null. aspect = largura/altura da imagem. */
-    fun onHand(p: FloatArray?, aspect: Float, now: Long) = synchronized(lock) { frame(p, aspect, now) }
+    /** Uma mão só (ou nenhuma). p = 21 pontos (x,y) já espelhados. aspect = largura/altura da imagem. */
+    fun onHand(p: FloatArray?, aspect: Float, now: Long) =
+        onHands(if (p == null) emptyList() else listOf(p), aspect, now)
+
+    /** Todas as mãos que a câmera viu (0, 1 ou 2). */
+    fun onHands(hands: List<FloatArray>, aspect: Float, now: Long) = synchronized(lock) {
+        frame(hands.filter { it.size >= 42 }, aspect, now)
+    }
 
     private fun flash(text: String, now: Long) {
         flashLabel = text
@@ -121,7 +177,9 @@ class GestureEngine(
 
     private fun dist(dx: Float, dy: Float) = hypot(dx, dy * cfg.screenHW)
 
-    private fun dockAt(x: Float, y: Float) = cfg.dock.firstOrNull { it.contains(x, y) }
+    private fun dockAt(x: Float, y: Float) = if (menu != null) null else cfg.dock.firstOrNull { it.contains(x, y) }
+
+    private fun slotAt(x: Float, y: Float) = menu?.firstOrNull { it.contains(x, y) }
 
     /** Área da câmera que vira a tela inteira (a "tela no ar"). */
     fun box(): FloatArray {
@@ -132,8 +190,18 @@ class GestureEngine(
         return floatArrayOf(0.5f - w / 2, cy - w / 2, 0.5f + w / 2, cy + w / 2)
     }
 
+    /** Ponto da imagem da câmera → ponto da tela (0..1). */
+    private fun toScreen(ix: Float, iy: Float): FloatArray {
+        val b = box()
+        return floatArrayOf(
+            ((ix - b[0]) / (b[2] - b[0])).coerceIn(0f, 1f),
+            ((iy - b[1]) / (b[3] - b[1])).coerceIn(0f, 1f)
+        )
+    }
+
     /** Em qual borda o ponto está (as bordas são largas para ficar fácil com o dedo no ar). */
     fun edgeAt(x: Float, y: Float): Edge = when {
+        menu != null -> Edge.NONE
         y > 0.90f -> Edge.BOTTOM
         x < 0.08f -> Edge.LEFT
         x > 0.92f && cfg.rightEdgeBack -> Edge.RIGHT
@@ -141,9 +209,37 @@ class GestureEngine(
         else -> Edge.NONE
     }
 
-    private fun state(visible: Boolean, progress: Float, label: String?, p: FloatArray?, status: String) =
+    /** Menu em roda no meio da tela (redondo de verdade, em celular em pé ou PC deitado). */
+    fun layoutMenu(): List<MenuSlot> {
+        val items = cfg.menu
+        val hw = cfg.screenHW
+        val ux = if (hw >= 1f) 1f else hw       // "unidade" = lado menor da tela
+        val uy = if (hw >= 1f) 1f / hw else 1f
+        val r = 0.34f
+        return items.mapIndexed { i, it ->
+            val a = -PI / 2 + 2 * PI * i / items.size
+            MenuSlot(it, 0.5f + (r * cos(a)).toFloat() * ux, 0.5f + (r * sin(a)).toFloat() * uy, 0.095f * ux, 0.095f * uy)
+        }
+    }
+
+    private fun analyze(p: FloatArray, aspect: Float): HandInfo {
+        fun x(i: Int) = p[i * 2] * aspect   // x em unidades iguais às de y (para medir distâncias)
+        fun y(i: Int) = p[i * 2 + 1]
+        fun d(a: Int, b: Int) = hypot(x(a) - x(b), y(a) - y(b))
+        fun ext(tip: Int, pip: Int) = d(tip, 0) > d(pip, 0) * 1.08f
+        val size = max(d(0, 9), 0.02f)
+        val thumb = minOf(d(4, 5), d(4, 6), d(4, 7), d(4, 8)) / size
+        val pointing = ext(8, 6)
+        val palmOpen = pointing && ext(12, 10) && ext(16, 14) && ext(20, 18) && thumb > 0.55f
+        return HandInfo(
+            p, 0.8f * p[16] + 0.2f * p[14], 0.8f * p[17] + 0.2f * p[15], thumb, pointing, palmOpen, size,
+            (x(0) + x(5) + x(17)) / 3f, (y(0) + y(5) + y(17)) / 3f
+        )
+    }
+
+    private fun state(visible: Boolean, progress: Float, label: String?, p: FloatArray?, status: String, p2: FloatArray? = null) =
         HudState(
-            visible, curX, curY, 1, touching, progress, label, p, status, false,
+            visible, curX, curY, 1, touching || zooming, progress, label, p, status, false,
             showCursor = !out.isPc, hover = if (visible) dockAt(curX, curY) else null,
             dock = if (out.isPc) emptyList() else cfg.dock, box = box(),
             edge = when {
@@ -151,43 +247,53 @@ class GestureEngine(
                 touching -> if (edgeActive) edge else Edge.NONE
                 dockAt(curX, curY) != null -> Edge.NONE
                 else -> edgeAt(curX, curY)
-            }
+            },
+            hand2 = p2, menu = menu, menuHover = if (visible) slotAt(curX, curY) else null,
+            zoom = if (zooming) zoomScale else 0f
         )
 
-    private fun frame(p: FloatArray?, aspect: Float, now: Long) {
-        val dt = if (lastT == 0L) 0.033f else ((now - lastT) / 1000f).coerceIn(0.001f, 0.2f)
+    private fun frame(hands: List<FloatArray>, aspect: Float, now: Long) {
         lastT = now
         val pc = if (out.isPc) " → PC" else ""
         if (paused) {
+            stopZoom()
             endTouch(cancel = true)
             hud(state(false, 0f, null, null, "⏸ PAUSADO"))
             return
         }
-        if (p == null || p.size < 42) {
+        if (hands.isEmpty()) {
+            stopZoom()
             endTouch(cancel = true)
             handSince = 0L
             thumbArmed = false
             closeN = 0
+            armed2 = false; closeN2 = 0
             rawHist.clear()
+            palmSince = 0L
+            lastTipX = Float.NaN
             fxF.reset(); fyF.reset()
             hud(state(false, 0f, null, null, "MOSTRE O INDICADOR PARA A CÂMERA$pc"))
             return
         }
         if (handSince == 0L) handSince = now
 
-        fun x(i: Int) = p[i * 2] * aspect   // x em unidades iguais às de y (para medir distâncias)
-        fun y(i: Int) = p[i * 2 + 1]
-        fun d(a: Int, b: Int) = hypot(x(a) - x(b), y(a) - y(b))
+        // ---------- qual mão é a do cursor: a que continua de onde o dedo estava
+        val infos = hands.map { analyze(it, aspect) }
+        val prim = if (infos.size == 1 || lastTipX.isNaN()) {
+            infos.firstOrNull { it.pointing } ?: infos[0]
+        } else {
+            infos.minByOrNull { hypot(it.tipX - lastTipX, it.tipY - lastTipY) }!!
+        }
+        val sec = infos.firstOrNull { it !== prim }
+        lastTipX = prim.tipX; lastTipY = prim.tipY
 
         // ---------- cursor = ponta do indicador dentro da "tela no ar"
-        val tx = 0.8f * p[16] + 0.2f * p[14]
-        val ty = 0.8f * p[17] + 0.2f * p[15]
         val b = box()
-        val rx = ((tx - b[0]) / (b[2] - b[0])).coerceIn(-0.05f, 1.05f)
-        val ry = ((ty - b[1]) / (b[3] - b[1])).coerceIn(-0.05f, 1.05f)
+        val rx = ((prim.tipX - b[0]) / (b[2] - b[0])).coerceIn(-0.05f, 1.05f)
+        val ry = ((prim.tipY - b[1]) / (b[3] - b[1])).coerceIn(-0.05f, 1.05f)
         val fx = fxF.filter(rx, now).coerceIn(0f, 1f)
         val fy = fyF.filter(ry, now).coerceIn(0f, 1f)
-        if (now >= frozenUntil) {
+        if (now >= frozenUntil && !zooming) {
             curX = fx; curY = fy
         }
         hist.add(floatArrayOf(now.toFloat(), curX, curY))
@@ -195,21 +301,81 @@ class GestureEngine(
         rawHist.add(floatArrayOf(now.toFloat(), rx, ry))
         while (rawHist.size > 12) rawHist.removeAt(0)
 
-        // ---------- polegar: aberto (L) ou fechado no indicador
-        val size = max(d(0, 9), 0.02f)
-        val thumb = minOf(d(4, 5), d(4, 6), d(4, 7), d(4, 8)) / size
-        val pointing = d(8, 0) > d(6, 0) * 1.08f          // indicador esticado
-        if (thumb > 0.60f && pointing) thumbArmed = true
-        closeN = if (thumb < 0.40f) closeN + 1 else 0
-        val wantTouch = if (touching) thumb < 0.52f
-        else thumbArmed && pointing && closeN >= 2 && now - handSince > 250
-        val thumbProgress = if (thumbArmed) ((0.62f - thumb) / 0.22f).coerceIn(0f, 1f) else 0f
+        // ---------- polegar da mão do cursor: aberto (L) ou fechado no indicador
+        if (prim.thumb > 0.60f && prim.pointing) thumbArmed = true
+        closeN = if (prim.thumb < 0.40f) closeN + 1 else 0
+        val wantTouch = if (touching || zooming) prim.thumb < 0.52f
+        else thumbArmed && prim.pointing && closeN >= 2 && now - handSince > 250
+        val thumbProgress = if (thumbArmed) ((0.62f - prim.thumb) / 0.22f).coerceIn(0f, 1f) else 0f
 
-        // ---------- deslizar rápido para cima/baixo (só com o polegar aberto)
-        if (!touching && thumbArmed) checkFling(now)
+        // ---------- segunda mão (para o zoom)
+        var secClosed = false
+        if (sec != null) {
+            if (sec.thumb > 0.60f && sec.pointing) armed2 = true
+            closeN2 = if (sec.thumb < 0.40f) closeN2 + 1 else 0
+            secClosed = if (zooming) sec.thumb < 0.52f else armed2 && sec.pointing && closeN2 >= 2
+        } else {
+            armed2 = false; closeN2 = 0
+        }
 
         var label: String? = null
         var progress = if (touching) 0f else thumbProgress
+
+        // ---------- ZOOM com as duas mãos
+        if (zooming) {
+            if (!wantTouch || !secClosed || sec == null) {
+                stopZoom()
+            } else {
+                val d = hypot((prim.tipX - sec.tipX) * aspect, prim.tipY - sec.tipY)
+                zoomScale = (d / zoomD0).coerceIn(0.2f, 5f)
+                out.zoomUpdate(zoomScale)
+                label = "ZOOM ${"%.1f".format(zoomScale)}×"
+                hud(state(true, 0f, label, prim.p, "● ZOOM$pc", sec.p))
+                out.move(curX, curY)
+                return
+            }
+        } else if (touching && secClosed && sec != null && !dragging && !longFired && dockHit == null &&
+            !edgeActive && !menuTouch
+        ) {
+            // as duas mãos fecharam o polegar: vira zoom (o toque da primeira não conta)
+            touching = false
+            dragging = false
+            zooming = true
+            zoomD0 = max(hypot((prim.tipX - sec.tipX) * aspect, prim.tipY - sec.tipY), 0.02f)
+            zoomScale = 1f
+            val c = toScreen((prim.tipX + sec.tipX) / 2f, (prim.tipY + sec.tipY) / 2f)
+            out.zoomStart(c[0], c[1])
+            hud(state(true, 0f, "ZOOM", prim.p, "● ZOOM$pc", sec.p))
+            return
+        }
+
+        // ---------- menu: mão aberta parada abre/fecha
+        if (!touching && prim.palmOpen) {
+            if (palmSince == 0L || hypot(prim.cx - palmX, prim.cy - palmY) > prim.size * 0.35f) {
+                palmSince = now; palmX = prim.cx; palmY = prim.cy
+            }
+            if (!palmFired) {
+                progress = ((now - palmSince) / 650f).coerceIn(0f, 1f)
+                label = if (menu == null) "MENU" else "FECHAR MENU"
+                if (progress >= 1f && cfg.menu.isNotEmpty()) {
+                    palmFired = true
+                    if (menu == null) {
+                        menu = layoutMenu(); menuOpenedAt = now
+                        out.menuShown(true)
+                    } else {
+                        closeMenu()
+                    }
+                    progress = 0f
+                }
+            }
+        } else {
+            palmSince = 0L
+            palmFired = false
+        }
+        if (menu != null && !touching && now - menuOpenedAt > 10_000) closeMenu()
+
+        // ---------- deslizar rápido para cima/baixo (só com o polegar aberto, sem menu)
+        if (!touching && thumbArmed && menu == null && !prim.palmOpen) checkFling(now)
 
         if (wantTouch && !touching) {
             touching = true
@@ -227,6 +393,7 @@ class GestureEngine(
             touchStart = now
             dragging = false
             longFired = false
+            menuTouch = menu != null
             dockHit = dockAt(anchorX, anchorY)
             lastRepeat = 0L
             edge = if (dockHit == null) edgeAt(anchorX, anchorY) else Edge.NONE
@@ -238,7 +405,9 @@ class GestureEngine(
 
         if (touching) {
             val dk = dockHit
-            if (dk != null) {
+            if (menuTouch) {
+                label = slotAt(anchorX, anchorY)?.item?.label ?: "FECHAR MENU"
+            } else if (dk != null) {
                 label = dk.name
                 if (dk.action == DockAction.SCROLL_UP || dk.action == DockAction.SCROLL_DOWN) {
                     if (now - lastRepeat > 220) {
@@ -259,7 +428,8 @@ class GestureEngine(
                         edgeMovedAt = now; edgeLastX = curX; edgeLastY = curY
                         updateEdge(now)
                         label = edgeAction?.label ?: edgeHint()
-                    } else {
+                    } else if (now - touchStart > 250 || sec == null) {
+                        // (com duas mãos espera um instante: pode ser o começo de um zoom)
                         dragging = true
                         out.dragStart(anchorX, anchorY)
                     }
@@ -283,11 +453,30 @@ class GestureEngine(
         if (flashLabel != null && now < flashUntil) label = flashLabel
         val status = when {
             touching -> "● TOCANDO"
-            !pointing -> "● FAÇA UM L COM A MÃO"
+            menu != null -> "● MENU: TOQUE NUM ITEM"
+            prim.palmOpen -> "● MÃO ABERTA"
+            !prim.pointing -> "● FAÇA UM L COM A MÃO"
             !thumbArmed -> "● ABRA O POLEGAR (L)"
+            sec != null -> "● DUAS MÃOS"
             else -> "● APONTANDO"
         }
-        hud(state(true, progress, label, p, status + pc))
+        hud(state(true, progress, label, prim.p, status + pc, sec?.p))
+    }
+
+    private fun closeMenu() {
+        if (menu == null) return
+        menu = null
+        out.menuShown(false)
+    }
+
+    private fun stopZoom() {
+        if (!zooming) return
+        zooming = false
+        out.zoomEnd()
+        thumbArmed = false   // abrir os polegares de novo antes do próximo toque
+        armed2 = false
+        closeN = 0; closeN2 = 0
+        flash("ZOOM ${"%.1f".format(zoomScale)}×", lastT)
     }
 
     /** Dedo passou rápido para cima ou para baixo: rola um item (feed, reels, stories). */
@@ -344,6 +533,14 @@ class GestureEngine(
         if (!touching) return
         val dk = dockHit
         when {
+            menuTouch -> if (!cancel) {
+                val s = slotAt(anchorX, anchorY)
+                closeMenu()
+                if (s != null) {
+                    out.menuAction(s.item.id, anchorX, anchorY)
+                    flash(s.item.label, lastT)
+                }
+            }
             dragging -> out.dragEnd(curX, curY)
             cancel || longFired -> {}
             edgeActive -> edgeAction?.let { a ->
@@ -364,6 +561,7 @@ class GestureEngine(
                     DockAction.HOME -> out.nav(Nav.HOME)
                     DockAction.RECENTS -> out.nav(Nav.RECENTS)
                     DockAction.NOTIFICATIONS -> out.nav(Nav.NOTIFICATIONS)
+                    DockAction.KEYBOARD -> out.menuAction("keyboard", anchorX, anchorY)
                     DockAction.SCROLL_UP, DockAction.SCROLL_DOWN ->
                         if (lastRepeat == 0L) out.scrollStep(if (dk.action == DockAction.SCROLL_UP) -1 else 1)
                 }
@@ -377,6 +575,7 @@ class GestureEngine(
         touching = false
         dragging = false
         longFired = false
+        menuTouch = false
         dockHit = null
         thumbArmed = false   // precisa abrir o polegar de novo para o próximo toque
         closeN = 0
@@ -391,8 +590,34 @@ class GestureEngine(
             0.962f, 0.998f, 0.075f,
             listOf(
                 Triple(DockAction.SCROLL_UP, "▲", "ROLAR ↑"),
-                Triple(DockAction.SCROLL_DOWN, "▼", "ROLAR ↓")
+                Triple(DockAction.SCROLL_DOWN, "▼", "ROLAR ↓"),
+                Triple(DockAction.KEYBOARD, "⌨", "TECLADO")
             )
+        )
+
+        /** Comandos prontos do celular (mão aberta abre o menu). */
+        fun phoneMenu() = listOf(
+            MenuItem("camera", "📷", "CÂMERA"),
+            MenuItem("youtube", "▶", "YOUTUBE"),
+            MenuItem("instagram", "📸", "INSTAGRAM"),
+            MenuItem("whatsapp", "💬", "WHATSAPP"),
+            MenuItem("like", "❤", "CURTIR"),
+            MenuItem("play_pause", "⏯", "TOCAR/PAUSAR"),
+            MenuItem("vol_up", "🔊", "VOLUME +"),
+            MenuItem("vol_down", "🔉", "VOLUME −"),
+            MenuItem("screenshot", "✂", "PRINT")
+        )
+
+        /** Comandos prontos do PC (iguais aos do programa do PC). */
+        fun pcMenu() = listOf(
+            MenuItem("keyboard", "⌨", "TECLADO"),
+            MenuItem("browser", "🌐", "NAVEGADOR"),
+            MenuItem("youtube", "▶", "YOUTUBE"),
+            MenuItem("files", "📁", "ARQUIVOS"),
+            MenuItem("screenshot", "✂", "PRINT"),
+            MenuItem("play_pause", "⏯", "TOCAR/PAUSAR"),
+            MenuItem("vol_up", "🔊", "VOLUME +"),
+            MenuItem("vol_down", "🔉", "VOLUME −")
         )
 
         private fun stack(x0: Float, x1: Float, h: Float, items: List<Triple<DockAction, String, String>>): List<DockItem> {

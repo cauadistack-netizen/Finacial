@@ -29,7 +29,8 @@ if platform.system() == "Windows":
         except Exception:
             pass
 
-from engine import EDGE_HINTS, Config, Engine, Hud, pc_dock  # noqa: E402
+from engine import EDGE_HINTS, Config, Engine, Hud, layout_menu, pc_dock, pc_menu  # noqa: E402
+from scifi import HoloOverlay, MenuPanel, VirtualKeyboard  # noqa: E402
 
 PORT = 47777
 BEACON_PORT = 47778
@@ -103,7 +104,7 @@ class CameraWorker(threading.Thread):
 
         hand = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
             base_options=BaseOptions(model_asset_path=model_path("hand", prog)),
-            running_mode=vision.RunningMode.VIDEO, num_hands=1,
+            running_mode=vision.RunningMode.VIDEO, num_hands=2,
             min_hand_detection_confidence=0.6, min_hand_presence_confidence=0.5, min_tracking_confidence=0.5))
 
         backend = cv2.CAP_DSHOW if platform.system() == "Windows" else cv2.CAP_ANY
@@ -137,21 +138,20 @@ class CameraWorker(threading.Thread):
                 last_ts = ts
                 now = int(time.monotonic() * 1000)
                 frame_no += 1
-                pts = None
                 res = hand.detect_for_video(image, ts)
-                if res.hand_landmarks:
-                    pts = [(lm.x, lm.y) for lm in res.hand_landmarks[0]]
-                engine.on_hand(pts, w / h, now)
+                hands = [[(lm.x, lm.y) for lm in hl] for hl in res.hand_landmarks]
+                engine.on_hands(hands, w / h, now)
 
                 # prévia pequena com o esqueleto da mão
                 small = cv2.resize(frame, (320, 240))
                 bx = engine.box()  # a "tela no ar": deixe a ponta do indicador dentro do quadrado verde
                 cv2.rectangle(small, (int(bx[0] * 320), int(bx[1] * 240)), (int(bx[2] * 320), int(bx[3] * 240)), (91, 255, 157), 2)
-                if pts:
+                for k, pts in enumerate(hands):
                     cv2.circle(small, (int(pts[8][0] * 320), int(pts[8][1] * 240)), 7, (91, 255, 157), 2)
+                    color = (255, 229, 0) if k == 0 else (255, 92, 138)
                     for a, b in HAND_LINKS:
                         cv2.line(small, (int(pts[a][0] * 320), int(pts[a][1] * 240)),
-                                 (int(pts[b][0] * 320), int(pts[b][1] * 240)), (255, 229, 0), 2)
+                                 (int(pts[b][0] * 320), int(pts[b][1] * 240)), color, 2)
                     for x, y in pts:
                         cv2.circle(small, (int(x * 320), int(y * 240)), 3, (214, 43, 255), -1)
                 self.app.set_preview(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
@@ -248,6 +248,16 @@ class PhoneReceiver(threading.Thread):
             out.auto_scroll_end()
         elif cmd == "step" and f:
             out.scroll_step(int(f[0]))
+        elif cmd == "zstart" and xy:
+            out.zoom_start(*xy)
+        elif cmd == "zoom" and f:
+            out.zoom_update(f[0])
+        elif cmd == "zend":
+            out.zoom_end()
+        elif cmd == "menushow" and f:
+            out.menu_shown(f[0] > 0)
+        elif cmd == "menu" and args:
+            out.menu_action(args[0])
         elif cmd == "fling" and f:
             out.fling(int(f[0]))
             self.app.flash("↑ PRÓXIMO" if f[0] > 0 else "↓ ANTERIOR")
@@ -283,6 +293,14 @@ class App:
         self._build()
         self._build_overlays()
         self._build_dock()
+        # visual sci-fi: teclado holográfico, menu em roda e mão holográfica (Windows)
+        self.keyboard = VirtualKeyboard(self.root, self.sw, self.sh, self.output.type_key)
+        self.menu_panel = MenuPanel(self.root, self.sw, self.sh)
+        self.holo = HoloOverlay(self.root, self.sw, self.sh)
+        self.output.key_at = self.keyboard.key_at
+        self.output.on_key = self.keyboard.press
+        self.output.on_menu = lambda cmd: self.events.put(("menu_cmd", cmd))
+        self.output.on_menu_shown = lambda opened: self.events.put(("menu_shown", opened))
         self._hotkey()
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
         self.root.after(30, self.tick)
@@ -350,14 +368,13 @@ class App:
         ttk.Label(help_, justify="left", wraplength=360, text=(
             "Faça um L com a mão (indicador para cima, polegar aberto):\n"
             "☝️ O mouse fica na ponta do indicador\n"
-            "👌 FECHE O POLEGAR NO INDICADOR = apertar o botão do mouse\n"
-            "    • fechar e abrir = clique · manter = clique direito · mover = arrastar\n"
+            "👌 FECHE O POLEGAR NO INDICADOR = clique (manter = direito · mover = arrastar)\n"
             "⚡ Dedo RÁPIDO para cima/baixo = rolar a página\n"
-            "BORDAS (feche o polegar na borda e deslize):\n"
-            "    • de baixo para cima = área de trabalho (segure = janelas)\n"
-            "    • embaixo, de lado = trocar de janela · da esquerda = voltar\n"
-            "    • de cima para baixo = notificações / central de ações\n"
-            "Rolar devagar: botões ▲ ▼ na direita. Quadrado verde na prévia = sua \"tela no ar\"."
+            "🖐 MÃO ABERTA parada = menu de comandos (navegador, YouTube, print, volume…)\n"
+            "🙌 DUAS MÃOS em L, feche os 2 polegares e afaste/aproxime = zoom\n"
+            "⌨ Botão ⌨ na direita (ou no menu) = teclado holográfico: toque nas teclas no ar\n"
+            "BORDAS (feche o polegar na borda e deslize): de baixo = área de trabalho,\n"
+            "    embaixo de lado = trocar janela, da esquerda = voltar, de cima = notificações"
         )).pack(anchor="w")
 
     def _build_overlays(self):
@@ -399,7 +416,9 @@ class App:
         self.dock_shown = False
 
     def _dock_action(self, action):
-        if action in ("scroll_up", "scroll_down"):
+        if action == "keyboard":
+            self.keyboard.show(not self.keyboard.visible)
+        elif action in ("scroll_up", "scroll_down"):
             self.output.scroll_step(-1 if action == "scroll_up" else 1)
         else:
             self.output.nav(action)
@@ -458,6 +477,8 @@ class App:
             self.worker.stop_flag.set()
         self.engine.shutdown()
         self.output.release_all()
+        self.keyboard.show(False)
+        self.menu_panel.show(None)
 
     def toggle_pause(self):
         if not self.worker:
@@ -498,6 +519,15 @@ class App:
                     self.pair.configure(text="")
                 elif kind == "pause":
                     self.toggle_pause()
+                elif kind == "menu_cmd" and val == "keyboard":
+                    self.keyboard.show(not self.keyboard.visible)
+                elif kind == "menu_shown":
+                    if val:
+                        # webcam: o menu do cérebro; celular: o mesmo desenho que o app usa (tela 16:9)
+                        slots = self.engine.menu if isinstance(self.worker, CameraWorker) else layout_menu(pc_menu(), 9 / 16)
+                        self.menu_panel.show(slots)
+                    else:
+                        self.menu_panel.show(None)
         except queue.Empty:
             pass
 
@@ -520,6 +550,13 @@ class App:
 
     def _draw_overlays(self):
         h = self.hud_state
+        try:
+            pmx, pmy = self.output.mouse.position
+        except Exception:
+            pmx, pmy = -1, -1
+        self.keyboard.tick(pmx / self.sw, pmy / self.sh)
+        self.menu_panel.tick(pmx / self.sw, pmy / self.sh)
+        self.holo.draw(h, self.engine.box(), bool(self.worker) and isinstance(self.worker, CameraWorker) and not self.paused)
         # barra lateral: aparece enquanto está ligado; acende o botão embaixo do mouse
         if self.worker and not self.dock_shown:
             self.dock.deiconify(); self.dock_shown = True

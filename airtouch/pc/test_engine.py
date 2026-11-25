@@ -3,7 +3,7 @@ import math
 import random
 import unittest
 
-from engine import Config, DockItem, Engine, pc_dock
+from engine import Config, DockItem, Engine, layout_menu, pc_dock, pc_menu
 
 
 class Fake:
@@ -20,9 +20,14 @@ class Fake:
     def nav(self, n): self.log.append("nav:" + n)
     def switch_app(self, d): self.log.append(f"switch{d}")
     def fling(self, d): self.log.append(f"fling{d}")
+    def zoom_start(self, x, y): self.log.append("zoomStart")
+    def zoom_update(self, s): self.zoom = s
+    def zoom_end(self): self.log.append("zoomEnd")
+    def menu_action(self, i, x, y): self.log.append("menu:" + i)
+    def menu_shown(self, o): pass
 
 
-def hand(tx, ty, closed=False, index_up=True):
+def hand(tx, ty, closed=False, index_up=True, palm=False):
     """Mão em L; ponta do indicador em (tx, ty); closed = polegar fechado no indicador."""
     u = 0.1
     wx, wy = tx + 0.3 * u, ty - 0.12 + 1.81 * u
@@ -32,7 +37,7 @@ def hand(tx, ty, closed=False, index_up=True):
     for f, (mx, my) in enumerate([(-0.3, -0.2), (-0.1, -0.25), (0.1, -0.2), (0.3, -0.1)]):
         b = 5 + f * 4
         s(b, mx, my)
-        if f == 0 and index_up:
+        if (f == 0 and index_up) or palm:
             s(b + 1, mx, my - 0.4); s(b + 2, mx, my - 0.65); s(b + 3, mx, my - 0.85)
         else:
             s(b + 1, mx, my - 0.3); s(b + 2, mx, my - 0.15); s(b + 3, mx, my + 0.1)
@@ -48,13 +53,13 @@ class T(unittest.TestCase):
     def setUp(self):
         self.t = 1000
 
-    def feed(self, e, ms, tx=0.5, ty=0.45, to_x=None, to_y=None, closed=False, index_up=True):
+    def feed(self, e, ms, tx=0.5, ty=0.45, to_x=None, to_y=None, closed=False, index_up=True, palm=False):
         to_x = tx if to_x is None else to_x
         to_y = ty if to_y is None else to_y
         start = self.t
         while self.t - start < ms:
             k = (self.t - start) / ms
-            e.on_hand(hand(tx + (to_x - tx) * k, ty + (to_y - ty) * k, closed, index_up), 1.0, self.t)
+            e.on_hand(hand(tx + (to_x - tx) * k, ty + (to_y - ty) * k, closed, index_up, palm), 1.0, self.t)
             self.t += 33
 
     def close(self, e, tx=0.5, ty=0.45, hold=150):
@@ -127,7 +132,42 @@ class T(unittest.TestCase):
         o = Fake(); e = self.eng(o, [DockItem(0.45, 0.45, 0.55, 0.55, "scroll_down", "▼", "ROLAR")])
         self.feed(e, 600); self.close(e)
         self.assertEqual(o.log, ["step1"])
-        self.assertEqual(len(pc_dock()), 2)
+        self.assertEqual(len(pc_dock()), 3)
+
+    def feed2(self, e, ms, ax, bx, ca, cb, to_ax=None, to_bx=None):
+        to_ax = ax if to_ax is None else to_ax
+        to_bx = bx if to_bx is None else to_bx
+        start = self.t
+        while self.t - start < ms:
+            k = (self.t - start) / ms
+            e.on_hands([hand(ax + (to_ax - ax) * k, 0.4, ca), hand(bx + (to_bx - bx) * k, 0.4, cb)], 1.0, self.t)
+            self.t += 33
+
+    def test_zoom(self):
+        o = Fake(); e = self.eng(o)
+        self.feed2(e, 600, 0.4, 0.6, False, False); self.feed2(e, 200, 0.4, 0.6, True, True)
+        self.feed2(e, 600, 0.4, 0.6, True, True, 0.3, 0.7); self.feed2(e, 300, 0.3, 0.7, False, False)
+        self.assertEqual(o.log, ["zoomStart", "zoomEnd"])
+        self.assertGreater(o.zoom, 1.7)
+        o = Fake(); e = self.eng(o)
+        self.feed2(e, 600, 0.4, 0.65, False, False); self.feed2(e, 150, 0.4, 0.65, True, False)
+        self.feed2(e, 400, 0.4, 0.65, False, False)
+        self.assertEqual(o.log, ["tap"])
+
+    def test_menu(self):
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 600); self.feed(e, 900, palm=True)
+        slot = next(s for s in e.layout_menu() if s.item.id == "browser")
+        fx, fy = slot.cx * 0.6 + 0.2, slot.cy * 0.6 + 0.15
+        self.feed(e, 500, 0.5, 0.45, to_x=fx, to_y=fy); self.feed(e, 400, fx, fy); self.close(e, fx, fy)
+        self.assertEqual(o.log, ["menu:browser"])
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 600); self.feed(e, 900, palm=True); self.feed(e, 600); self.close(e)
+        self.assertEqual(o.log, [])
+        self.close(e)
+        self.assertEqual(o.log, ["tap"])
+        slots = layout_menu(pc_menu(), 0.5625)
+        self.assertTrue(all(0 < s.cx - s.rx and s.cx + s.rx < 1 and 0 < s.cy - s.ry and s.cy + s.ry < 1 for s in slots))
 
     def test_noise(self):
         rnd = random.Random(7)

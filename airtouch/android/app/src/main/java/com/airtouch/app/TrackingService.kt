@@ -189,6 +189,7 @@ class TrackingService : LifecycleService() {
             cfg.screenHW = 9f / 16f
             cfg.dock = GestureEngine.pcDock()
             cfg.rightEdgeBack = false
+            cfg.menu = GestureEngine.pcMenu()
         } else {
             val s = AirAccessibilityService.instance?.screenPx()
             if (s != null && s[0] > 0) {
@@ -196,6 +197,7 @@ class TrackingService : LifecycleService() {
                 // no celular a navegação é pelos gestos de borda (sem botões)
                 cfg.dock = emptyList()
                 cfg.rightEdgeBack = true
+                cfg.menu = GestureEngine.phoneMenu()
             }
         }
     }
@@ -214,7 +216,7 @@ class TrackingService : LifecycleService() {
             val opts = HandLandmarker.HandLandmarkerOptions.builder()
                 .setBaseOptions(base(ModelStore.handFile(this), useGpu))
                 .setRunningMode(RunningMode.LIVE_STREAM)
-                .setNumHands(1)
+                .setNumHands(2)
                 .setMinHandDetectionConfidence(0.6f)
                 .setMinHandPresenceConfidence(0.5f)
                 .setMinTrackingConfidence(0.5f)
@@ -287,18 +289,16 @@ class TrackingService : LifecycleService() {
 
     private fun onHandResult(res: HandLandmarkerResult) {
         val e = engine ?: return
-        val lm = res.landmarks().firstOrNull()
         val now = SystemClock.uptimeMillis()
-        if (lm == null || lm.size < 21) {
-            e.onHand(null, aspect, now)
-            return
+        val hands = res.landmarks().filter { it.size >= 21 }.map { lm ->
+            FloatArray(42).also { a ->
+                for (i in 0 until 21) {
+                    a[i * 2] = lm[i].x()
+                    a[i * 2 + 1] = lm[i].y()
+                }
+            }
         }
-        val a = FloatArray(42)
-        for (i in 0 until 21) {
-            a[i * 2] = lm[i].x()
-            a[i * 2 + 1] = lm[i].y()
-        }
-        e.onHand(a, aspect, now)
+        e.onHands(hands, aspect, now)
     }
 
     override fun onDestroy() {

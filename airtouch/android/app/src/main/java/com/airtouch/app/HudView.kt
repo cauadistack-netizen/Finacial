@@ -6,30 +6,41 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.os.SystemClock
 import android.view.View
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
-/** Desenha o cursor neon, rastro, anéis de progresso e o mini painel da mão. */
+/**
+ * O visual "ficção científica": mão holográfica, cursor com mira, bordas que acendem,
+ * menu em roda, feixe de zoom e animação de "sistema online".
+ */
 class HudView(ctx: Context) : View(ctx) {
 
     private val dp = ctx.resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    // "brilho": traço largo e transparente por baixo (leve para a placa de vídeo, sem travar o celular)
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
 
     private val cyan = 0xFF00E5FF.toInt()
     private val magenta = 0xFFFF2BD6.toInt()
+    private val violet = 0xFF8A5CFF.toInt()
     private val lime = 0xFF9DFF5B.toInt()
     private val white = 0xFFFFFFFF.toInt()
+    private val ink = 0xFF000A14.toInt()
 
     private var state: HudState? = null
 
-    // posição desenhada: corre atrás da posição real a cada quadro da tela (60x por segundo),
-    // então o cursor desliza liso mesmo quando a câmera entrega menos quadros
+    // posição desenhada: corre atrás da posição real a cada quadro da tela (60x por segundo)
     private var drawX = -1f
     private var drawY = -1f
     private val trail = ArrayList<FloatArray>()
     private val ripples = ArrayList<FloatArray>() // x, y, t0
+    private var bootAt = 0L
 
-    private val connections = intArrayOf(
+    private val bones = intArrayOf(
         0, 1, 1, 2, 2, 3, 3, 4,
         0, 5, 5, 6, 6, 7, 7, 8,
         5, 9, 9, 10, 10, 11, 11, 12,
@@ -39,10 +50,11 @@ class HudView(ctx: Context) : View(ctx) {
     )
 
     fun update(s: HudState) {
+        if (state?.status.isNullOrEmpty() && s.status.isNotEmpty()) bootAt = SystemClock.uptimeMillis()
         state = s
-        if (s.visible && s.showCursor && width > 0) {
-            trail.add(floatArrayOf(s.x * width, s.y * height))
-            while (trail.size > 16) trail.removeAt(0)
+        if (s.visible && s.showCursor && width > 0 && drawX >= 0f) {
+            trail.add(floatArrayOf(drawX, drawY))
+            while (trail.size > 14) trail.removeAt(0)
         } else {
             trail.clear()
         }
@@ -55,50 +67,94 @@ class HudView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
-    private fun color(c: Int, alpha: Int) {
-        paint.color = c
-        paint.alpha = alpha.coerceIn(0, 255)
+    private fun color(p: Paint, c: Int, alpha: Int) {
+        p.color = c
+        p.alpha = alpha.coerceIn(0, 255)
+    }
+
+    private fun color(c: Int, alpha: Int) = color(paint, c, alpha)
+
+    /** Ponto da câmera → ponto da tela, pela "tela no ar". */
+    private fun mapX(s: HudState, x: Float): Float {
+        val b = s.box ?: return x * width
+        return (x - b[0]) / (b[2] - b[0]) * width
+    }
+
+    private fun mapY(s: HudState, y: Float): Float {
+        val b = s.box ?: return y * height
+        return (y - b[1]) / (b[3] - b[1]) * height
     }
 
     override fun onDraw(canvas: Canvas) {
         val s = state ?: return
         val now = SystemClock.uptimeMillis()
-        val tx = s.x * width
-        val ty = s.y * height
+        val t = (now % 100000L) / 1000f
+        var animate = false
+        val w = width.toFloat()
+        val h = height.toFloat()
+
+        val tx = s.x * w
+        val ty = s.y * h
         if (drawX < 0f || !s.visible) { drawX = tx; drawY = ty }
         drawX += (tx - drawX) * 0.45f
         drawY += (ty - drawY) * 0.45f
-        val t = (now % 100000L) / 1000f
-        var animate = false
 
-        // ---- pílula de status no topo ----
+        // ---- "sistema online"
+        val boot = (now - bootAt) / 1600f
+        if (bootAt > 0 && boot < 1f) {
+            val cx = w / 2; val cy = h / 2
+            paint.style = Paint.Style.STROKE
+            for (k in 0..2) {
+                val a = ((boot - k * 0.15f) * 1.4f).coerceIn(0f, 1f)
+                paint.strokeWidth = 2 * dp
+                color(cyan, ((1f - a) * 200).toInt())
+                canvas.drawCircle(cx, cy, (20 + a * 220) * dp, paint)
+            }
+            paint.style = Paint.Style.FILL
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = 20 * dp
+            paint.isFakeBoldText = true
+            color(cyan, (sin(boot * Math.PI).toFloat() * 255).toInt())
+            canvas.drawText("AIRTOUCH ONLINE", cx, cy + 8 * dp, paint)
+            animate = true
+        }
+
+        // ---- pílula de status no topo
         if (s.status.isNotEmpty()) {
             paint.style = Paint.Style.FILL
             paint.textSize = 12 * dp
             paint.isFakeBoldText = true
-            val tw = paint.measureText(s.status)
-            val w = tw + 28 * dp
-            val h = 26 * dp
-            val l = (width - w) / 2f
+            val text = "◢ AIRTOUCH ◣  ${s.status}"
+            val tw = paint.measureText(text)
+            val pw = tw + 28 * dp
+            val ph = 26 * dp
+            val l = (w - pw) / 2f
             val top = 36 * dp
-            rect.set(l, top, l + w, top + h)
-            color(0xFF000A14.toInt(), 170)
-            canvas.drawRoundRect(rect, h / 2, h / 2, paint)
+            rect.set(l, top, l + pw, top + ph)
+            color(ink, 175)
+            canvas.drawRoundRect(rect, ph / 2, ph / 2, paint)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 1.5f * dp
-            color(if (s.source == 2) magenta else cyan, 220)
-            canvas.drawRoundRect(rect, h / 2, h / 2, paint)
+            color(if (s.grabbing) magenta else cyan, 230)
+            canvas.drawRoundRect(rect, ph / 2, ph / 2, paint)
             paint.style = Paint.Style.FILL
             paint.textAlign = Paint.Align.CENTER
             color(white, 255)
-            canvas.drawText(s.status, width / 2f, top + h / 2 + 4.5f * dp, paint)
+            canvas.drawText(text, w / 2f, top + ph / 2 + 4.5f * dp, paint)
         }
 
-        // ---- borda acesa: dali dá para deslizar (início, voltar, notificações...)
-        if (s.edge != Edge.NONE) {
+        // ---- linha de varredura (bem fraquinha) enquanto vê a mão
+        if (s.visible && s.showCursor) {
+            val sy = (t * 0.35f % 1f) * h
+            paint.style = Paint.Style.FILL
+            color(cyan, 18)
+            canvas.drawRect(0f, sy, w, sy + 2 * dp, paint)
+            animate = true
+        }
+
+        // ---- borda acesa: dali dá para deslizar
+        if (s.edge != Edge.NONE && s.showCursor) {
             val th = 6 * dp
-            val w = width.toFloat()
-            val h = height.toFloat()
             when (s.edge) {
                 Edge.BOTTOM -> rect.set(w * 0.25f, h - th - 4 * dp, w * 0.75f, h - 4 * dp)
                 Edge.LEFT -> rect.set(2 * dp, h * 0.3f, 2 * dp + th, h * 0.7f)
@@ -106,190 +162,242 @@ class HudView(ctx: Context) : View(ctx) {
                 Edge.TOP -> rect.set(w * 0.25f, 4 * dp, w * 0.75f, 4 * dp + th)
                 Edge.NONE -> {}
             }
+            glow.style = Paint.Style.FILL
+            color(glow, lime, 90)
+            canvas.drawRoundRect(rect.left - 5 * dp, rect.top - 5 * dp, rect.right + 5 * dp, rect.bottom + 5 * dp, th + 5 * dp, th + 5 * dp, glow)
             paint.style = Paint.Style.FILL
-            for (k in 3 downTo 1) {
-                color(lime, 40 * (4 - k))
-                val g = k * 4 * dp
-                canvas.drawRoundRect(rect.left - g, rect.top - g, rect.right + g, rect.bottom + g, th + g, th + g, paint)
-            }
             color(lime, 255)
             canvas.drawRoundRect(rect, th, th, paint)
             animate = true
         }
 
-        // ---- barra lateral (voltar, início, recentes, notificações)
-        if (s.dock.isNotEmpty() && s.status.isNotEmpty()) {
-            val first = s.dock.first()
-            val last = s.dock.last()
-            rect.set(first.x0 * width - 4 * dp, first.y0 * height - 4 * dp, last.x1 * width + 2 * dp, last.y1 * height + 4 * dp)
+        // ---- mãos holográficas (desenhadas onde o dedo "está" na tela)
+        if (s.showCursor) {
+            s.hand2?.let { drawHand(canvas, s, it, violet, 0.55f) }
+            s.hand?.let { drawHand(canvas, s, it, if (s.grabbing) magenta else cyan, 0.8f) }
+        }
+
+        // ---- feixe de zoom entre os dois indicadores
+        val h1 = s.hand
+        val h2 = s.hand2
+        if (s.zoom > 0f && h1 != null && h2 != null && s.showCursor) {
+            val ax = mapX(s, h1[16]); val ay = mapY(s, h1[17])
+            val bx = mapX(s, h2[16]); val by = mapY(s, h2[17])
+            glow.style = Paint.Style.STROKE
+            glow.strokeWidth = 8 * dp
+            color(glow, magenta, 90)
+            canvas.drawLine(ax, ay, bx, by, glow)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 3 * dp
+            color(white, 230)
+            canvas.drawLine(ax, ay, bx, by, paint)
+            val mx = (ax + bx) / 2; val my = (ay + by) / 2
+            paint.strokeWidth = 2 * dp
+            color(magenta, 255)
+            canvas.drawCircle(mx, my, 26 * dp * s.zoom.coerceIn(0.4f, 3f), paint)
+            animate = true
+        }
+
+        // ---- menu em roda
+        val menu = s.menu
+        if (menu != null && s.showCursor) {
             paint.style = Paint.Style.FILL
-            color(0xFF000A14.toInt(), 150)
-            canvas.drawRoundRect(rect, 18 * dp, 18 * dp, paint)
+            color(ink, 140)
+            canvas.drawRect(0f, 0f, w, h, paint)
+            val cx = w / 2; val cy = h / 2
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.5f * dp
+            for (slot in menu) {
+                color(cyan, 70)
+                canvas.drawLine(cx, cy, slot.cx * w, slot.cy * h, paint)
+            }
+            rect.set(cx - 46 * dp, cy - 46 * dp, cx + 46 * dp, cy + 46 * dp)
+            paint.strokeWidth = 3 * dp
+            color(cyan, 220)
+            canvas.drawArc(rect, t * 90f, 270f, false, paint)
+            paint.style = Paint.Style.FILL
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = 13 * dp
+            paint.isFakeBoldText = true
+            color(white, 255)
+            canvas.drawText("COMANDOS", cx, cy + 5 * dp, paint)
+            for (slot in menu) {
+                val hot = s.menuHover === slot
+                val r = slot.rx * w * (if (hot) 1.12f else 1f)
+                val sx = slot.cx * w; val sy = slot.cy * h
+                if (hot) {
+                    glow.style = Paint.Style.FILL
+                    color(glow, cyan, 80)
+                    canvas.drawCircle(sx, sy, r + 10 * dp, glow)
+                }
+                paint.style = Paint.Style.FILL
+                color(ink, 225)
+                canvas.drawCircle(sx, sy, r, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2 * dp
+                color(if (hot) white else cyan, if (hot) 255 else 200)
+                canvas.drawCircle(sx, sy, r, paint)
+                paint.style = Paint.Style.FILL
+                paint.textSize = 22 * dp
+                color(white, 255)
+                canvas.drawText(slot.item.icon, sx, sy + 4 * dp, paint)
+                paint.textSize = 9.5f * dp
+                color(if (hot) white else cyan, 255)
+                canvas.drawText(slot.item.label, sx, sy + r * 0.62f, paint)
+            }
+            animate = true
+        }
+
+        // ---- botões laterais (se existirem)
+        if (s.dock.isNotEmpty() && s.status.isNotEmpty()) {
             for (item in s.dock) {
-                val cxI = (item.x0 + item.x1) / 2f * width
-                val cyI = (item.y0 + item.y1) / 2f * height
+                val cxI = (item.x0 + item.x1) / 2f * w
+                val cyI = (item.y0 + item.y1) / 2f * h
                 val hot = s.hover === item
                 paint.style = Paint.Style.FILL
-                color(if (hot) cyan else white, if (hot) 90 else 30)
+                color(if (hot) cyan else ink, if (hot) 120 else 170)
                 canvas.drawCircle(cxI, cyI, 22 * dp, paint)
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = 1.5f * dp
-                color(cyan, if (hot) 255 else 120)
+                color(cyan, if (hot) 255 else 150)
                 canvas.drawCircle(cxI, cyI, 22 * dp, paint)
                 paint.style = Paint.Style.FILL
                 paint.textAlign = Paint.Align.CENTER
                 paint.textSize = 18 * dp
-                paint.isFakeBoldText = true
                 color(white, 240)
                 canvas.drawText(item.icon, cxI, cyI + 6 * dp, paint)
             }
-            val hv = s.hover
-            if (hv != null) {
-                paint.textSize = 12 * dp
-                paint.textAlign = Paint.Align.RIGHT
-                val ty = (hv.y0 + hv.y1) / 2f * height + 4 * dp
-                val tx = hv.x0 * width - 10 * dp
-                val tw = paint.measureText(hv.name)
-                rect.set(tx - tw - 8 * dp, ty - 14 * dp, tx + 6 * dp, ty + 6 * dp)
-                color(0xFF000A14.toInt(), 200)
-                canvas.drawRoundRect(rect, 10 * dp, 10 * dp, paint)
-                color(white, 255)
-                canvas.drawText(hv.name, tx, ty, paint)
-            }
         }
 
-        // ---- mini painel com o esqueleto da mão ----
-        val hand = s.hand
-        if (hand != null && hand.size >= 42) {
-            val size = 104 * dp
-            val l = width - size - 12 * dp
-            val top = height - size - 110 * dp
-            rect.set(l, top, l + size, top + size)
-            paint.style = Paint.Style.FILL
-            color(0xFF000A14.toInt(), 150)
-            canvas.drawRoundRect(rect, 14 * dp, 14 * dp, paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 1.5f * dp
-            color(cyan, 200)
-            canvas.drawRoundRect(rect, 14 * dp, 14 * dp, paint)
-            val pad = 10 * dp
-            val inner = size - 2 * pad
-            fun sx(i: Int) = l + pad + hand[i * 2] * inner
-            fun sy(i: Int) = top + pad + hand[i * 2 + 1] * inner
-            // a "tela no ar": deixe a ponta do indicador dentro deste quadrado
-            s.box?.let { bx ->
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 1.5f * dp
-                color(lime, 200)
-                canvas.drawRect(l + pad + bx[0] * inner, top + pad + bx[1] * inner,
-                    l + pad + bx[2] * inner, top + pad + bx[3] * inner, paint)
-            }
-            paint.strokeWidth = 2 * dp
-            color(cyan, 230)
-            var i = 0
-            while (i < connections.size) {
-                canvas.drawLine(sx(connections[i]), sy(connections[i]), sx(connections[i + 1]), sy(connections[i + 1]), paint)
-                i += 2
-            }
-            paint.style = Paint.Style.FILL
-            color(magenta, 255)
-            for (k in 0 until 21) canvas.drawCircle(sx(k), sy(k), 2.5f * dp, paint)
-        }
-
-        // ---- cursor ----
+        // ---- cursor com mira
         if (s.visible && s.showCursor) {
             val cx = drawX
             val cy = drawY
-            val col = if (s.source == 2) magenta else cyan
+            val col = if (s.grabbing) magenta else cyan
 
-            // rastro
             paint.style = Paint.Style.FILL
             for (i in trail.indices) {
                 val a = (i + 1f) / trail.size
-                color(col, (70 * a).toInt())
-                canvas.drawCircle(trail[i][0], trail[i][1], (2 + 7 * a) * dp, paint)
+                color(col, (60 * a).toInt())
+                canvas.drawCircle(trail[i][0], trail[i][1], (1.5f + 5 * a) * dp, paint)
             }
 
-            val r = (if (s.grabbing) 20 else 26) * dp
+            val r = (if (s.grabbing) 16 else 24) * dp
+            glow.style = Paint.Style.STROKE
+            glow.strokeWidth = 10 * dp
+            color(glow, col, 70)
+            canvas.drawCircle(cx, cy, r, glow)
 
-            // brilho (anéis largos e fracos)
             paint.style = Paint.Style.STROKE
-            for (k in 0..3) {
-                paint.strokeWidth = (3 + k * 5) * dp
-                color(col, 46 - k * 10)
-                canvas.drawCircle(cx, cy, r, paint)
-            }
-            // anel principal
             paint.strokeWidth = 2 * dp
             color(col, 255)
             canvas.drawCircle(cx, cy, r, paint)
-
             if (s.grabbing) {
                 paint.style = Paint.Style.FILL
-                color(col, 90)
+                color(col, 80)
                 canvas.drawCircle(cx, cy, r, paint)
+                paint.style = Paint.Style.STROKE
             }
 
-            // arcos girando
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 3 * dp
-            paint.strokeCap = Paint.Cap.ROUND
-            val ro = r + 9 * dp
-            rect.set(cx - ro, cy - ro, cx + ro, cy + ro)
-            color(white, 200)
-            canvas.drawArc(rect, t * 140f, 50f, false, paint)
-            canvas.drawArc(rect, t * 140f + 180f, 50f, false, paint)
+            // marcas da mira girando
+            paint.strokeWidth = 2 * dp
+            color(white, 220)
+            val a0 = r + 6 * dp
+            val a1 = r + 14 * dp
+            for (k in 0 until 4) {
+                val ang = (t * 1.2f + k * Math.PI / 2).toFloat()
+                canvas.drawLine(cx + cos(ang) * a0, cy + sin(ang) * a0, cx + cos(ang) * a1, cy + sin(ang) * a1, paint)
+            }
 
-            // ponto central
             paint.style = Paint.Style.FILL
             color(white, 255)
             canvas.drawCircle(cx, cy, 3 * dp, paint)
 
-            // progresso
             if (s.progress > 0f) {
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = 5 * dp
+                paint.strokeCap = Paint.Cap.ROUND
                 val rp = r - 1 * dp
                 rect.set(cx - rp, cy - rp, cx + rp, cy + rp)
                 color(lime, 255)
                 canvas.drawArc(rect, -90f, 360f * s.progress, false, paint)
+                paint.strokeCap = Paint.Cap.BUTT
             }
-            paint.strokeCap = Paint.Cap.BUTT
 
-            // texto
             val label = s.label
             if (label != null) {
                 paint.style = Paint.Style.FILL
                 paint.textAlign = Paint.Align.CENTER
                 paint.textSize = 13 * dp
                 paint.isFakeBoldText = true
-                val ty = if (cy > 110 * dp) cy - 52 * dp else cy + 66 * dp
-                val tw = paint.measureText(label)
-                rect.set(cx - tw / 2 - 10 * dp, ty - 15 * dp, cx + tw / 2 + 10 * dp, ty + 7 * dp)
-                color(0xFF000A14.toInt(), 190)
+                val ly = if (cy > 110 * dp) cy - 50 * dp else cy + 64 * dp
+                val lw = paint.measureText(label)
+                val lx = cx.coerceIn(lw / 2 + 12 * dp, max(lw / 2 + 12 * dp, w - lw / 2 - 12 * dp))
+                rect.set(lx - lw / 2 - 10 * dp, ly - 15 * dp, lx + lw / 2 + 10 * dp, ly + 7 * dp)
+                color(ink, 200)
                 canvas.drawRoundRect(rect, 11 * dp, 11 * dp, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1 * dp
+                color(col, 200)
+                canvas.drawRoundRect(rect, 11 * dp, 11 * dp, paint)
+                paint.style = Paint.Style.FILL
                 color(white, 255)
-                canvas.drawText(label, cx, ty, paint)
+                canvas.drawText(label, lx, ly, paint)
             }
             animate = true
         }
 
-        // ---- ondas ao tocar ----
+        // ---- ondas ao tocar
         val it = ripples.iterator()
         while (it.hasNext()) {
             val rp = it.next()
-            val age = (now - rp[2].toLong()) / 450f
+            val age = (now - rp[2].toLong()) / 500f
             if (age >= 1f) {
                 it.remove()
                 continue
             }
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 3 * dp
-            color(lime, ((1f - age) * 230).toInt())
-            canvas.drawCircle(rp[0], rp[1], (18 + 70 * age) * dp, paint)
+            for (k in 0..1) {
+                val a = (age - k * 0.2f).coerceIn(0f, 1f)
+                paint.strokeWidth = (3 - k) * dp
+                color(lime, ((1f - a) * 230).toInt())
+                canvas.drawCircle(rp[0], rp[1], (14 + 80 * a) * dp, paint)
+            }
             animate = true
         }
 
         if (animate) postInvalidateOnAnimation()
+    }
+
+    /** Esqueleto da mão com brilho, posicionado pela "tela no ar". */
+    private fun drawHand(canvas: Canvas, s: HudState, p: FloatArray, col: Int, strength: Float) {
+        if (p.size < 42) return
+        fun sx(i: Int) = mapX(s, p[i * 2])
+        fun sy(i: Int) = mapY(s, p[i * 2 + 1])
+        glow.style = Paint.Style.STROKE
+        glow.strokeWidth = 7 * dp
+        color(glow, col, (90 * strength).toInt())
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2 * dp
+        color(col, (170 * strength).toInt())
+        var i = 0
+        while (i < bones.size) {
+            val a = bones[i]
+            val b = bones[i + 1]
+            canvas.drawLine(sx(a), sy(a), sx(b), sy(b), glow)
+            canvas.drawLine(sx(a), sy(a), sx(b), sy(b), paint)
+            i += 2
+        }
+        paint.style = Paint.Style.FILL
+        for (k in 0 until 21) {
+            color(if (k == 8 || k == 4) white else col, (220 * strength).toInt())
+            canvas.drawCircle(sx(k), sy(k), (if (k == 8) 5f else 2.5f) * dp, paint)
+        }
+        // anel entre o polegar e o indicador: fecha junto com o polegar
+        val r = max(8 * dp, min(40 * dp, hypot(sx(4) - sx(6), sy(4) - sy(6)) / 2))
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.5f * dp
+        color(white, (120 * strength).toInt())
+        canvas.drawCircle((sx(4) + sx(6)) / 2, (sy(4) + sy(6)) / 2, r, paint)
     }
 }

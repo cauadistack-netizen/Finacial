@@ -24,13 +24,18 @@ class GestureEngineTest {
         override fun nav(n: Nav) { log.add("nav:$n") }
         override fun switchApp(dir: Int) { log.add("switch$dir") }
         override fun fling(dir: Int) { log.add("fling$dir") }
+        var lastZoom = 0f
+        override fun zoomStart(x: Float, y: Float) { log.add("zoomStart") }
+        override fun zoomUpdate(scale: Float) { lastZoom = scale }
+        override fun zoomEnd() { log.add("zoomEnd") }
+        override fun menuAction(id: String, x: Float, y: Float) { log.add("menu:$id") }
     }
 
     /**
      * Mão em "L": indicador para cima, polegar aberto. closed = polegar fechado no indicador.
      * (tx, ty) = ponta do indicador na câmera. A "tela no ar" vai de 0.2 a 0.8 em x e de 0.03 a 0.63 em y.
      */
-    private fun hand(tx: Float, ty: Float, closed: Boolean = false, indexUp: Boolean = true): FloatArray {
+    private fun hand(tx: Float, ty: Float, closed: Boolean = false, indexUp: Boolean = true, palm: Boolean = false): FloatArray {
         val u = 0.1f
         val wx = tx + 0.3f * u; val wy = ty - 0.12f + 1.81f * u
         val p = FloatArray(42)
@@ -41,7 +46,7 @@ class GestureEngineTest {
             val b = 5 + f * 4
             val mx = mcp[f][0]; val my = mcp[f][1]
             set(b, mx, my)
-            if (f == 0 && indexUp) {
+            if ((f == 0 && indexUp) || palm) {
                 set(b + 1, mx, my - 0.4f); set(b + 2, mx, my - 0.65f); set(b + 3, mx, my - 0.85f)
             } else {
                 set(b + 1, mx, my - 0.3f); set(b + 2, mx, my - 0.15f); set(b + 3, mx, my + 0.1f)
@@ -56,17 +61,28 @@ class GestureEngineTest {
     private var t = 1000L
 
     private fun feed(e: GestureEngine, ms: Long, tx: Float = 0.5f, ty: Float = 0.45f, toX: Float = tx, toY: Float = ty,
-                     closed: Boolean = false, indexUp: Boolean = true) {
+                     closed: Boolean = false, indexUp: Boolean = true, palm: Boolean = false) {
         val start = t
         while (t - start < ms) {
             val k = (t - start).toFloat() / ms
-            e.onHand(hand(tx + (toX - tx) * k, ty + (toY - ty) * k, closed, indexUp), 1f, t)
+            e.onHand(hand(tx + (toX - tx) * k, ty + (toY - ty) * k, closed, indexUp, palm), 1f, t)
             t += 33
         }
     }
 
     private fun engine(o: Output, dock: List<DockItem> = emptyList()) =
-        GestureEngine(o, EngineConfig(screenHW = 2f, dock = dock)) {}
+        GestureEngine(o, EngineConfig(screenHW = 2f, dock = dock, menu = GestureEngine.phoneMenu())) {}
+
+    /** Duas mãos ao mesmo tempo. a/b = ponta do indicador de cada uma. */
+    private fun feed2(e: GestureEngine, ms: Long, ax: Float, ay: Float, bx: Float, by: Float,
+                      closedA: Boolean, closedB: Boolean, toAx: Float = ax, toBx: Float = bx) {
+        val start = t
+        while (t - start < ms) {
+            val k = (t - start).toFloat() / ms
+            e.onHands(listOf(hand(ax + (toAx - ax) * k, ay, closedA), hand(bx + (toBx - bx) * k, by, closedB)), 1f, t)
+            t += 33
+        }
+    }
 
     /** Fecha o polegar, mantém holdMs e abre. */
     private fun close(e: GestureEngine, tx: Float = 0.5f, ty: Float = 0.45f, holdMs: Long = 150) {
@@ -207,5 +223,79 @@ class GestureEngineTest {
         }
         assertTrue(o.log.toString(), o.log.isEmpty())
         assertTrue("${o.last.toList()}", abs(o.last[0] - 0.5f) < 0.03f && abs(o.last[1] - 0.5f) < 0.03f)
+    }
+
+    // ---------------------------------------------------------------- duas mãos: zoom
+
+    @Test
+    fun twoHandsClosingAndSpreadingIsZoomIn() {
+        val o = Fake(); val e = engine(o)
+        feed2(e, 600, 0.4f, 0.4f, 0.6f, 0.4f, false, false)                 // duas mãos em L
+        feed2(e, 200, 0.4f, 0.4f, 0.6f, 0.4f, true, true)                   // fecha os dois polegares
+        feed2(e, 600, 0.4f, 0.4f, 0.6f, 0.4f, true, true, toAx = 0.3f, toBx = 0.7f) // afasta
+        feed2(e, 300, 0.3f, 0.4f, 0.7f, 0.4f, false, false)                 // solta
+        assertEquals(listOf("zoomStart", "zoomEnd"), o.log)
+        assertTrue("zoom=${o.lastZoom}", o.lastZoom > 1.7f)
+    }
+
+    @Test
+    fun bringingHandsTogetherIsZoomOut() {
+        val o = Fake(); val e = engine(o)
+        feed2(e, 600, 0.3f, 0.4f, 0.7f, 0.4f, false, false)
+        feed2(e, 200, 0.3f, 0.4f, 0.7f, 0.4f, true, true)
+        feed2(e, 600, 0.3f, 0.4f, 0.7f, 0.4f, true, true, toAx = 0.42f, toBx = 0.58f)
+        feed2(e, 300, 0.42f, 0.4f, 0.58f, 0.4f, false, false)
+        assertTrue("zoom=${o.lastZoom}", o.lastZoom < 0.5f)
+        assertTrue(o.log.toString(), "tap" !in o.log)
+    }
+
+    @Test
+    fun secondHandJustVisibleDoesNotBreakNormalTap() {
+        val o = Fake(); val e = engine(o)
+        feed2(e, 600, 0.4f, 0.4f, 0.65f, 0.4f, false, false)
+        feed2(e, 150, 0.4f, 0.4f, 0.65f, 0.4f, true, false)                 // só a primeira fecha
+        feed2(e, 400, 0.4f, 0.4f, 0.65f, 0.4f, false, false)
+        assertEquals(listOf("tap"), o.log)
+    }
+
+    // ---------------------------------------------------------------- menu de comandos
+
+    @Test
+    fun openPalmOpensMenuAndClosingThumbOnItemRunsIt() {
+        val o = Fake(); val e = engine(o)
+        feed(e, 600)
+        feed(e, 900, palm = true)                         // mão aberta parada: abre o menu
+        val slots = e.layoutMenu()
+        val yt = slots.first { it.item.id == "youtube" }
+        // leva o dedo até o item "youtube" (tela → câmera: x*0.6+0.2 ; y*0.6+0.15)
+        val fx = yt.cx * 0.6f + 0.2f; val fy = yt.cy * 0.6f + 0.15f
+        feed(e, 500, 0.5f, 0.45f, toX = fx, toY = fy)
+        feed(e, 400, fx, fy)
+        close(e, fx, fy)
+        assertEquals(listOf("menu:youtube"), o.log)
+    }
+
+    @Test
+    fun tappingOutsideTheMenuJustClosesIt() {
+        val o = Fake(); val e = engine(o)
+        feed(e, 600); feed(e, 900, palm = true); feed(e, 600)
+        close(e)                                          // toque no meio (fora dos itens)
+        assertTrue(o.log.toString(), o.log.isEmpty())
+        close(e)                                          // agora sem menu: toque normal
+        assertEquals(listOf("tap"), o.log)
+    }
+
+    @Test
+    fun menuItemsFitOnScreen() {
+        for (hw in listOf(2.1f, 0.5625f)) {
+            val e = GestureEngine(Fake(), EngineConfig(screenHW = hw, menu = GestureEngine.phoneMenu())) {}
+            val slots = e.layoutMenu()
+            assertTrue(slots.all { it.cx - it.rx > 0f && it.cx + it.rx < 1f && it.cy - it.ry > 0f && it.cy + it.ry < 1f })
+            // não se sobrepõem
+            for (a in slots) for (b in slots) if (a !== b) {
+                val dx = (a.cx - b.cx) / a.rx; val dy = (a.cy - b.cy) / a.ry
+                assertTrue("hw=$hw", dx * dx + dy * dy > 4f)
+            }
+        }
     }
 }

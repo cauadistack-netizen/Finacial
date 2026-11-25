@@ -27,7 +27,11 @@ class HudState(
     val hover: DockItem? = null,          // botão da lateral embaixo do cursor
     val dock: List<DockItem> = emptyList(),
     val box: FloatArray? = null,          // área da câmera que vira a tela (x0, y0, x1, y1)
-    val edge: Edge = Edge.NONE            // borda acesa (de onde dá para deslizar)
+    val edge: Edge = Edge.NONE,           // borda acesa (de onde dá para deslizar)
+    val hand2: FloatArray? = null,        // a outra mão (duas mãos)
+    val menu: List<MenuSlot>? = null,     // menu de comandos aberto
+    val menuHover: MenuSlot? = null,
+    val zoom: Float = 0f                  // > 0 enquanto faz zoom com as duas mãos
 )
 
 object Prefs {

@@ -302,17 +302,17 @@ class MainActivity : Activity() {
                 "Faça um L com a mão (indicador para cima, polegar aberto para o lado):\n\n" +
                     "☝️ O CURSOR fica na ponta do indicador\n\n" +
                     "👌 FECHE O POLEGAR NO INDICADOR = encostar na tela\n" +
-                    "     • fechar e abrir = toque\n" +
-                    "     • fechar e manter = toque longo\n" +
-                    "     • fechar e mover = arrastar / rolar\n" +
-                    "     O anel do cursor enche conforme o polegar fecha.\n\n" +
-                    "⚡ DEDO RÁPIDO PARA CIMA = próximo (feed, reels) · RÁPIDO PARA BAIXO = anterior\n\n" +
+                    "     • fechar e abrir = toque · manter = toque longo · mover = arrastar/rolar\n\n" +
+                    "⚡ DEDO RÁPIDO para cima = próximo (feed, reels) · para baixo = anterior\n\n" +
+                    "🖐 MÃO ABERTA parada (meio segundo) = MENU DE COMANDOS\n" +
+                    "     câmera, YouTube, Instagram, WhatsApp, curtir ❤, tocar/pausar, volume, print\n" +
+                    "     leve o cursor até o item e feche o polegar. Mão aberta de novo fecha.\n\n" +
+                    "🙌 DUAS MÃOS em L: feche os dois polegares e afaste = zoom (aproxime = diminuir)\n\n" +
                     "NAVEGAÇÃO IGUAL AO SEU CELULAR (feche o polegar na borda e deslize):\n" +
                     "     • de baixo para cima = início (segurar = apps recentes)\n" +
                     "     • embaixo, para o lado = trocar de app\n" +
                     "     • da esquerda ou direita para dentro = voltar\n" +
-                    "     • de cima para baixo = notificações (esquerda) / central de controle (direita)\n" +
-                    "     A borda acende em verde quando o cursor chega nela.\n\n" +
+                    "     • de cima para baixo = notificações (esquerda) / central de controle (direita)\n\n" +
                     "Pausar: pela notificação ou pelo botão aqui. " +
                     "Dica: deixe o aparelho parado na sua frente, com o rosto bem iluminado.",
                 13f, Color.WHITE

@@ -40,6 +40,17 @@ interface Output {
 
     /** Deslize rápido (feed, reels). dir = +1 próximo (dedo subiu), -1 anterior. */
     fun fling(dir: Int)
+
+    /** Zoom com as duas mãos: começa no ponto (x, y); scale = 1 no começo. */
+    fun zoomStart(x: Float, y: Float)
+    fun zoomUpdate(scale: Float)
+    fun zoomEnd()
+
+    /** Comando pronto do menu (abrir app, volume, print...). */
+    fun menuAction(id: String, x: Float, y: Float)
+
+    /** O menu abriu/fechou (o PC desenha o menu dele). */
+    fun menuShown(open: Boolean) {}
     fun close() {}
 }
 
@@ -67,6 +78,11 @@ class PhoneOutput : Output {
     override fun nav(n: Nav) {
         s?.nav(n)
     }
+
+    override fun zoomStart(x: Float, y: Float) { s?.zoomStart(x, y) }
+    override fun zoomUpdate(scale: Float) { s?.zoomUpdate(scale) }
+    override fun zoomEnd() { s?.zoomEnd() }
+    override fun menuAction(id: String, x: Float, y: Float) { s?.runCommand(id) }
 
     // Igual ao seu dedo deslizando rápido no feed/reels.
     override fun fling(dir: Int) {
@@ -122,6 +138,11 @@ class PcOutput(host: String, private val code: String) : Output {
     override fun nav(n: Nav) = send("nav ${n.name.lowercase(Locale.US)}")
     override fun switchApp(dir: Int) = send("switch $dir")
     override fun fling(dir: Int) = send("fling $dir")
+    override fun zoomStart(x: Float, y: Float) = send("zstart ${f(x)} ${f(y)}")
+    override fun zoomUpdate(scale: Float) = send("zoom ${f(scale)}")
+    override fun zoomEnd() = send("zend")
+    override fun menuAction(id: String, x: Float, y: Float) = send("menu $id")
+    override fun menuShown(open: Boolean) = send("menushow ${if (open) 1 else 0}")
     override fun close() {
         exec.execute { runCatching { socket.close() } }
         exec.shutdown()

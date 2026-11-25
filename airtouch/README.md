@@ -1,4 +1,4 @@
-# AirTouch 7.0
+# AirTouch 8.0
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com a mão em **L**.
 
@@ -20,6 +20,27 @@ Faça um **L** com a mão: indicador para cima, polegar aberto para o lado.
 - O anel do cursor enche conforme o polegar fecha.
 - ⚡ **Dedo rápido para cima = próximo** (feed, reels). **Rápido para baixo = anterior.** Movimento normal não dispara. Trazer a mão de volta depois de um deslize também não.
 - O quadrado verde (no mini painel do celular e na prévia do PC) é a sua "tela no ar". O ajuste **Alcance** muda o tamanho dele.
+
+### Comandos prontos (mão aberta)
+
+Mostre a **mão aberta parada por meio segundo**: abre um menu em roda. Leve o cursor até o item e feche o polegar. Mão aberta de novo fecha o menu.
+
+| Celular | PC |
+|---|---|
+| 📷 Câmera · ▶ YouTube · 📸 Instagram · 💬 WhatsApp | ⌨ Teclado · 🌐 Navegador · ▶ YouTube · 📁 Arquivos |
+| ❤ Curtir (toque duplo, para reels e fotos) · ⏯ Tocar/pausar | ✂ Print · ⏯ Tocar/pausar |
+| 🔊 Volume + · 🔉 Volume − · ✂ Print | 🔊 Volume + · 🔉 Volume − |
+
+### Duas mãos
+
+- 🙌 **Zoom:** faça o L com as duas mãos e feche os dois polegares. Afastar amplia, aproximar diminui. No celular é a pinça de dois dedos; no PC é Ctrl + rodinha.
+- ⌨ **Teclado holográfico (PC):** pelo botão ⌨ na direita ou pelo menu. Toque nas teclas no ar. Ele digita no programa que estiver aberto, sem tirar o foco. ⇧ deixa a próxima letra maiúscula, e ✕ fecha o teclado.
+
+### Visual sci-fi
+
+Mão holográfica na tela, cursor com mira, bordas que acendem, menu em roda, feixe de zoom e "AIRTOUCH ONLINE" ao ligar. O celular vibra a cada toque. No Windows, a mão holográfica aparece por cima de tudo sem atrapalhar os cliques.
+
+![Celular](docs/celular-hud.png)
 
 **Navegação igual à do seu celular (gestos do HyperOS):** feche o polegar **na borda** e deslize. A borda acende em verde quando o cursor chega nela.
 
@@ -62,6 +83,13 @@ No Mac, permita o programa do Terminal/Python em *Ajustes > Privacidade > Acessi
 Pausar a qualquer momento: **Ctrl + Alt + P**.
 
 Dica: deixe a câmera parada, com a mão bem iluminada, a uns 30 a 60 cm.
+
+## O que mudou na 8.0
+
+- Menu de comandos prontos com a mão aberta (abrir apps, curtir, tocar/pausar, volume, print).
+- Duas mãos: zoom. No PC, teclado holográfico.
+- Visual sci-fi: mão holográfica, mira, bordas acesas, menu em roda e vibração no toque.
+- O desenho da tela foi testado em imagens geradas (sem precisar do celular).
 
 ## O que mudou na 7.0
 

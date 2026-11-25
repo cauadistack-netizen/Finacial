@@ -1,7 +1,11 @@
 """Mexe no mouse e no teclado do computador (Windows, Mac e Linux)."""
+import math
+import os
 import platform
+import subprocess
 import threading
 import time
+import webbrowser
 
 from pynput.keyboard import Controller as Keyboard, Key
 from pynput.mouse import Button, Controller as Mouse
@@ -12,6 +16,12 @@ SYSTEM = platform.system()  # "Windows", "Darwin" (Mac) ou "Linux"
 class PcOutput:
     def __init__(self, width, height, on_action=None):
         self.w, self.h = width, height
+        # ganchos do programa: teclado virtual e menu
+        self.key_at = None          # função (x, y) -> tecla do teclado virtual embaixo do ponto, ou None
+        self.on_key = None          # função (tecla) chamada quando uma tecla virtual é "tocada"
+        self.on_menu = None         # função (id) para comandos que o programa trata (ex.: teclado)
+        self.on_menu_shown = None   # função (aberto) quando o menu de comandos abre/fecha
+        self.zoom_steps = 0
         self.mouse = Mouse()
         self.kb = Keyboard()
         self.down = False
@@ -61,15 +71,32 @@ class PcOutput:
             self.pos = list(p)
         self.mouse.position = p
 
+    def _virtual_key(self, x, y):
+        """Se o ponto está numa tecla do teclado virtual, digita ela (sem clicar: o foco fica no seu programa)."""
+        if self.key_at is None:
+            return False
+        k = self.key_at(x, y)
+        if k is None:
+            return False
+        if self.on_key:
+            self.on_key(k)
+        return True
+
     def tap(self, x, y):
+        if self._virtual_key(x, y):
+            return
         self._jump(x, y)
         self.mouse.click(Button.left)
 
     def long_press(self, x, y):
+        if self._virtual_key(x, y):
+            return
         self._jump(x, y)
         self.mouse.click(Button.right)
 
     def drag_start(self, x, y):
+        if self.key_at and self.key_at(x, y) is not None:
+            return  # arrastar em cima do teclado virtual não faz nada
         self._jump(x, y)
         if not self.down:
             self.mouse.press(Button.left)
@@ -153,6 +180,71 @@ class PcOutput:
             self._combo(main, Key.shift, Key.tab)
         else:
             self._combo(main, Key.tab)
+
+    # ------------------------------------------------------------ teclado
+    def type_key(self, k):
+        special = {"⌫": Key.backspace, "⏎": Key.enter, "␣": Key.space, "⇥": Key.tab,
+                   "←": Key.left, "→": Key.right}
+        if k in special:
+            self.kb.press(special[k]); self.kb.release(special[k])
+        else:
+            self.kb.type(k)
+
+    # ------------------------------------------------------------ zoom com as duas mãos
+    def zoom_start(self, x, y):
+        self._jump(x, y)
+        self.zoom_steps = 0
+
+    def zoom_update(self, scale):
+        # um "passo" de zoom a cada ~20% de mudança na distância entre as mãos
+        target = int(round(math.log(max(scale, 0.05)) / 0.18))
+        while self.zoom_steps != target:
+            step = 1 if target > self.zoom_steps else -1
+            if SYSTEM == "Darwin":
+                self._combo(Key.cmd, "=" if step > 0 else "-")
+            else:
+                self.kb.press(Key.ctrl)
+                self.mouse.scroll(0, step)
+                self.kb.release(Key.ctrl)
+            self.zoom_steps += step
+
+    def zoom_end(self):
+        self.zoom_steps = 0
+
+    # ------------------------------------------------------------ comandos prontos
+    def menu_shown(self, opened):
+        if self.on_menu_shown:
+            self.on_menu_shown(opened)
+
+    def menu_action(self, cmd, x=0.5, y=0.5):
+        if cmd == "keyboard":
+            if self.on_menu:
+                self.on_menu(cmd)
+        elif cmd == "browser":
+            webbrowser.open("https://www.google.com")
+        elif cmd == "youtube":
+            webbrowser.open("https://www.youtube.com")
+        elif cmd == "files":
+            home = os.path.expanduser("~")
+            if SYSTEM == "Windows":
+                os.startfile(home)  # noqa (só existe no Windows)
+            else:
+                subprocess.Popen(["open" if SYSTEM == "Darwin" else "xdg-open", home])
+        elif cmd == "screenshot":
+            if SYSTEM == "Windows":
+                self._combo(Key.cmd, Key.shift, "s")
+            elif SYSTEM == "Darwin":
+                self._combo(Key.cmd, Key.shift, "4")
+            else:
+                self._combo(Key.print_screen)
+        elif cmd == "play_pause":
+            self._combo(Key.media_play_pause)
+        elif cmd == "vol_up":
+            for _ in range(3):
+                self._combo(Key.media_volume_up)
+        elif cmd == "vol_down":
+            for _ in range(3):
+                self._combo(Key.media_volume_down)
 
     def release_all(self):
         if self.down:
