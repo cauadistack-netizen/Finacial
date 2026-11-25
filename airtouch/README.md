@@ -1,4 +1,4 @@
-# AirTouch 11.4
+# AirTouch 11.5
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -90,6 +90,11 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 11.5
+
+- **Pinça com os outros dedos fechados agora toca.** Antes, o app achava que era um punho e recusava. Agora ele usa a medida 3D da IA: no punho, a ponta do indicador encosta na palma (1,7 a 2,0 cm da base do dedo); na pinça ela fica longe (4 a 7 cm), seja qual for a posição dos outros dedos. Punho e joinha continuam sem tocar.
+- **O app diz por que a pinça não contou:** "JUNTE MAIS O POLEGAR NA PONTA" ou "PARECE PUNHO: ABRA UM POUCO O INDICADOR".
 
 ## O que mudou na 11.4
 

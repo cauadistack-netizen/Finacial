@@ -251,7 +251,7 @@ class T(unittest.TestCase):
             p, a = o["p"], o["aspect"]
             d = lambda i, j: math.hypot((p[2*i] - p[2*j]) * a, p[2*i+1] - p[2*j+1])
             s = d(0, 9)
-            return is_pinch(d(4, 8) / s, min(d(4, 5), d(4, 6)) / s, d(8, 0) / s)
+            return is_pinch(d(4, 8) / s, d(4, 5) / s, d(8, 0) / s)
         misses = [o["variacao"] for o in poses if o["tipo"] == "pinca" and not classify(o)]
         falses = [o["foto"] + " " + o["variacao"] for o in poses if o["tipo"] != "pinca" and classify(o)]
         self.assertEqual(misses, [])
@@ -296,6 +296,15 @@ class HeightTest(unittest.TestCase):
         self.assertGreater(lo[1], hi[1] + 0.3)       # desceu bastante
         self.assertLessEqual(lo[3], 0.98)             # sem sair da câmera
         self.assertAlmostEqual(lo[3] - lo[1], hi[3] - hi[1], places=5)  # mesmo tamanho
+
+
+class CurledPinchTest(unittest.TestCase):
+    def test_curled_pinch_is_not_a_fist(self):
+        from engine import is_pinch
+        self.assertTrue(is_pinch(0.20, 0.15, 0.90, 4.5))
+        self.assertTrue(is_pinch(0.17, 0.67, 1.26, 6.9))
+        self.assertFalse(is_pinch(0.18, 0.13, 0.95, 1.7))
+        self.assertFalse(is_pinch(0.22, 0.12, 0.91, 2.0))
 
 if __name__ == "__main__":
     unittest.main()

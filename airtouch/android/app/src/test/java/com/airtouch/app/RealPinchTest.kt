@@ -1,6 +1,7 @@
 package com.airtouch.app
 
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /**
@@ -33,5 +34,17 @@ class RealPinchTest {
             "${poses.count { !it.pinca }} outras poses, ${falses.size} confundidas")
         assertTrue("pinças não reconhecidas: " + misses.joinToString { "${it.variacao}" }, misses.isEmpty())
         assertTrue("confundidas com pinça: " + falses.joinToString { "${it.foto} ${it.variacao}" }, falses.isEmpty())
+    }
+
+    @Test
+    fun pinchWithOtherFingersCurledIsNotMistakenForAFist() {
+        // medido com a IA em fotos reais: punho = ponta do indicador a 1,7–2,0 cm da base; pinça "OK" = 6–7 cm.
+        // Pinça com os outros dedos fechados na frente: a ponta continua longe da base (~4–6 cm), mesmo que
+        // na imagem o polegar fique perto da junta do meio do indicador.
+        assertTrue(GestureEngine.isPinch(0.20f, 0.15f, 0.90f, 4.5f))   // pinça fechadinha: antes era recusada
+        assertTrue(GestureEngine.isPinch(0.17f, 0.67f, 1.26f, 6.9f))   // "OK" medido
+        assertFalse(GestureEngine.isPinch(0.18f, 0.13f, 0.95f, 1.7f))  // punho medido
+        assertFalse(GestureEngine.isPinch(0.22f, 0.12f, 0.91f, 2.0f))  // punho girado medido
+        assertFalse(GestureEngine.isPinch(1.00f, 0.88f, 0.82f, 2.4f))  // joinha medido
     }
 }

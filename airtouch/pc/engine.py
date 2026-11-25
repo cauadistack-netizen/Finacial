@@ -221,20 +221,33 @@ def pinch_cm_of(w):
     return math.sqrt(sum((w[4][k] - w[8][k]) ** 2 for k in range(3))) * 100
 
 
+def idx_cm_of(w):
+    """Ponta do indicador até a base dele, em cm (3D). Punho: 1,7–2,0; pinça: 6–7 (medido em fotos reais)."""
+    if not w or len(w) < 21:
+        return None
+    cm = math.sqrt(sum((w[8][k] - w[5][k]) ** 2 for k in range(3))) * 100
+    return cm if cm > 0.1 else None
+
+
 PINCH_CLOSE, PINCH_OPEN = 0.32, 0.40
 
 
-def is_pinch(tip_ratio, thumb_base, tip_out):
-    """Pinça medida na imagem (÷ palma), vale em qualquer ângulo. Medido em fotos reais:
-    pinça: polegar→ponta 0,12–0,21, polegar→base do indicador 0,40–0,70, ponta→pulso 1,11–1,31;
-    punho: 0,16–0,23 / 0,10–0,18 / 0,92–0,95; outras poses: polegar→ponta ≥ 0,37."""
-    return tip_ratio < PINCH_CLOSE and thumb_base > 0.22 and tip_out > 0.98
+def is_pinch(tip_ratio, thumb_base, tip_out, idx_cm=None):
+    """Pinça: polegar na ponta do indicador. Com 3D, punho = ponta do indicador encostada na palma
+    (1,7–2,0 cm da base) e pinça = 6–7 cm, mesmo com os outros dedos fechados. Só 2D: polegar longe da
+    BASE do indicador (punho ≤ 0,19) e ponta para fora (punho ≤ 0,95)."""
+    if tip_ratio >= PINCH_CLOSE:
+        return False
+    if idx_cm is not None:
+        return idx_cm > 3.5
+    return thumb_base > 0.24 and tip_out > 0.98
 
 
 class HandInfo:
     def __init__(self, p, aspect, world=None):
         self.bend = bend_of(world)
         self.pinch_cm = pinch_cm_of(world)
+        self.idx_cm = idx_cm_of(world)
         def X(i): return p[i][0] * aspect
         def Y(i): return p[i][1]
         def d(a, b): return math.hypot(X(a) - X(b), Y(a) - Y(b))
@@ -254,7 +267,7 @@ class HandInfo:
         self.dir = ((X(8) - X(5)) / self.len, (Y(8) - Y(5)) / self.len)
         self.tip_out = d(8, 0) / self.size                # ponta longe do pulso (no punho fica perto)
         self.tip_ratio = d(4, 8) / self.size              # pinça
-        self.thumb_base = min(d(4, 5), d(4, 6)) / self.size  # polegar→base do indicador (longe na pinça)
+        self.thumb_base = d(4, 5) / self.size  # polegar→base do indicador (longe na pinça)
 
 
 class Presser:
@@ -291,7 +304,7 @@ class Presser:
             self.pinch = h.tip_ratio
             if not pressed:
                 self.up_n = 0
-                self.down_n = self.down_n + 1 if is_pinch(h.tip_ratio, h.thumb_base, h.tip_out) else 0
+                self.down_n = self.down_n + 1 if is_pinch(h.tip_ratio, h.thumb_base, h.tip_out, h.idx_cm) else 0
                 return self.down_n >= 2
             self.down_n = 0
             v = med if self.cfg.tremor else h.tip_ratio

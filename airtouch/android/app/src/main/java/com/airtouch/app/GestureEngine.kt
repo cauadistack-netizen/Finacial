@@ -107,7 +107,8 @@ class GestureEngine(
         val aspect: Float,
         val bend: Float,                     // dobra REAL do indicador em graus (3D), NaN se não tiver 3D
         val pinchCm: Float,                  // distância polegar→ponta em cm (3D) — NÃO usada na pinça (a IA erra a profundidade)
-        val thumbBase: Float                 // polegar→base do indicador ÷ palma (na pinça fica longe; no punho, perto)
+        val thumbBase: Float,                // polegar→base do indicador ÷ palma (na pinça fica longe; no punho, perto)
+        val idx3d: Float = Float.NaN         // ponta→base do indicador em cm (3D): punho 1,7–2,0 | pinça 6–7
     )
 
     /**
@@ -145,7 +146,7 @@ class GestureEngine(
                 pinch = h.tipRatio
                 return if (!pressed) {
                     upN = 0
-                    downN = if (isPinch(h.tipRatio, h.thumbBase, h.tipOut)) downN + 1 else 0
+                    downN = if (isPinch(h.tipRatio, h.thumbBase, h.tipOut, h.idx3d)) downN + 1 else 0
                     downN >= 2
                 } else {
                     downN = 0
@@ -342,6 +343,14 @@ class GestureEngine(
         return kotlin.math.sqrt(dx * dx + dy * dy + dz * dz) * 100f
     }
 
+    /** Distância real da ponta do indicador até a base dele, em cm (3D). No punho a ponta encosta na palma. */
+    private fun idxCmOf(w: FloatArray?): Float {
+        if (w == null) return Float.NaN
+        val dx = w[8 * 3] - w[5 * 3]; val dy = w[8 * 3 + 1] - w[5 * 3 + 1]; val dz = w[8 * 3 + 2] - w[5 * 3 + 2]
+        val cm = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz) * 100f
+        return if (cm > 0.1f) cm else Float.NaN
+    }
+
     /** Ângulo entre a palma (pulso→base do indicador) e o indicador (base→ponta), em 3D. */
     private fun bendOf(w: FloatArray?): Float {
         if (w == null) return Float.NaN
@@ -425,7 +434,7 @@ class GestureEngine(
             (x(0) + x(5) + x(17)) / 3f, (y(0) + y(5) + y(17)) / 3f,
             x(5), y(5), (x(8) - x(5)) / len, (y(8) - y(5)) / len, len,
             d(8, 0) / size, d(4, 8) / size, aspect, bendOf(world), pinchCmOf(world),
-            minOf(d(4, 5), d(4, 6)) / size
+            d(4, 5) / size, idxCmOf(world)
         )
     }
 
@@ -709,6 +718,14 @@ class GestureEngine(
             }
         }
 
+        // pinça quase fechada mas não contou: diz o porquê (ajuda a acertar o gesto)
+        if (cfg.pinchMode && !touching && menu == null && label == null && prim.tipRatio < 0.5f) {
+            label = when {
+                prim.tipRatio >= PINCH_CLOSE -> "JUNTE MAIS O POLEGAR NA PONTA"
+                !isPinch(prim.tipRatio, prim.thumbBase, prim.tipOut, prim.idx3d) -> "PARECE PUNHO: ABRA UM POUCO O INDICADOR"
+                else -> null
+            }
+        }
         out.move(curX, curY)
         if (flashLabel != null && now < flashUntil) label = flashLabel
         val status = when {
@@ -757,7 +774,7 @@ class GestureEngine(
 
         // ---- pinça (polegar na ponta do indicador)
         val tr = if (cfg.tremor) rTipMed.add(h.tipRatio) else h.tipRatio
-        val pinchNow = isPinch(tr, h.thumbBase, h.tipOut)
+        val pinchNow = isPinch(tr, h.thumbBase, h.tipOut, h.idx3d)
         if (!rPinch) {
             rPinchN = if (pinchNow) rPinchN + 1 else 0
             if (rPinchN >= 2 && now - handSince > 300) {
@@ -989,14 +1006,20 @@ class GestureEngine(
         const val PINCH_OPEN = 0.40f    // acima disso solta
 
         /** Pinça: polegar na PONTA do indicador, longe da BASE dele, com o indicador para fora (não é punho). */
-        fun isPinch(tipRatio: Float, thumbBase: Float, tipOut: Float) =
-            tipRatio < PINCH_CLOSE && thumbBase > 0.22f && tipOut > 0.98f
+        fun isPinch(tipRatio: Float, thumbBase: Float, tipOut: Float, idx3d: Float = Float.NaN): Boolean {
+            if (tipRatio >= PINCH_CLOSE) return false
+            // Com 3D (sempre no celular): punho = ponta do indicador encostada na palma (1,7–2,0 cm da base);
+            // pinça = 6–7 cm, mesmo com os outros dedos fechados na frente. Não depende de como a mão está virada.
+            if (!idx3d.isNaN()) return idx3d > 3.5f
+            // só 2D: polegar longe da BASE do indicador (punho ≤ 0,19) e ponta para fora (punho ≤ 0,95)
+            return thumbBase > 0.24f && tipOut > 0.98f
+        }
 
         /** Para testes: classifica uma mão (21 pontos x,y) como pinça ou não. */
         fun pinchPose(p: FloatArray, aspect: Float): Boolean {
             fun d(a: Int, b: Int) = hypot((p[a * 2] - p[b * 2]) * aspect, p[a * 2 + 1] - p[b * 2 + 1])
             val s = max(d(0, 9), 0.02f)
-            return isPinch(d(4, 8) / s, minOf(d(4, 5), d(4, 6)) / s, d(8, 0) / s)
+            return isPinch(d(4, 8) / s, d(4, 5) / s, d(8, 0) / s)
         }
 
         /** Barra lateral do PC (direita da tela). Igual no programa do PC. */
