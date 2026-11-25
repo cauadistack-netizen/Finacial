@@ -198,6 +198,17 @@ class GestureEngine(
     private var dragAnchorRawX = 0f
     private var dragAnchorRawY = 0f
 
+    // toque "de verdade" no celular: o dedo virtual fica encostado e o Android decide
+    // se é toque, toque longo ou arrastar (igual ao seu dedo na tela)
+    private var native = false
+    private var nativeDown = false
+    private var nativeMoved = false
+    private var exceedX = 0f
+    private var exceedY = 0f
+    private var nativeX = 0f
+    private var nativeY = 0f
+    private var slopN = 0
+
     // toque
     private var touching = false
     private var touchStart = 0L
@@ -319,7 +330,7 @@ class GestureEngine(
             },
             hand2 = p2, menu = menu, menuHover = if (visible) slotAt(curX, curY) else null,
             zoom = if (zooming) zoomScale else 0f, menuTitle = menuTitle, menuDepth = menuStack.size,
-            dragFrom = if (dragging) floatArrayOf(anchorX, anchorY) else null
+            dragFrom = if (dragging || nativeMoved) floatArrayOf(anchorX, anchorY) else null
         )
 
     private fun frame(hands: List<FloatArray>, aspect: Float, now: Long) {
@@ -411,7 +422,7 @@ class GestureEngine(
                 return
             }
         } else if (touching && secClosed && sec != null && !dragging && !longFired && dockHit == null &&
-            !edgeActive && !menuTouch
+            !edgeActive && !menuTouch && !nativeDown
         ) {
             // as duas mãos fecharam o polegar: vira zoom (o toque da primeira não conta)
             touching = false
@@ -475,6 +486,9 @@ class GestureEngine(
             edge = if (dockHit == null) edgeAt(anchorX, anchorY) else Edge.NONE
             edgeActive = false
             edgeAction = null
+            native = out.nativeTouch && !menuTouch && dockHit == null && edge == Edge.NONE
+            nativeDown = false; nativeMoved = false; slopN = 0
+            nativeX = anchorX; nativeY = anchorY
         } else if (!wantTouch && touching) {
             endTouch(cancel = false)
         }
@@ -497,8 +511,36 @@ class GestureEngine(
                 updateEdge(now)
                 label = edgeAction?.label ?: edgeHint()
                 progress = if (edgeAction == EdgeAction.HOME) ((now - edgeMovedAt) / 450f).coerceIn(0f, 1f) else 0f
+            } else if (native) {
+                // fora da área de tolerância por 2 quadros seguidos = a mão quer arrastar de verdade
+                slopN = if (dist(curX - anchorX, curY - anchorY) > 0.05f) slopN + 1 else 0
+                if (!nativeMoved && slopN >= 2) {
+                    nativeMoved = true
+                    exceedX = curX; exceedY = curY
+                }
+                // encosta o dedo virtual depois de um instante (punho fechando ou zoom ainda podem cancelar)
+                val wait = if (sec != null) 250L else 100L
+                if (!nativeDown && (now - touchStart >= wait || nativeMoved)) {
+                    nativeDown = true
+                    out.touchDown(anchorX, anchorY)
+                }
+                if (nativeMoved) {
+                    // o dedo sai de onde encostou (sem pulo) e anda quase o dobro da mão
+                    val g = if (out.isPc) 1.3f else 1.8f
+                    nativeX = (anchorX + (curX - exceedX) * g).coerceIn(0f, 1f)
+                    nativeY = (anchorY + (curY - exceedY) * g).coerceIn(0f, 1f)
+                    out.touchMove(nativeX, nativeY)
+                    curX = nativeX; curY = nativeY
+                    label = "ARRASTANDO / ROLANDO"
+                } else {
+                    // parado: o dedo virtual não treme (o Android vê um dedo parado = toque longo)
+                    curX = anchorX; curY = anchorY
+                    progress = ((now - touchStart) / 550f).coerceIn(0f, 1f)
+                    label = if (progress >= 1f) "TOQUE LONGO (pode arrastar)" else "SEGURE = TOQUE LONGO"
+                }
             } else if (!dragging && !longFired) {
-                if (dist(curX - anchorX, curY - anchorY) > 0.04f) {
+                slopN = if (dist(curX - anchorX, curY - anchorY) > 0.05f) slopN + 1 else 0
+                if (slopN >= 2) {
                     if (edge != Edge.NONE) {
                         // começou na borda e deslizou: é gesto de navegação, não arrastar
                         edgeActive = true
@@ -511,7 +553,7 @@ class GestureEngine(
                         dragAnchorRawX = curX; dragAnchorRawY = curY
                         out.dragStart(anchorX, anchorY)
                     }
-                } else {
+                } else if (slopN == 0) {
                     progress = ((now - touchStart) / 700f).coerceIn(0f, 1f)
                     if (progress >= 1f) {
                         longFired = true
@@ -622,6 +664,13 @@ class GestureEngine(
         if (!touching) return
         val dk = dockHit
         when {
+            native -> when {
+                nativeDown -> out.touchUp(nativeX, nativeY) // tirar o dedo (o Android já decidiu o que era)
+                !cancel -> {
+                    out.tap(anchorX, anchorY)
+                    flash(if (out.isPc) "CLIQUE" else "TOQUE", lastT)
+                }
+            }
             menuTouch -> if (!cancel) {
                 val s = slotAt(anchorX, anchorY)
                 when {
@@ -681,6 +730,9 @@ class GestureEngine(
         dragging = false
         longFired = false
         menuTouch = false
+        native = false
+        nativeDown = false
+        nativeMoved = false
         openN = 0
         dockHit = null
         edgeActive = false

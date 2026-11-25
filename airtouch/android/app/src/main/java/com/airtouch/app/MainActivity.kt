@@ -310,8 +310,11 @@ class MainActivity : Activity() {
                 "É como uma tela de toque no ar:\n\n" +
                     "☝️ APONTE COM O INDICADOR = o cursor fica na ponta do dedo\n\n" +
                     "👆 DOBRE O DEDO RAPIDINHO, como se tocasse na tela = toque\n" +
-                    "     • dobrar e esticar = toque · dobrar e manter = toque longo\n" +
+                    "     • dobrar e esticar = toque\n" +
+                    "     • dobrar e manter PARADO = toque longo (o dedo virtual não treme)\n" +
                     "     • dobrar e mover a mão = arrastar / rolar (a tela anda quase o dobro)\n" +
+                    "     • segurar e depois mover = toque longo e arrastar (ex.: mover um ícone)\n" +
+                    "     Funciona igual ao seu dedo na tela: quem decide é o próprio Android.\n" +
                     "     O anel do cursor enche conforme o dedo dobra. Fechar a mão em punho cancela.\n" +
                     "     (Prefere pinça? Ligue a opção nos ajustes.)\n\n" +
                     "⚡ DEDO RÁPIDO para cima = próximo (feed, reels) · para baixo = anterior\n\n" +

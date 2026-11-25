@@ -7,7 +7,11 @@ import kotlin.math.abs
 
 class GestureEngineTest {
 
-    class Fake(override val isPc: Boolean = false) : Output {
+    class Fake(override val isPc: Boolean = false, private val native: Boolean = false) : Output {
+        override val nativeTouch get() = native
+        override fun touchDown(x: Float, y: Float) { log.add("down") }
+        override fun touchMove(x: Float, y: Float) { if (log.lastOrNull() != "move") log.add("move") }
+        override fun touchUp(x: Float, y: Float) { log.add("up") }
         val log = ArrayList<String>()
         var last = floatArrayOf(0.5f, 0.5f)
         var tapAt: FloatArray? = null
@@ -392,5 +396,55 @@ class GestureEngineTest {
         repeat(5) { e.onHand(p, 1f, t); t += 33 }
         feed(e, 400)
         assertEquals(listOf("tap"), o.log)
+    }
+
+    // ---------------------------------------------------------------- toque "de verdade" (celular)
+
+    @Test
+    fun nativeQuickBendIsATap() {
+        val o = Fake(native = true); val e = engine(o)
+        feed(e, 600); feed(e, 200, closed = true); feed(e, 400)
+        assertTrue(o.log.toString(), o.log == listOf("down", "up") || o.log == listOf("tap"))
+    }
+
+    @Test
+    fun nativeHoldingStillWithShakyHandNeverMoves() {
+        val o = Fake(native = true); val e = engine(o)
+        val rnd = java.util.Random(3)
+        feed(e, 600)
+        repeat(40) {                                   // ~1,3 s dobrado, mão tremendo
+            val p = hand(0.5f, 0.45f, closed = true)
+            for (i in p.indices) p[i] += (rnd.nextGaussian() * 0.002).toFloat()
+            e.onHand(p, 1f, t); t += 33
+        }
+        feed(e, 400)
+        assertEquals("o Android vê um dedo parado = toque longo", listOf("down", "up"), o.log)
+    }
+
+    @Test
+    fun nativeHoldThenMoveIsLongPressThenDrag() {
+        val o = Fake(native = true); val e = engine(o)
+        feed(e, 600); feed(e, 900, closed = true)          // segura (toque longo do Android)
+        feed(e, 500, toY = 0.35f, closed = true)           // depois arrasta (ex.: mover um ícone)
+        feed(e, 400, ty = 0.35f)
+        assertEquals(listOf("down", "move", "up"), o.log)
+    }
+
+    @Test
+    fun nativeDragStartsExactlyWhereTheFingerTouched() {
+        val o = object : Output by Fake(native = true) {
+            val moves = ArrayList<FloatArray>()
+            var down: FloatArray? = null
+            override val nativeTouch get() = true
+            override fun touchDown(x: Float, y: Float) { down = floatArrayOf(x, y) }
+            override fun touchMove(x: Float, y: Float) { moves.add(floatArrayOf(x, y)) }
+            override fun touchUp(x: Float, y: Float) {}
+        }
+        val e = engine(o)
+        feed(e, 600); feed(e, 200, closed = true)
+        feed(e, 500, toY = 0.3f, closed = true); feed(e, 300, ty = 0.3f)
+        val first = o.moves.first(); val d = o.down!!
+        assertTrue("sem pulo: ${first.toList()} vs ${d.toList()}", abs(first[0] - d[0]) < 0.02f && abs(first[1] - d[1]) < 0.03f)
+        assertTrue("arrastou para cima", o.moves.last()[1] < d[1] - 0.2f)
     }
 }

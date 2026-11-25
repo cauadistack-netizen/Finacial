@@ -196,6 +196,16 @@ class T(unittest.TestCase):
         self.feed(e, 300, 0.62, 0.3, closed=True)
         self.assertLess(math.hypot(o.last[0] - x, o.last[1] - y), 0.015)  # dobrar não mexe o mouse
 
+    def test_shaky_hold_is_right_click_not_drag(self):
+        rnd = random.Random(3)
+        o = Fake(); e = self.eng(o)
+        self.feed(e, 600)
+        for _ in range(40):
+            p = [(x + rnd.gauss(0, 0.002), y + rnd.gauss(0, 0.002)) for x, y in hand(0.5, 0.45, closed=True)]
+            e.on_hand(p, 1.0, self.t); self.t += 33
+        self.feed(e, 400)
+        self.assertEqual(o.log, ["long"])
+
     def test_noise(self):
         rnd = random.Random(7)
         o = Fake(); e = self.eng(o)

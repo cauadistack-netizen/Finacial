@@ -1,4 +1,4 @@
-# AirTouch 9.0
+# AirTouch 9.1
 
 Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com o dedo indicador.
 
@@ -15,8 +15,10 @@ Controle o **celular** ou o **computador** como uma **tela de toque no ar**, com
 - ☝️ **Aponte com o indicador:** o cursor fica na ponta do dedo.
 - 👆 **Dobre o dedo rapidinho, como se tocasse na tela:**
   - dobrar e esticar = toque / clique
-  - dobrar e manter = toque longo / clique direito
+  - dobrar e manter **parado** = toque longo / clique direito
   - dobrar e mover a mão = arrastar (no celular, é assim que se rola a tela; a tela anda quase o dobro da mão)
+  - no celular: segurar e depois mover = toque longo e arrastar, por exemplo para mover um ícone
+- **No celular é um toque de verdade.** O dedo virtual encosta, segue a mão e sai, e quem decide entre toque, toque longo e arrastar é o próprio Android. Enquanto a mão só treme, o dedo virtual fica parado no lugar.
 - O cursor **não pula** quando o dedo dobra: ele usa a junta da base do dedo e o tamanho do dedo esticado.
 - Não toca sem querer: dobrar devagar (girar a mão) não conta, e fechar a mão em punho cancela.
 - O anel do cursor enche conforme o dedo dobra.
@@ -83,6 +85,12 @@ Se o app fechar sozinho, ele mostra **"Copiar erro"** na próxima vez que você 
 O `.exe` é montado sozinho pelo GitHub (`.github/workflows/airtouch-pc-windows.yml`) toda vez que o programa do PC muda. Antes de publicar, ele faz um autoteste no próprio Windows.
 
 Pausar a qualquer momento: **Ctrl + Alt + P**. Se o programa fechar por erro, o motivo fica em `C:\Users\<você>\.airtouch\erro.txt`.
+
+## O que mudou na 9.1
+
+- Toque longo e arrastar não se confundem mais:
+  - No celular, o dedo virtual fica encostado, e o Android decide igual a uma tela de verdade. A tremida da mão não mexe o dedo, e segurar e depois arrastar funciona.
+  - No PC, a área de tolerância ficou maior e precisa ser ultrapassada de verdade.
 
 ## O que mudou na 9.0
 

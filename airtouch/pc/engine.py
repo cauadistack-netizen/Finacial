@@ -440,6 +440,7 @@ class Engine:
             self.menu_touch = self.menu is not None
             self.dock_hit = self._dock_at(*self.anchor)
             self.last_repeat = 0
+            self.slop_n = 0
             self.edge = None if self.dock_hit else self.edge_at(*self.anchor)
             self.edge_active, self.edge_action = False, None
         elif not want and self.touching:
@@ -462,7 +463,10 @@ class Engine:
                 if self.edge_action == "home":
                     progress = min((now - self.edge_moved_at) / 450, 1.0)
             elif not self.dragging and not self.long_fired:
-                if self._dist(self.cur[0] - self.anchor[0], self.cur[1] - self.anchor[1]) > 0.04:
+                # fora da área de tolerância por 2 quadros seguidos = arrastar de verdade (tremida não conta)
+                far = self._dist(self.cur[0] - self.anchor[0], self.cur[1] - self.anchor[1]) > 0.05
+                self.slop_n = self.slop_n + 1 if far else 0
+                if self.slop_n >= 2:
                     if self.edge:
                         self.edge_active = True
                         self.edge_moved_at, self.edge_last = now, tuple(self.cur)
@@ -472,8 +476,9 @@ class Engine:
                         self.dragging = True
                         self.drag_raw = tuple(self.cur)
                         self.out.drag_start(*self.anchor)
-                else:
+                elif self.slop_n == 0:
                     progress = min((now - self.touch_start) / 700, 1.0)
+                    label = "SEGURE = CLIQUE DIREITO"
                     if progress >= 1:
                         self.long_fired = True
                         self.out.long_press(*self.anchor)

@@ -20,6 +20,15 @@ interface Output {
     /** true quando o alvo é um computador (muda os nomes mostrados na tela). */
     val isPc: Boolean
 
+    /**
+     * true = toque "de verdade": o dedo virtual encosta, segue a mão e sai.
+     * Quem decide se foi toque, toque longo ou arrastar é o próprio sistema (como numa tela).
+     */
+    val nativeTouch: Boolean get() = false
+    fun touchDown(x: Float, y: Float) = dragStart(x, y)
+    fun touchMove(x: Float, y: Float) = dragMove(x, y)
+    fun touchUp(x: Float, y: Float) = dragEnd(x, y)
+
     /** Posição do cursor (no PC isso mexe o mouse; no celular só o HUD mostra). */
     fun move(x: Float, y: Float) {}
     fun tap(x: Float, y: Float)
@@ -58,6 +67,9 @@ interface Output {
 class PhoneOutput : Output {
     private val s get() = AirAccessibilityService.instance
     override val isPc = false
+    override val nativeTouch get() = true
+    override fun touchDown(x: Float, y: Float) { s?.touchDown(x, y) }
+    override fun touchUp(x: Float, y: Float) { s?.touchUp(x, y) }
 
     override fun tap(x: Float, y: Float) { s?.tap(x, y) }
     override fun longPress(x: Float, y: Float) { s?.longPress(x, y) }

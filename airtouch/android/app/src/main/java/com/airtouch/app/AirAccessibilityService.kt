@@ -299,6 +299,19 @@ class AirAccessibilityService : AccessibilityService() {
         moveLive(listOf(floatArrayOf(px(nx, s[0]), px(ny, s[1]))), false)
     }
 
+    /** Dedo virtual encostando (fica encostado até [touchUp]). */
+    fun touchDown(nx: Float, ny: Float) = main.post {
+        val s = screenPx()
+        startLive(listOf(floatArrayOf(px(nx, s[0]), px(ny, s[1]))))
+        overlay?.ripple(nx, ny)
+        buzz(14)
+    }
+
+    fun touchUp(nx: Float, ny: Float) = main.post {
+        val s = screenPx()
+        moveLive(listOf(floatArrayOf(px(nx, s[0]), px(ny, s[1]))), true)
+    }
+
     fun dragEnd(nx: Float, ny: Float) = main.post {
         val s = screenPx()
         moveLive(listOf(floatArrayOf(px(nx, s[0]), px(ny, s[1]))), true)
