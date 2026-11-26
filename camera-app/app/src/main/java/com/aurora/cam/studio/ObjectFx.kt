@@ -1,0 +1,206 @@
+package com.aurora.cam.studio
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * IA de objetos (EfficientDet-Lite2, 80 tipos, no aparelho) + interações animadas presas a cada
+ * objeto: vapor na caneca, fumaça no forno/airfryer, tela piscando, caixinha vibrando com a música…
+ */
+object ObjectFx {
+    enum class Effect(val label: String) {
+        VIBRATE("Vibrar com som"), STEAM("Vapor"), SMOKE("Fumaça"), SCREEN("Tela brilhando"), HEARTS("Corações"),
+        BUTTERFLIES("Borboletas"), PETALS("Pétalas"), SPARKLES("Brilhos"), SPEED("Velocidade"), NOTES("Notas musicais"),
+        FIRE("Fogo"), NEON("Contorno neon"), NONE("Nenhum")
+    }
+
+    class Tag(var rect: RectF, var effect: Effect, val label: String) { val seed = (Math.random() * 1000).toInt() }
+
+    // nomes em português e efeito automático por tipo (classes COCO)
+    private val MAP: Map<String, Pair<String, Effect>> = mapOf(
+        "cup" to ("Caneca" to Effect.STEAM), "wine glass" to ("Taça" to Effect.SPARKLES), "bottle" to ("Garrafa" to Effect.SPARKLES),
+        "bowl" to ("Tigela" to Effect.STEAM), "oven" to ("Forno/airfryer" to Effect.SMOKE), "microwave" to ("Micro-ondas" to Effect.STEAM),
+        "toaster" to ("Torradeira/airfryer" to Effect.SMOKE), "refrigerator" to ("Geladeira" to Effect.SPARKLES), "sink" to ("Pia" to Effect.SPARKLES),
+        "tv" to ("TV" to Effect.SCREEN), "laptop" to ("Notebook" to Effect.SCREEN), "cell phone" to ("Celular" to Effect.SCREEN),
+        "remote" to ("Controle" to Effect.NEON), "keyboard" to ("Teclado" to Effect.NEON), "mouse" to ("Mouse" to Effect.NEON),
+        "potted plant" to ("Planta" to Effect.BUTTERFLIES), "vase" to ("Vaso" to Effect.PETALS), "dog" to ("Cachorro" to Effect.HEARTS),
+        "cat" to ("Gato" to Effect.HEARTS), "bird" to ("Pássaro" to Effect.NOTES), "teddy bear" to ("Ursinho" to Effect.HEARTS),
+        "cake" to ("Bolo" to Effect.SPARKLES), "donut" to ("Donut" to Effect.SPARKLES), "pizza" to ("Pizza" to Effect.STEAM),
+        "sandwich" to ("Lanche" to Effect.STEAM), "hot dog" to ("Cachorro-quente" to Effect.STEAM), "car" to ("Carro" to Effect.SPEED),
+        "bus" to ("Ônibus" to Effect.SPEED), "motorcycle" to ("Moto" to Effect.SPEED), "bicycle" to ("Bicicleta" to Effect.SPEED),
+        "train" to ("Trem" to Effect.SPEED), "clock" to ("Relógio" to Effect.SPARKLES), "book" to ("Livro" to Effect.SPARKLES),
+        "chair" to ("Cadeira" to Effect.NONE), "couch" to ("Sofá" to Effect.HEARTS), "bed" to ("Cama" to Effect.HEARTS),
+        "handbag" to ("Bolsa" to Effect.SPARKLES), "backpack" to ("Mochila" to Effect.NONE), "umbrella" to ("Guarda-chuva" to Effect.PETALS),
+        "tie" to ("Gravata" to Effect.SPARKLES), "suitcase" to ("Mala" to Effect.SPARKLES), "dining table" to ("Mesa" to Effect.NONE),
+    )
+
+    private var detector: ObjectDetector? = null
+
+    /** Detecta objetos (normalizado 0..1). Pessoas ficam de fora (o rosto já tem a beleza). */
+    @Synchronized fun detect(ctx: Context, bmp: Bitmap): List<Tag> {
+        val d = detector ?: ObjectDetector.createFromOptions(ctx, ObjectDetector.ObjectDetectorOptions.builder()
+            .setBaseOptions(BaseOptions.builder().setModelAssetPath("object_detector.tflite").build())
+            .setRunningMode(RunningMode.IMAGE).setMaxResults(10).setScoreThreshold(0.32f).build()).also { detector = it }
+        val s = 640f / max(bmp.width, bmp.height)
+        val small = if (s < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * s).toInt(), (bmp.height * s).toInt(), true) else bmp
+        val res = d.detect(BitmapImageBuilder(small).build())
+        val out = ArrayList<Tag>()
+        for (det in res.detections()) {
+            val cat = det.categories().firstOrNull() ?: continue
+            val name = cat.categoryName()
+            if (name == "person") continue
+            val bb = det.boundingBox()
+            val r = RectF(bb.left / small.width, bb.top / small.height, bb.right / small.width, bb.bottom / small.height)
+            val (pt, eff) = MAP[name] ?: (name to Effect.SPARKLES)
+            out += Tag(r, eff, pt)
+        }
+        if (small !== bmp) small.recycle()
+        return out
+    }
+
+    fun close() { try { detector?.close() } catch (_: Exception) {}; detector = null }
+
+    // ------------------------------------------------------------------ desenho
+
+    private fun rnd(i: Int) = ((sin(i * 12.9898 + 78.233) * 43758.5453) % 1.0).let { (it - kotlin.math.floor(it)).toFloat() }
+    private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+
+    /** Desenha a interação. [r] em pixels da tela; [base] = imagem de fundo (para "vibrar"); [bpm] opcional. */
+    fun draw(c: Canvas, tag: Tag, r: RectF, t: Float, base: Bitmap?, baseRect: RectF?, bpm: Float?) {
+        val w = r.width(); val h = r.height(); val sz = max(w, h)
+        val S = tag.seed
+        when (tag.effect) {
+            Effect.NONE -> {}
+            Effect.VIBRATE -> {
+                // o próprio objeto pula no ritmo (recorte da foto ampliado) + ondas de som
+                val B = 60f / (bpm ?: 120f)
+                val u = (t % B) / B
+                val k = kotlin.math.exp(-u * 6f)
+                if (base != null && baseRect != null) {
+                    val sx = base.width / baseRect.width(); val sy = base.height / baseRect.height()
+                    val src = Rect(((r.left - baseRect.left) * sx).toInt(), ((r.top - baseRect.top) * sy).toInt(), ((r.right - baseRect.left) * sx).toInt(), ((r.bottom - baseRect.top) * sy).toInt())
+                    val sc = 1f + 0.07f * k
+                    val jx = 0.012f * w * sin(t * 90f) * k
+                    val dst = RectF(r.centerX() - w * sc / 2 + jx, r.centerY() - h * sc / 2, r.centerX() + w * sc / 2 + jx, r.centerY() + h * sc / 2)
+                    c.save(); c.clipRect(RectF(dst).apply { inset(-2f, -2f) }); c.drawBitmap(base, src, dst, bmpPaint); c.restore()
+                }
+                val wave = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = max(2f, sz * 0.025f); strokeCap = Paint.Cap.ROUND }
+                for (i in 0 until 3) {
+                    val p = ((u + i / 3f) % 1f)
+                    wave.color = Color.argb((200 * (1f - p)).toInt(), 255, 255, 255)
+                    val rr = sz * (0.55f + 0.5f * p)
+                    for (side in listOf(-1f, 1f)) c.drawArc(RectF(r.centerX() - rr, r.centerY() - rr, r.centerX() + rr, r.centerY() + rr),
+                        if (side < 0) 150f else -30f, 60f, false, wave)
+                }
+                notes(c, r, t, S, 3)
+            }
+            Effect.STEAM, Effect.SMOKE -> {
+                val smoke = tag.effect == Effect.SMOKE
+                val n = if (smoke) 16 else 12
+                for (i in 0 until n) {
+                    val p = ((t * (if (smoke) 0.35f else 0.45f) + rnd(S + i)) % 1f)
+                    val x = r.centerX() + (rnd(S + i * 7) - 0.5f) * w * 0.5f + sin(t * 1.5f + i) * w * 0.12f * p
+                    val y = r.top + h * 0.1f - p * sz * (if (smoke) 1.4f else 1.1f)
+                    val rad = sz * (0.08f + 0.22f * p) * (if (smoke) 1.3f else 1f)
+                    val a = ((1f - p) * min(1f, p * 6f) * (if (smoke) 150 else 140)).toInt()
+                    val col = if (smoke) Color.argb(a, 190, 190, 198) else Color.argb(a, 250, 250, 255)
+                    // contorno levemente acinzentado: o vapor aparece até sobre fundo claro
+                    c.drawCircle(x, y, rad * 1.15f, Paint().apply { shader = RadialGradient(x, y, rad * 1.15f, intArrayOf(Color.TRANSPARENT, Color.argb(a / 4, 120, 125, 140), Color.TRANSPARENT), floatArrayOf(0.55f, 0.8f, 1f), Shader.TileMode.CLAMP) })
+                    c.drawCircle(x, y, rad, Paint().apply { shader = RadialGradient(x, y, rad, col, Color.TRANSPARENT, Shader.TileMode.CLAMP) })
+                }
+            }
+            Effect.SCREEN -> {
+                val fl = 0.5f + 0.5f * sin(t * 7f) * sin(t * 2.3f)
+                c.drawRect(r, Paint().apply { color = Color.argb((50 + 50 * fl).toInt(), 150, 200, 255); blendMode = android.graphics.BlendMode.SCREEN })
+                val line = Paint().apply { color = Color.argb(40, 255, 255, 255) }
+                val off = (t * h * 0.5f) % (h / 8f)
+                var y = r.top + off; while (y < r.bottom) { c.drawRect(r.left, y, r.right, y + max(1f, h / 60f), line); y += h / 8f }
+                c.drawRoundRect(RectF(r).apply { inset(-sz * 0.03f, -sz * 0.03f) }, sz * 0.04f, sz * 0.04f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = sz * 0.03f; color = Color.argb((120 * fl).toInt(), 140, 200, 255) })
+            }
+            Effect.HEARTS -> floaters(c, r, t, S, "pink_heart", 6, 0.3f, rise = true)
+            Effect.NOTES -> notes(c, r, t, S, 5)
+            Effect.BUTTERFLIES -> {
+                val b = Stickers3D.bmp("butterfly") ?: return
+                for (i in 0 until 3) {
+                    val a = t * (0.6f + 0.2f * i) + i * 2.1f
+                    val x = r.centerX() + cos(a) * w * (0.5f + 0.1f * i); val y = r.top + h * 0.2f + sin(a * 1.3f) * h * 0.4f - h * 0.2f * i
+                    val s = sz * 0.34f; val flap = 0.6f + 0.4f * abs(cos(t * 9f + i))
+                    c.save(); c.translate(x, y); c.scale(flap, 1f); c.drawBitmap(b, null, RectF(-s / 2, -s / 2, s / 2, s / 2), bmpPaint); c.restore()
+                }
+            }
+            Effect.PETALS -> floaters(c, r, t, S, "cherry_blossom", 8, 0.2f, rise = false)
+            Effect.SPARKLES -> {
+                for (i in 0 until 7) {
+                    val x = r.left + rnd(S + i * 3) * w; val y = r.top + rnd(S + i * 5) * h
+                    val tw = abs(sin(t * 3f + i * 1.7f))
+                    val s = sz * (0.05f + 0.07f * rnd(S + i)) * tw
+                    c.save(); c.translate(x, y); c.rotate(t * 40f + i * 30)
+                    c.drawPath(Stickers.sparkle(s * 1.8f), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb((90 * tw).toInt(), 255, 230, 170) })
+                    c.drawPath(Stickers.sparkle(s), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+                    c.restore()
+                }
+            }
+            Effect.SPEED -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+                for (i in 0 until 9) {
+                    val y = r.top + h * (0.15f + 0.7f * rnd(S + i))
+                    val ph = ((t * 2.2f + rnd(S + i * 3)) % 1f)
+                    val len = w * (0.3f + 0.4f * rnd(S + i * 7))
+                    val x = r.left - w * 0.1f - ph * w * 0.6f
+                    p.strokeWidth = max(2f, h * 0.02f); p.color = Color.argb((200 * (1f - ph)).toInt(), 255, 255, 255)
+                    c.drawLine(x, y, x - len, y, p)
+                }
+            }
+            Effect.FIRE -> {
+                for (i in 0 until 18) {
+                    val p = ((t * 0.9f + rnd(S + i)) % 1f)
+                    val x = r.left + w * (0.15f + 0.7f * rnd(S + i * 3)) + sin(t * 5f + i) * w * 0.05f
+                    val y = r.top + h * 0.2f - p * sz * 0.8f
+                    val rad = sz * 0.12f * (1f - p * 0.7f)
+                    val col = Color.argb((200 * (1f - p)).toInt(), 255, (200 - 150 * p).toInt(), 40)
+                    c.drawCircle(x, y, rad, Paint().apply { shader = RadialGradient(x, y, rad, col, Color.TRANSPARENT, Shader.TileMode.CLAMP); blendMode = android.graphics.BlendMode.SCREEN })
+                }
+            }
+            Effect.NEON -> {
+                val pul = 0.6f + 0.4f * sin(t * 4f)
+                val col = if ((S % 2) == 0) Color.rgb(255, 60, 200) else Color.rgb(0, 230, 255)
+                for ((k, a) in listOf(0.05f to 50, 0.03f to 90, 0.012f to 230)) c.drawRoundRect(r, sz * 0.06f, sz * 0.06f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE; strokeWidth = sz * k; color = col; alpha = (a * pul).toInt() })
+            }
+        }
+    }
+
+    private fun floaters(c: Canvas, r: RectF, t: Float, S: Int, file: String, n: Int, size: Float, rise: Boolean) {
+        val b = Stickers3D.bmp(file) ?: return
+        val sz = max(r.width(), r.height())
+        for (i in 0 until n) {
+            val p = ((t * 0.35f + rnd(S + i)) % 1f)
+            val x = r.left + r.width() * rnd(S + i * 5) + sin(t * 2f + i) * sz * 0.06f
+            val y = if (rise) r.top + r.height() * 0.3f - p * sz * 1.1f else r.top - sz * 0.3f + p * sz * 1.4f
+            val s = sz * size * (0.7f + 0.5f * rnd(S + i * 9))
+            val a = (255 * min(1f, p * 5f) * min(1f, (1f - p) * 3f)).toInt()
+            c.save(); c.translate(x, y); c.rotate((if (rise) 12f else 90f) * sin(t + i))
+            c.drawBitmap(b, null, RectF(-s / 2, -s / 2, s / 2, s / 2), Paint(bmpPaint).apply { alpha = a.coerceIn(0, 255) })
+            c.restore()
+        }
+    }
+
+    private fun notes(c: Canvas, r: RectF, t: Float, S: Int, n: Int) = floaters(c, r, t, S + 50, "musical_notes", n, 0.28f, rise = true)
+}

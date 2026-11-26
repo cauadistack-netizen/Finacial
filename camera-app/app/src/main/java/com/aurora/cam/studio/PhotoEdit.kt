@@ -95,6 +95,9 @@ class PhotoEdit(private val ctx: Context, val uri: Uri, private val faceMesh: Fa
         return out
     }
 
+    /** Foto só com girar/corte (sem beleza/ajustes): base para o modo Auto e a IA de objetos. */
+    fun geometryPreview(): Bitmap = geometry(preview)
+
     /** Detecta o rosto já (para saber se a aba Beleza vai funcionar). */
     fun warmFace() {
         val g = geometry(preview)

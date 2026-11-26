@@ -41,6 +41,8 @@ class StudioRenderer {
     /** Intensidade do filtro (0..1). */
     var lookStrength = 0.7f
     val stickers = ArrayList<Placed>()
+    /** Objetos com interação (IA ou marcados à mão), em coordenadas normalizadas da foto. */
+    val objects = ArrayList<ObjectFx.Tag>()
     var selected: Placed? = null
     var lag = PartyFx.Lag.GAME
     val effects = PartyFx.DEFAULT_FX.toMutableSet()
@@ -73,11 +75,9 @@ class StudioRenderer {
         val pf = if (partyActive) PartyFx.frame(lag, effects, t, music, partyIntensity) else null
         aura = if (isVideo) 0f else pf?.aura ?: 0f
         val b0 = Looks.scaled(look, lookStrength)
-        val base = if (adjust.vignette == 0 && adjust.grain == 0) b0 else Look(b0.name, b0.matrix,
-            (b0.grain + max(0, adjust.grain) / 100f * 0.6f), b0.glow, b0.glowTint, (b0.vignette + adjust.vignette / 100f * 0.6f).coerceAtLeast(0f),
-            b0.leak, b0.date, b0.vhs, b0.rgbSplit, b0.border)
-        val lk = if (pf != null && pf.split > 0f) Look(base.name, base.matrix, base.grain, base.glow, base.glowTint, base.vignette, base.leak, base.date, base.vhs,
-            base.rgbSplit + pf.split, base.border) else base
+        val base = if (adjust.vignette == 0 && adjust.grain == 0) b0 else b0.copy(
+            grain = b0.grain + max(0, adjust.grain) / 100f * 0.6f, vignette = (b0.vignette + adjust.vignette / 100f * 0.6f).coerceAtLeast(0f))
+        val lk = if (pf != null && pf.split > 0f) base.copy(rgbSplit = base.rgbSplit + pf.split) else base
         Looks.draw(cv, lk, w, h, t) { c ->
             // zoom de impacto/diva mirando o ROSTO (na foto 3D) ou o centro (vídeo)
             val fcx = scene?.let { it.pcx * w } ?: (w / 2); val fcy = scene?.let { (it.pcy - it.ph * 0.25f) * h } ?: (h / 2)
@@ -120,7 +120,10 @@ class StudioRenderer {
         val b = flat ?: return
         val s = max(w / b.width, h / b.height)
         val dw = b.width * s; val dh = b.height * s
-        c.drawBitmap(b, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), bmpPaint)
+        val dst = RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2)
+        c.drawBitmap(b, null, dst, bmpPaint)
+        for (o in objects) ObjectFx.draw(c, o, RectF(dst.left + o.rect.left * dw, dst.top + o.rect.top * dh, dst.left + o.rect.right * dw, dst.top + o.rect.bottom * dh),
+            t, b, dst, music?.bpm)
         for (st in stickers) {
             if (st.mode == Placed.Mode.RAIN) {
                 val p = ((t / period + st.phase) % 1f)
@@ -182,6 +185,12 @@ class StudioRenderer {
             val p = sc.toScreen(st[0], st[1], st[3], cam, amt, w, h)
             val draw = { drawSticker(c, s, p[0], p[1], st[2], st[4], w, t) }
             if (st[5] > 0.5f) draw() else front += draw
+        }
+        // interações dos objetos: presas ao fundo (andam com ele no 3D), atrás de você
+        for (o in objects) {
+            val a = sc.toScreen(o.rect.left, o.rect.top, sc.depthBg(o.rect.centerX(), o.rect.centerY()), cam, amt, w, h)
+            val b2 = sc.toScreen(o.rect.right, o.rect.bottom, sc.depthBg(o.rect.centerX(), o.rect.centerY()), cam, amt, w, h)
+            ObjectFx.draw(c, o, RectF(a[0], a[1], b2[0], b2[1]), t, flat, flat?.let { RectF(0f, 0f, w, h) }, music?.bpm)
         }
         if (aura > 0.02f) {
             // aura de diva: silhueta rosa/dourada brilhando atrás de você

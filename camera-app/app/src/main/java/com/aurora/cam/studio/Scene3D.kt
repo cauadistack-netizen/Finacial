@@ -90,7 +90,9 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?) {
         val px = IntArray(pw0 * ph0); small.getPixels(px, 0, pw0, 0, 0, pw0, ph0); small.recycle()
         // buraco = pessoa dilatada (~2,5% da largura)
         val hole = FloatArray(pw0 * ph0) { i -> maskAt((i % pw0 + 0.5f) / pw0, (i / pw0 + 0.5f) / ph0) }
-        val dil = (pw0 * 0.025f).toInt().coerceAtLeast(2)
+        // buraco = pessoa bem dilatada: a beirada do cabelo/sombra do corpo não pode ficar no fundo
+        // (virava um "fantasma" escuro quando a câmera 3D se mexia)
+        val dil = (pw0 * 0.045f).toInt().coerceAtLeast(3)
         val hd = PortraitEngine.box(hole, pw0, ph0, dil)
         val known = FloatArray(pw0 * ph0) { if (hd[it] > 0.04f) 0f else 1f }
         // pirâmide push-pull (canais pré-multiplicados pelo peso)
@@ -152,7 +154,7 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?) {
             if (found < 0) continue
             // média de 3 amostras logo além da borda (2, 5 e 9 px) = textura sem ruído de borda
             var rr = 0f; var gg = 0f; var bbv = 0f; var nn = 0
-            for (o in intArrayOf(2, 5, 9)) {
+            for (o in intArrayOf(6, 12, 20)) {
                 val ix = (fx + dx * o).toInt(); val iy = (fy + dy * o).toInt()
                 if (ix < 0 || iy < 0 || ix >= pw0 || iy >= ph0 || known[iy * pw0 + ix] < 0.5f) continue
                 val p = px[iy * pw0 + ix]; rr += (p shr 16) and 255; gg += (p shr 8) and 255; bbv += p and 255; nn++
@@ -210,11 +212,15 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?) {
     /** Câmera virtual no tempo t (0..1 do ciclo): deslocamento (fração da largura) e zoom. */
     class Cam(val dx: Float, val dy: Float, val zoom: Float, val dolly: Float)
 
-    enum class Motion(val label: String) { ORBIT("Órbita"), ZOOM("Zoom 3D"), SWING("Vai e vem"), BREATHE("Respirar"), VERTIGO("Vertigo"), RISE("Subida") }
+    enum class Motion(val label: String) {
+        ORBIT("Órbita"), ZOOM("Zoom 3D"), SWING("Vai e vem"), ZIGZAG("Zigue-zague"), FIGURE8("Oito"), SPIRAL("Espiral"),
+        PENDULUM("Pêndulo"), BOUNCE("Quicar"), WAVE("Onda"), KENBURNS("Cinema (Ken Burns)"), DOLLYOUT("Afastar"), POP("Pulso"),
+        SHAKE("Câmera na mão"), TILT("Sobe e desce"), DRIFT("Deriva"), BREATHE("Respirar"), VERTIGO("Vertigo"), RISE("Subida")
+    }
 
     fun cam(motion: Motion, u: Float, amount: Float): Cam {
         val a = 2 * PI.toFloat() * u
-        val k = 0.035f * amount
+        val k = 0.03f * amount
         return when (motion) {
             Motion.ORBIT -> Cam(k * cos(a), k * 0.6f * sin(a), 0.04f * amount, 0f)
             Motion.ZOOM -> { val e = 0.5f - 0.5f * cos(a); Cam(k * 0.3f * sin(a), -k * 0.2f * e, 0.12f * amount * e, 0f) }
@@ -222,6 +228,23 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?) {
             Motion.BREATHE -> Cam(k * 0.4f * sin(a), k * 0.3f * sin(2 * a), 0.05f * amount * (0.5f - 0.5f * cos(a)), 0f)
             Motion.VERTIGO -> { val e = 0.5f - 0.5f * cos(a); Cam(0f, 0f, 0f, 0.35f * amount * e) }
             Motion.RISE -> { val e = 0.5f - 0.5f * cos(a); Cam(0f, k * 1.2f * (e - 0.5f), 0.06f * amount * e, 0f) }
+            Motion.ZIGZAG -> {
+                // zigue-zague: diagonais retas com viradas suaves
+                fun tri(x: Float) = 1f - 4f * kotlin.math.abs(((x % 1f) + 1f) % 1f - 0.5f)
+                val zx = tri(u * 3f); val zy = tri(u * 1.5f + 0.25f)
+                Cam(k * 1.2f * zx, k * 0.8f * zy, 0.04f * amount, 0f)
+            }
+            Motion.FIGURE8 -> Cam(k * 1.1f * sin(a), k * 0.7f * sin(2 * a), 0.04f * amount, 0f)
+            Motion.SPIRAL -> { val rr = 0.5f - 0.5f * cos(a); Cam(k * 1.2f * rr * cos(3 * a), k * 0.9f * rr * sin(3 * a), 0.1f * amount * rr, 0f) }
+            Motion.PENDULUM -> { val sw = sin(a); Cam(k * 1.3f * sw, k * 0.4f * (sw * sw), 0.03f * amount, 0f) }
+            Motion.BOUNCE -> { val b = kotlin.math.abs(sin(a * 2f)); Cam(0f, -k * 1.1f * b + k * 0.5f, 0.03f * amount + 0.03f * amount * (1f - b), 0f) }
+            Motion.WAVE -> Cam(k * 1.2f * sin(a), k * 0.5f * sin(a * 3f), 0.04f * amount, 0f)
+            Motion.KENBURNS -> { val e = u; Cam(k * (1.4f * e - 0.7f), k * (0.4f - 0.8f * e), 0.04f * amount + 0.12f * amount * e, 0f) }
+            Motion.DOLLYOUT -> { val e = 0.5f - 0.5f * cos(a); Cam(0f, 0f, 0.14f * amount * (1f - e), 0f) }
+            Motion.POP -> { val ph = (u * 4f) % 1f; val p = kotlin.math.exp(-ph * 6f); Cam(k * 0.3f * sin(a), 0f, 0.03f * amount + 0.1f * amount * p, 0f) }
+            Motion.SHAKE -> Cam(k * 0.5f * (sin(a * 7f) * 0.6f + sin(a * 13f) * 0.4f), k * 0.4f * (sin(a * 9f + 1f) * 0.6f + sin(a * 17f) * 0.4f), 0.05f * amount, 0f)
+            Motion.TILT -> Cam(0f, k * 1.2f * sin(a), 0.04f * amount, 0f)
+            Motion.DRIFT -> { val e = 0.5f - 0.5f * cos(a); Cam(k * (e - 0.5f) * 1.6f, k * (e - 0.5f) * 1.0f, 0.06f * amount, 0f) }
         }
     }
 

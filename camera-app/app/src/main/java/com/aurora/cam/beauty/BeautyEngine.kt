@@ -772,7 +772,8 @@ object BeautyEngine {
             val outer = c.polys(LIPS_OUT, hull = false)
             val inner = c.polys(LIPS_IN, hull = false)
             val lips = FloatArray(n) { (outer[it] - inner[it]).coerceIn(0f, 1f) }
-            var lipsF = gaussOf(c, lips, fw * 0.005f)
+            // borda bem esfumada (batom de verdade "espalha" um pouco), miolo cheio
+            var lipsF = gaussOf(c, lips, fw * 0.009f).let { m -> FloatArray(n) { i -> ((m[i] - 0.15f) / 0.6f).coerceIn(0f, 1f).let { v -> v * v * (3 - 2 * v) } } }
             val core = ArrayList<Int>(); for (i in 0 until n) if (lipsF[i] > 0.5f) core += i
             if (core.size > 20) {
                 val lipL = median(core.map { L[it] }); val lipA = median(core.map { A[it] }); val lipB = median(core.map { B[it] })
@@ -787,7 +788,11 @@ object BeautyEngine {
                 for (i in 0 until n) {
                     val lf = lipsF[i]
                     if (lf <= 0f) continue
-                    val k = (lf * o.lip * (wgt?.get(i) ?: 1f) * 1.15f).coerceIn(0f, 0.95f)
+                    var k = (lf * o.lip * (wgt?.get(i) ?: 1f) * 1.15f).coerceIn(0f, 0.95f)
+                    // realismo: mais cor nos vincos/sombras do lábio, pontos de brilho continuam claros
+                    val shade = ((lipL - L[i]) / 15f).coerceIn(-1f, 1f)
+                    val spec = ((L[i] - lipL - 8f) / 14f).coerceIn(0f, 1f)
+                    k = (k * (0.9f + 0.25f * shade) * (1f - 0.6f * spec)).coerceIn(0f, 0.95f)
                     // tint de verdade: colore e pode escurecer, mas quase não clareia a boca
                     // (clarear deixava um rosa "leitoso" colado); multiplica = mantém textura/relevo
                     oA[i] += k * (T.a - lipA) * 0.85f

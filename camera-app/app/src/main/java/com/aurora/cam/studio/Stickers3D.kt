@@ -31,11 +31,18 @@ object Stickers3D {
         "Festa" to "mirror_ball:Globo,party_popper:Festa,confetti_ball:Confete,balloon:Balão,bottle_with_popping_cork:Champanhe,clinking_glasses:Brinde,cocktail_glass:Drink,tropical_drink:Tropical,musical_notes:Notas,microphone:Microfone,headphone:Fone,guitar:Guitarra",
         "Fofos" to "teddy_bear:Ursinho,unicorn:Unicórnio,swan:Cisne,dove:Pomba,bubble_tea:Bubble tea,strawberry:Morango,cherries:Cerejas,peach:Pêssego,shortcake:Bolo,ice_cream:Sorvete,lollipop:Pirulito,candy:Bala,ghost:Fantasminha,alien:Alien,flying_saucer:Disco voador",
         "Vibe" to "fire:Fogo,high_voltage:Raio,collision:Explosão,hundred_points:100,eyes:Olhos,video_game:Videogame,joystick:Joystick,game_die:Dado,smiling_face_with_hearts:Apaixonado,star-struck:Deslumbrado,face_blowing_a_kiss:Beijinho,smiling_face_with_sunglasses:Pose,partying_face:Festeiro",
+        "Glam" to "rosette:Roseta,trophy:Troféu,sports_medal:Medalha,money_bag:Grana,dollar_banknote:Dinheiro,credit_card:Cartão,shopping_bags:Compras,dress:Vestido,bikini:Biquíni,kimono:Quimono,womans_hat:Chapéu,billed_cap:Boné,gloves:Luvas,socks:Meias,running_shoe:Tênis,ballet_shoes:Sapatilha,mirror:Espelho,key:Chave,movie_camera:Filmadora,clapper_board:Claquete,camera:Câmera retrô",
+        "Flores" to "wilted_flower:Flor murcha,herb:Ramo,leaf_fluttering_in_wind:Folhas ao vento,maple_leaf:Folha,fallen_leaf:Outono,cactus:Cacto",
+        "Fofos" to "mushroom:Cogumelo,hot_beverage:Café,teacup_without_handle:Chá,croissant:Croissant,doughnut:Donut,cookie:Cookie,chocolate_bar:Chocolate,cupcake:Cupcake,watermelon:Melancia,lemon:Limão,grapes:Uvas,avocado:Abacate,pizza:Pizza,sushi:Sushi,bento_box:Bentô,rabbit_face:Coelho,cat_face:Gatinho,dog_face:Cachorrinho,panda:Panda,bear:Urso,fox:Raposa,frog:Sapo,snail:Caracol,honeybee:Abelha,peacock:Pavão,flamingo:Flamingo,tropical_fish:Peixe,jellyfish:Água-viva,octopus:Polvo,pouting_cat:Gato bravo,smiling_cat_with_heart-eyes:Gato apaixonado",
+        "Brilhos" to "palm_tree:Palmeira,snowflake:Floco de neve,droplet:Gota,water_wave:Onda,sunrise:Nascer do sol,sun_behind_cloud:Sol e nuvem,cloud_with_lightning:Tempestade,milky_way:Via Láctea,ringed_planet:Saturno,candle:Vela,magic_wand:Varinha",
+        "Vibe" to "tornado:Tornado,globe_showing_americas:Planeta,shark:Tubarão,skull:Caveira,robot:Robô,clown_face:Palhaço,ogre:Ogro,smiling_face_with_halo:Anjinho,pleading_face:Pidão,hot_face:Calor,cold_face:Frio,exploding_head:Explodindo,woozy_face:Tonto,nerd_face:Nerd,cowboy_hat_face:Cowboy,money-mouth_face:Rico,zany_face:Doidinho,face_with_tears_of_joy:Rindo,rolling_on_the_floor_laughing:Rolando de rir,melting_face:Derretendo,saluting_face:Continência,face_holding_back_tears:Emocionado,hourglass_not_done:Ampulheta,alarm_clock:Despertador,light_bulb:Ideia,television:TV,laptop:Notebook,mobile_phone:Celular,floppy_disk:Disquete,videocassette:VHS,dvd:DVD,roller_skate:Patins,skateboard:Skate,airplane:Avião,rocket:Foguete,motor_scooter:Lambreta,racing_car:Carro de corrida",
+        "Festa" to "wine_glass:Vinho,tumbler_glass:Copo,beer_mug:Chopp,popcorn:Pipoca,fireworks:Fogos,sparkler:Estrelinha,wrapped_gift:Presente,speaker_high_volume:Caixa de som,radio:Rádio,saxophone:Sax,trumpet:Trompete,drum:Tambor,musical_keyboard:Teclado,studio_microphone:Mic estúdio",
+        "Corações" to "orange_heart:Laranja,yellow_heart:Amarelo,green_heart:Verde,brown_heart:Marrom,grey_heart:Cinza,heart_exclamation:Coração!,broken_heart:Partido",
     ).flatMap { (pack, items) -> items.split(",").map { val (f, n) = it.split(":"); Triple(pack, f, n) } }
 
     val PACKS: List<String> = CATALOG.map { it.first }.distinct()
 
-    private fun bmp(file: String): Bitmap? = cache[file] ?: try {
+    fun bmp(file: String): Bitmap? = cache[file] ?: try {
         appCtx.assets.open("stickers/$file.png").use { BitmapFactory.decodeStream(it) }?.also { cache[file] = it }
     } catch (_: Exception) { null }
 
@@ -61,8 +68,13 @@ object Stickers3D {
     // ------------------------------------------------------------------ texto
 
     val FONTS = listOf("Great Vibes" to "GreatVibes-Regular.ttf", "Pacifico" to "Pacifico-Regular.ttf", "Playfair" to "PlayfairDisplayItalic.ttf",
-        "Cinzel" to "Cinzel.ttf", "Dancing" to "DancingScript.ttf", "Neon" to "Monoton-Regular.ttf", "Simples" to "")
-    val STYLES = listOf("Limpo", "Contorno", "Neon", "Cromado", "Dourado")
+        "Cinzel" to "Cinzel.ttf", "Dancing" to "DancingScript.ttf", "Neon" to "Monoton-Regular.ttf",
+        "Sacramento" to "Sacramento-Regular.ttf", "Parisienne" to "Parisienne-Regular.ttf", "Allura" to "Allura-Regular.ttf",
+        "Lobster" to "Lobster-Regular.ttf", "Abril" to "AbrilFatface-Regular.ttf", "Bodoni" to "BodoniModa.ttf",
+        "Cormorant" to "CormorantGaramondItalic.ttf", "Caveat" to "Caveat.ttf", "Shrikhand" to "Shrikhand-Regular.ttf",
+        "Bungee" to "Bungee-Regular.ttf", "Pixel" to "PressStart2P-Regular.ttf", "Terminal" to "VT323-Regular.ttf", "Simples" to "")
+    val STYLE_HINT = "limpo, contorno, neon, cromado, dourado, rosé, holográfico"
+    val STYLES = listOf("Limpo", "Contorno", "Neon", "Cromado", "Dourado", "Rosé gold", "Holográfico")
     val COLORS = listOf(Color.WHITE, Color.rgb(255, 182, 213), Color.rgb(255, 92, 170), Color.rgb(255, 214, 120), Color.rgb(170, 210, 255),
         Color.rgb(200, 170, 255), Color.rgb(20, 20, 24))
     private val faces = HashMap<String, Typeface>()
@@ -105,8 +117,10 @@ object Stickers3D {
                         style = Paint.Style.STROKE; strokeWidth = w; strokeJoin = Paint.Join.ROUND; color = spec.color; alpha = (al * a).toInt() })
                     c.drawPath(path, Paint(fill).apply { color = Color.WHITE })
                 }
-                3, 4 -> {
-                    val cols = if (spec.style == 3) intArrayOf(Color.WHITE, Color.rgb(170, 180, 205), Color.rgb(250, 250, 255), Color.rgb(95, 105, 135), Color.rgb(225, 230, 245))
+                3, 4, 5, 6 -> {
+                    val cols = if (spec.style == 5) intArrayOf(Color.rgb(255, 225, 220), Color.rgb(220, 150, 140), Color.rgb(255, 210, 200), Color.rgb(180, 110, 105), Color.rgb(245, 190, 180))
+                        else if (spec.style == 6) intArrayOf(Color.rgb(255, 170, 230), Color.rgb(170, 220, 255), Color.rgb(200, 255, 220), Color.rgb(255, 240, 170), Color.rgb(220, 180, 255))
+                        else if (spec.style == 3) intArrayOf(Color.WHITE, Color.rgb(170, 180, 205), Color.rgb(250, 250, 255), Color.rgb(95, 105, 135), Color.rgb(225, 230, 245))
                         else intArrayOf(Color.rgb(255, 245, 200), Color.rgb(230, 180, 80), Color.rgb(255, 236, 160), Color.rgb(170, 120, 40), Color.rgb(250, 215, 130))
                     val shift = (t * 30f) % 200f
                     c.save(); c.translate(3f, 4f); c.drawPath(path, Paint(fill).apply { color = Color.argb(90, 0, 0, 0) }); c.restore()

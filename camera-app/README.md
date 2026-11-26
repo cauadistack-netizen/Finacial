@@ -108,6 +108,17 @@ animadas, Texto (Great Vibes, Pacifico, Playfair, Cinzel, Dancing Script, Monoto
 contorno, neon, cromado, dourado), Corte (4:5, 1:1, 9:16, 3:4, 16:9, girar, espelhar), 3D e Festa. Salva **foto JPEG em
 resolução máxima** (tudo refeito em resolução cheia) ou **vídeo MP4**. Vídeo: ajustes de cor, trecho, velocidade, som original.
 
+**Editor — expansão**: ⚡ **Auto** (mede a foto: exposição, sombras, altas luzes, balanço de branco; pele natural se tiver
+rosto; objetos) e ⭐ **Estilo do feed** (salva a receita criativa — filtro, intensidade, cor, grão, vinheta — e aplica em toda
+foto depois de normalizá-la: o perfil fica unificado). 🪄 **Objetos**: IA EfficientDet-Lite2 (Apache 2.0, ~80 tipos, no
+aparelho) + interações animadas presas ao objeto (vapor, fumaça, tela brilhando, vibrar com a música, corações, borboletas,
+pétalas, brilhos, velocidade, notas, fogo, neon); objetos que a IA não conhece (caixinha de som, airfryer) são marcados com o
+dedo. **61 filtros em 8 categorias**, a maioria animada (poeira/cintilação/rolo de filme, REC de filmadora, VHS, bokeh,
+brilhos, faixa de luz, holográfico, lasers, strobo, brilho pulsando). **18 movimentos 3D** (zigue-zague, oito, espiral,
+pêndulo, quicar, onda, cinema, afastar, pulso, câmera na mão…) e fundo reconstruído sem "fantasma" da silhueta.
+**216 figurinhas 3D** (Fluent Emoji, MIT), **19 fontes** (Google Fonts, OFL), 7 estilos de texto. Batom mais realista
+(borda esfumada, mais cor nos vincos, brilhos preservados). A rolagem dos painéis não volta mais ao início.
+
 **🎬 Aurora Studio** (botão 🎬 na câmera, toque longo na miniatura, ou "Compartilhar → Aurora Studio" na galeria):
 - **Foto 3D (parallax)**: a IA recorta você, o fundo atrás é reconstruído (extensão da textura a partir da borda) e uma
   câmera virtual se mexe; cada camada é deformada por malha conforme a pseudo-profundidade. Movimentos: Órbita, Zoom 3D,

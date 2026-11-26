@@ -19,6 +19,11 @@ class StudioView(ctx: Context, val r: StudioRenderer) : View(ctx) {
     fun restart() { t0 = SystemClock.uptimeMillis() }
     var playing = true
     var onSelect: ((Placed?) -> Unit)? = null
+    /** Modo "marcar objeto": arrastar o dedo desenha um retângulo (normalizado) e chama [onRect]. */
+    var markMode = false
+    var onRect: ((android.graphics.RectF) -> Unit)? = null
+    private var markA: FloatArray? = null
+    private var markB: FloatArray? = null
     private var cx0 = 0f; private var cy0 = 0f; private var cw = 1f; private var ch = 1f
 
     init { setBackgroundColor(Color.BLACK) }
@@ -31,6 +36,9 @@ class StudioView(ctx: Context, val r: StudioRenderer) : View(ctx) {
         if (loopSeconds > 0f && t >= loopSeconds) { restart(); t = 0f; onLoop?.invoke() }
         canvas.save(); canvas.translate(cx0, cy0); canvas.clipRect(0f, 0f, cw, ch)
         r.draw(canvas, cw, ch, t, showSelection = true)
+        val ma = markA; val mb = markB
+        if (markMode && ma != null && mb != null) canvas.drawRect(kotlin.math.min(ma[0], mb[0]), kotlin.math.min(ma[1], mb[1]), kotlin.math.max(ma[0], mb[0]), kotlin.math.max(ma[1], mb[1]),
+            android.graphics.Paint().apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 4f; color = Color.rgb(255, 213, 79) })
         canvas.restore()
         if (playing) postInvalidateOnAnimation()
     }
@@ -41,6 +49,19 @@ class StudioView(ctx: Context, val r: StudioRenderer) : View(ctx) {
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val x = e.getX(0) - cx0; val y = e.getY(0) - cy0
+        if (markMode) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { markA = floatArrayOf(x, y); markB = floatArrayOf(x, y) }
+                MotionEvent.ACTION_MOVE -> markB = floatArrayOf(x, y)
+                MotionEvent.ACTION_UP -> {
+                    val a = markA; val b = markB
+                    if (a != null && b != null && kotlin.math.abs(a[0] - b[0]) > 20 && kotlin.math.abs(a[1] - b[1]) > 20)
+                        onRect?.invoke(android.graphics.RectF(kotlin.math.min(a[0], b[0]) / cw, kotlin.math.min(a[1], b[1]) / ch, kotlin.math.max(a[0], b[0]) / cw, kotlin.math.max(a[1], b[1]) / ch))
+                    markA = null; markB = null; markMode = false
+                }
+            }
+            invalidate(); return true
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 drag = r.hit(x, y); r.selected = drag; onSelect?.invoke(drag)

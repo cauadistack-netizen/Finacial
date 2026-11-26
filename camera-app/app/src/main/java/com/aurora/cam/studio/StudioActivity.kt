@@ -50,6 +50,7 @@ class StudioActivity : Activity() {
     private lateinit var busy: TextView
     private var tab = 0
     private var pack = "Brilhos"
+    private var lookCat = ""
     private var edit: PhotoEdit? = null
     private var videoUri: Uri? = null
     private var beautyCat = 0
@@ -75,7 +76,8 @@ class StudioActivity : Activity() {
         top.addView(TextView(this).apply { text = "Editor"; setTextColor(Color.WHITE); textSize = 17f; setPadding(dp(8), 0, 0, 0) })
         working = TextView(this).apply { text = "✨ aplicando…"; setTextColor(Color.rgb(255, 213, 79)); textSize = 12f; setPadding(dp(8), 0, 0, 0); visibility = View.INVISIBLE }
         top.addView(working, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(btn("📂 Abrir") { pick() })
+        top.addView(btn("⚡ Auto") { autoAll() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+        top.addView(btn("📂") { pick() })
         top.addView(btn("⬆ Exportar", primary = true) { export() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
         col.addView(top)
 
@@ -107,7 +109,7 @@ class StudioActivity : Activity() {
         if (uri != null) load(uri) else pick()
     }
 
-    override fun onDestroy() { scope.cancel(); try { faceMesh.close() } catch (_: Exception) {}; super.onDestroy() }
+    override fun onDestroy() { scope.cancel(); try { faceMesh.close() } catch (_: Exception) {}; ObjectFx.close(); super.onDestroy() }
     override fun onPause() { view.playing = false; stopMusic(); super.onPause() }
     override fun onResume() { super.onResume(); view.playing = true; view.invalidate() }
 
@@ -157,9 +159,32 @@ class StudioActivity : Activity() {
     // ------------------------------------------------------------------ abas
 
     private fun tabNames() = if (r.isVideo) listOf("☀ Ajustes", "🎞 Filtros", "✦ Figurinhas", "Aa Texto", "✂ Trecho", "🎧 Festa")
-        else listOf("✨ Beleza", "☀ Ajustes", "🎞 Filtros", "✦ Figurinhas", "Aa Texto", "▢ Corte", "🌀 3D", "🎧 Festa")
+        else listOf("✨ Beleza", "☀ Ajustes", "🎞 Filtros", "✦ Figurinhas", "🪄 Objetos", "Aa Texto", "▢ Corte", "🌀 3D", "🎧 Festa")
+
+    private var builtTab = -1
+
+    private fun hScrolls(v: View, out: MutableList<HorizontalScrollView> = ArrayList()): MutableList<HorizontalScrollView> {
+        if (v is HorizontalScrollView) out += v
+        if (v is ViewGroup) for (i in 0 until v.childCount) hScrolls(v.getChildAt(i), out)
+        return out
+    }
 
     private fun buildTabs() {
+        // guarda onde você estava rolando (vertical e cada fileira horizontal) para não voltar ao início
+        val vs = panel.parent as? android.widget.ScrollView
+        val keepY = if (builtTab == tab) vs?.scrollY ?: 0 else 0
+        val keepX = if (builtTab == tab) hScrolls(panel).map { it.scrollX } else emptyList()
+        val tabsX = (tabs.parent as? HorizontalScrollView)?.scrollX ?: 0
+        buildTabsInner()
+        builtTab = tab
+        panel.post {
+            vs?.scrollTo(0, keepY)
+            hScrolls(panel).forEachIndexed { i, h -> if (i < keepX.size) h.scrollTo(keepX[i], 0) }
+            (tabs.parent as? HorizontalScrollView)?.scrollTo(tabsX, 0)
+        }
+    }
+
+    private fun buildTabsInner() {
         tabs.removeAllViews()
         val names = tabNames()
         if (tab >= names.size) tab = 0
@@ -172,6 +197,7 @@ class StudioActivity : Activity() {
             "✦ Figurinhas" -> stickerPanel()
             "Aa Texto" -> textPanel()
             "▢ Corte" -> cropPanel()
+            "🪄 Objetos" -> objectsPanel()
             "✂ Trecho" -> trimPanel()
             "🌀 3D" -> parallaxPanel()
             else -> partyPanel()
@@ -251,6 +277,60 @@ class StudioActivity : Activity() {
             android.widget.GridLayout.LayoutParams().apply { width = dp(64); height = dp(60) })
         panel.addView(HorizontalScrollView(this).apply { addView(grid) })
         if (MC.amount(b, cat) > 0f) slider(panel, { "Intensidade ${cat.label} $it%" }, 100, (MC.amount(b, cat) * 100).roundToInt()) { set(MC.setAmount(e.beauty, cat, it / 100f)) }
+    }
+
+    // ------------------------------------------------------------------ 🪄 objetos (IA) + ⚡ auto
+
+    private suspend fun detectObjects(): Int {
+        val e = edit ?: return 0
+        val tags = withContext(Dispatchers.Default) {
+            try { val g = e.geometryPreview(); ObjectFx.detect(this@StudioActivity, g).also { g.recycle() } } catch (t: Throwable) { android.util.Log.e("AuroraEditor", "objetos", t); emptyList() }
+        }
+        r.objects.removeAll { it.label != "Marcado" }
+        r.objects += tags.filter { it.effect != ObjectFx.Effect.NONE }
+        return tags.size
+    }
+
+    private fun objectsPanel() {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(chip("🔍 Detectar objetos (IA)", false) {
+            scope.launch { working.visibility = View.VISIBLE; val n = detectObjects(); working.visibility = View.INVISIBLE
+                Toast.makeText(this@StudioActivity, if (n == 0) "Não achei objetos conhecidos — marque com o dedo" else "$n objeto(s) com interação", Toast.LENGTH_SHORT).show(); buildTabs() }
+        }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
+        row.addView(chip("✋ Marcar objeto", view.markMode) {
+            view.markMode = true
+            view.onRect = { rect -> r.objects += ObjectFx.Tag(rect, ObjectFx.Effect.VIBRATE, "Marcado"); runOnUiThread { buildTabs() } }
+            Toast.makeText(this, "Arraste o dedo sobre o objeto na foto", Toast.LENGTH_SHORT).show(); buildTabs()
+        }, LinearLayout.LayoutParams(-2, dp(34)))
+        panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+        val effs = ObjectFx.Effect.entries
+        for (o in r.objects.toList()) {
+            panel.addView(TextView(this).apply { text = "• ${o.label}"; setTextColor(Color.WHITE); textSize = 13f; setPadding(0, dp(8), 0, 0) })
+            chipRow(panel, effs.map { if (it == ObjectFx.Effect.NONE) "🗑 Tirar" else it.label }, effs.indexOf(o.effect)) { i ->
+                if (effs[i] == ObjectFx.Effect.NONE) r.objects.remove(o) else o.effect = effs[i]
+                buildTabs()
+            }
+        }
+        hint(panel, "A IA reconhece ~80 tipos de objeto (caneca, copo, forno, TV, notebook, celular, planta, bolo, carro, gato, cachorro…). Caixinha de som e airfryer: marque com o dedo e escolha \"Vibrar com som\" ou \"Fumaça\". Com música na aba Festa, vibra na batida.")
+    }
+
+    /** ⚡ Tudo automático: luz/cor medidas na foto + estilo do feed + pele natural + objetos. */
+    private fun autoAll() {
+        val e = edit
+        if (e == null) { if (r.isVideo) { r.adjust = r.adjust; Toast.makeText(this, "Auto para vídeo: use os filtros/estilo", Toast.LENGTH_SHORT).show() }; return }
+        val style = AutoEdit.load(this)
+        scope.launch {
+            working.visibility = View.VISIBLE
+            val norm = withContext(Dispatchers.Default) { val g = e.geometryPreview(); AutoEdit.analyze(g).also { g.recycle() } }
+            val adj = if (style != null) AutoEdit.combine(norm, style.creative) else norm
+            e.adjust = adj; r.adjust = adj
+            if (style != null) { Looks.ALL.firstOrNull { it.name == style.look }?.let { r.look = it }; r.lookStrength = style.strength }
+            if (e.hasFace && !e.beauty.enabled) e.beauty = com.aurora.cam.beauty.BeautyOptions.PRESETS["Pele"]!!.copy(smooth = 0.15f, glow = 0.05f, relight = 0.2f)
+            val n = detectObjects()
+            working.visibility = View.INVISIBLE
+            recompute(0); buildTabs()
+            Toast.makeText(this@StudioActivity, "⚡ Auto: luz e cor${if (style != null) " + seu estilo do feed" else ""}${if (e.hasFace) " + pele natural" else ""}${if (n > 0) " + $n objeto(s)" else ""}", Toast.LENGTH_LONG).show()
+        }
     }
 
     // ------------------------------------------------------------------ ☀ ajustes
@@ -397,9 +477,22 @@ class StudioActivity : Activity() {
     }
 
     private fun filterPanel() {
-        chipRow(panel, Looks.ALL.map { it.name }, Looks.ALL.indexOf(r.look)) { r.look = Looks.ALL[it]; buildTabs() }
+        val cats = Looks.CATEGORIES
+        if (lookCat !in cats) lookCat = r.look.category.takeIf { it in cats } ?: cats[0]
+        chipRow(panel, cats, cats.indexOf(lookCat)) { lookCat = cats[it]; buildTabs() }
+        val list = listOf(Looks.ALL[0]) + Looks.ALL.filter { it.category == lookCat && it.name != "Original" }
+        chipRow(panel, list.map { it.name }, list.indexOf(r.look)) { r.look = list[it]; buildTabs() }
         slider(panel, { "Intensidade ${it}%" }, 100, (r.lookStrength * 100).roundToInt()) { r.lookStrength = it / 100f }
-        hint(panel, "Filtros com grão de filme, brilho difuso, luz vazando, vinheta, data de câmera digital, VHS e RGB.")
+        // ⭐ estilo do feed: a mesma receita em todas as fotos (cada uma normalizada antes)
+        val st = AutoEdit.load(this)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(chip("⭐ Salvar como estilo do meu feed", false) {
+            AutoEdit.save(this, AutoEdit.FeedStyle(r.look.name, r.lookStrength, AutoEdit.creativePart(currentAdjust())))
+            Toast.makeText(this, "Estilo salvo: o ⚡ Auto aplica em todas as fotos", Toast.LENGTH_LONG).show(); buildTabs()
+        }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
+        if (st != null) row.addView(chip("Aplicar meu estilo (${st.look})", true) { autoAll() }, LinearLayout.LayoutParams(-2, dp(34)))
+        panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        hint(panel, "${Looks.ALL.size - 1} filtros em ${Looks.CATEGORIES.size} categorias, a maioria animada (poeira e cintilação de filme, REC de filmadora, VHS, bokeh, brilhos, holográfico, lasers). A animação aparece no vídeo exportado.")
     }
 
     // ---- música (opcional)
@@ -551,7 +644,7 @@ class StudioActivity : Activity() {
 
     private fun load(uri: Uri) {
         val mime = contentResolver.getType(uri) ?: ""
-        r.stickers.clear(); r.selected = null; showStickerBar(null)
+        r.stickers.clear(); r.objects.clear(); r.selected = null; showStickerBar(null)
         scope.launch {
             if (mime.startsWith("video")) {
                 setBusy("Lendo o vídeo…")

@@ -51,4 +51,39 @@ class EditorRenderTest {
         }
         File(dir, "editor_text.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+
+    @Test
+    fun filtrosEObjetos() {
+        val dir = File(System.getProperty("aurora.beauty") ?: "")
+        assumeTrue(dir.isDirectory)
+        Stickers3D.init(RuntimeEnvironment.getApplication())
+        val photo = BitmapFactory.decodeFile(File(dir, "13aeeaa8.in.png").absolutePath).copy(Bitmap.Config.ARGB_8888, false)
+        val tw = 180; val th = (tw * photo.height / photo.width.toFloat()).toInt()
+        val small = Bitmap.createScaledBitmap(photo, tw, th, true)
+        val looks = Looks.ALL
+        val cols = 10; val rows = (looks.size + cols - 1) / cols
+        val sheet = Bitmap.createBitmap(cols * tw, rows * (th + 16), Bitmap.Config.ARGB_8888); val cs = Canvas(sheet); cs.drawColor(Color.WHITE)
+        val tp = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f; color = Color.BLACK }
+        looks.forEachIndexed { i, lk ->
+            val r = StudioRenderer().apply { flat = small; look = lk; lookStrength = 1f }
+            val b = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+            r.draw(Canvas(b), tw.toFloat(), th.toFloat(), 1.3f)
+            Looks.softwareGlow(b, lk)
+            cs.drawBitmap(b, (i % cols) * tw.toFloat(), (i / cols) * (th + 16f) + 16f, null)
+            cs.drawText(lk.name, (i % cols) * tw + 3f, (i / cols) * (th + 16f) + 12f, tp)
+        }
+        File(dir, "looks_all.jpg").outputStream().use { sheet.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+        println("filtros: ${looks.size - 1}")
+        // interações de objeto (retângulos marcados à mão na foto)
+        val r = StudioRenderer().apply { flat = photo }
+        r.objects += ObjectFx.Tag(android.graphics.RectF(0.02f, 0.62f, 0.3f, 0.82f), ObjectFx.Effect.STEAM, "Caneca")
+        r.objects += ObjectFx.Tag(android.graphics.RectF(0.7f, 0.25f, 0.98f, 0.5f), ObjectFx.Effect.VIBRATE, "Caixinha")
+        r.objects += ObjectFx.Tag(android.graphics.RectF(0.72f, 0.55f, 0.98f, 0.75f), ObjectFx.Effect.BUTTERFLIES, "Planta")
+        r.objects += ObjectFx.Tag(android.graphics.RectF(0.05f, 0.25f, 0.28f, 0.45f), ObjectFx.Effect.SCREEN, "TV")
+        val W = 540; val H = (W * photo.height / photo.width.toFloat()).toInt()
+        for ((k, t) in listOf(0.3f, 1.1f).withIndex()) {
+            val b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888); r.draw(Canvas(b), W.toFloat(), H.toFloat(), t)
+            File(dir, "objects_$k.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
 }
