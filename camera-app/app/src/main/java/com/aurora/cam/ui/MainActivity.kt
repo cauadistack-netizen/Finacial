@@ -127,6 +127,13 @@ class MainActivity : Activity(), SensorEventListener {
     private var capturing = false
     /** Fotos ainda sendo reveladas em segundo plano (dá para tirar a próxima enquanto isso). */
     private var pendingJobs = 0
+    private val bgPool by lazy {
+        java.util.concurrent.ForkJoinPool(max(1, Runtime.getRuntime().availableProcessors() - 2), { pool ->
+            object : java.util.concurrent.ForkJoinWorkerThread(pool) {
+                override fun onStart() { super.onStart(); android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            }
+        }, null, false)
+    }
     private val processing get() = pendingJobs > 0
     private var lastUri: Uri? = null
     private val sound = MediaActionSound()
@@ -470,7 +477,8 @@ class MainActivity : Activity(), SensorEventListener {
         val processor = BurstProcessor(contentResolver, cacheDir, if (settings.beauty.enabled || mode == Mode.PORTRAIT) faceMesh else null)
         val work = scope.launch(Dispatchers.Default) {
             val uri = try {
-                processor.run(frames, job) { msg -> main.post { if (!capturing) status(msg, 0) } }
+                // revelação em baixa prioridade e sem tomar todos os núcleos: o preview continua fluido
+                bgPool.submit<android.net.Uri?> { kotlinx.coroutines.runBlocking { processor.run(frames, job) { msg -> main.post { if (!capturing) status(msg, 0) } } } }.get()
             } catch (e: OutOfMemoryError) {
                 main.post { status("Memória insuficiente: reduza os quadros nas configurações", 4000) }
                 null

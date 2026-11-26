@@ -119,11 +119,12 @@ object Finisher {
             if (n > 0) {
                 val fm = s / n * e
                 // alvo de pele em luz linear (~meio-tom); no máx. +2 EV, suave
-                faceGain = (0.12f / max(fm, 1e-4f)).coerceIn(1f, 4f).pow(0.85f)
+                // mais contido: no máx. ~+1,2 EV (antes +2 EV clareava demais)
+                faceGain = (0.11f / max(fm, 1e-4f)).coerceIn(1f, 2.3f).pow(0.85f)
             }
         }
         val fcx = fc?.get(0) ?: 0f; val fcy = fc?.get(1) ?: 0f
-        val frx = (fc?.get(2) ?: 1f) * 1.7f; val fry = (fc?.get(3) ?: 1f) * 1.9f
+        val frx = (fc?.get(2) ?: 1f) * 1.25f; val fry = (fc?.get(3) ?: 1f) * 1.45f
 
         val target = 0.18f
         val alpha = p.shadowLift
@@ -157,7 +158,12 @@ object Finisher {
                     val m = (1f - ((d - 0.45f) / 0.55f).coerceIn(0f, 1f)).let { it * it * (3 - 2 * it) }
                     // só o que está escuro (o rosto contra a luz), nunca a janela/céu ao lado
                     val dk = 1f - ((lb * e - 0.08f) / 0.25f).coerceIn(0f, 1f)
-                    if (m > 0f) gl *= 1f + (faceGain - 1f) * m * dk
+                    // e só PELE (tom quente): parede/teto/cabelo em volta não ganham "auréola" clara
+                    val ci0 = by * cw + bx
+                    // "quentura" relativa ao brilho (medido nas fotos: pele 0,18–0,41; teto/parede ~0; cabelo ~0,02)
+                    val warm = (v[ci0] - 0.6f * u[ci0]) / max(y[py * w + px], 0.03f)
+                    val skinW = ((warm - 0.06f) / 0.08f).coerceIn(0f, 1f)
+                    if (m > 0f) gl *= 1f + (faceGain - 1f) * m * dk * skinW
                 }
                 val g = e * gl
 

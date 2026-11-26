@@ -137,9 +137,14 @@ class CameraController(
     private var faceRegionMs = 0L
     private val faceMode: Int by lazy {
         val m = info.chars.get(android.hardware.camera2.CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES) ?: intArrayOf()
-        when { CameraMetadata.STATISTICS_FACE_DETECT_MODE_FULL in m -> CameraMetadata.STATISTICS_FACE_DETECT_MODE_FULL
-            CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE in m -> CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE
-            else -> CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF }
+        // modo SIMPLES: o "completo" (pontos do rosto) derruba os quadros por segundo em alguns aparelhos
+        if (CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE in m) CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE
+        else CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF
+    }
+    /** O próprio sensor mede luz/foco no rosto (sem reconfigurar o preview a toda hora). */
+    private val facePriority: Boolean by lazy {
+        val sm = info.chars.get(android.hardware.camera2.CameraCharacteristics.CONTROL_AVAILABLE_SCENE_MODES) ?: intArrayOf()
+        CameraMetadata.CONTROL_SCENE_MODE_FACE_PRIORITY in sm
     }
 
     /** Rosto normalizado na imagem do sensor (cx, cy, rx, ry), se visto há pouco e sem zoom. */
@@ -157,14 +162,15 @@ class CameraController(
         val f = faces.maxByOrNull { it.bounds.width() * it.bounds.height() } ?: return
         lastFace = f.bounds; lastFaceMs = android.os.SystemClock.uptimeMillis()
         if (regions != null || mode == Mode.VIDEO || frameSink != null) return   // não mexe durante a rajada
+        if (facePriority) return                       // o sensor já cuida (modo prioridade de rosto)
         val now = lastFaceMs
-        if (now - faceRegionMs < 700) return
+        if (now - faceRegionMs < 2500) return          // reconfigurar o preview toda hora fazia ele engasgar
         val a = info.activeArray
         val b = f.bounds
         val r = android.graphics.Rect(max(a.left, b.left - b.width() / 8), max(a.top, b.top - b.height() / 8),
             min(a.right, b.right + b.width() / 8), min(a.bottom, b.bottom + b.height() / 8))
         val old = faceRegions?.firstOrNull()?.rect
-        if (old != null && kotlin.math.abs(old.centerX() - r.centerX()) < a.width() / 12 && kotlin.math.abs(old.centerY() - r.centerY()) < a.height() / 12) return
+        if (old != null && kotlin.math.abs(old.centerX() - r.centerX()) < a.width() / 5 && kotlin.math.abs(old.centerY() - r.centerY()) < a.height() / 5) return
         faceRegions = arrayOf(MeteringRectangle(r, MeteringRectangle.METERING_WEIGHT_MAX - 1))
         faceRegionMs = now
         handler.post { try { refresh() } catch (_: Exception) {} }
@@ -498,6 +504,10 @@ class CameraController(
             b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON)
         b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
         if (faceMode != CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF) b.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, faceMode)
+        if (facePriority && regions == null && mode.burst && mode != Mode.PRO && !still) {   // só no preview (a rajada manual fica intacta)
+            b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_USE_SCENE_MODE)
+            b.set(CaptureRequest.CONTROL_SCENE_MODE, CameraMetadata.CONTROL_SCENE_MODE_FACE_PRIORITY)
+        }
         (regions ?: faceRegions)?.let {
             if (info.maxAeRegions > 0) b.set(CaptureRequest.CONTROL_AE_REGIONS, it)
             if (regions != null || info.maxAfRegions > 0) b.set(CaptureRequest.CONTROL_AF_REGIONS, it)

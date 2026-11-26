@@ -108,6 +108,13 @@ animadas, Texto (Great Vibes, Pacifico, Playfair, Cinzel, Dancing Script, Monoto
 contorno, neon, cromado, dourado), Corte (4:5, 1:1, 9:16, 3:4, 16:9, girar, espelhar), 3D e Festa. Salva **foto JPEG em
 resolução máxima** (tudo refeito em resolução cheia) ou **vídeo MP4**. Vídeo: ajustes de cor, trecho, velocidade, som original.
 
+**Correções de câmera**: detecção de rosto em modo simples + modo "prioridade de rosto" do próprio sensor (sem reconfigurar
+o preview a toda hora, que fazia engasgar); revelação em baixa prioridade e sem ocupar todos os núcleos (preview fluido
+enquanto a foto é processada). "Luz no rosto" só em pele (cor relativa ao brilho, calibrada nas fotos: pele 0,18–0,41,
+teto/parede ~0, cabelo ~0,02) e no máx. ~+1,2 EV — sem auréola clara em volta da cabeça.
+**Objetos com silhueta real**: além da caixa do detector, a IA de recorte por toque (MediaPipe "magic touch", Apache 2.0)
+acha até onde o objeto termina; tela brilhando, neon e "vibrar" seguem a forma (TV inclinada etc.).
+
 **Editor — expansão**: ⚡ **Auto** (mede a foto: exposição, sombras, altas luzes, balanço de branco; pele natural se tiver
 rosto; objetos) e ⭐ **Estilo do feed** (salva a receita criativa — filtro, intensidade, cor, grão, vinheta — e aplica em toda
 foto depois de normalizá-la: o perfil fica unificado). 🪄 **Objetos**: IA EfficientDet-Lite2 (Apache 2.0, ~80 tipos, no

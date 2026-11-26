@@ -48,7 +48,7 @@ class FaceFillTest {
             faceMean[k] = mean(0.45f, 0.4f, 0.7f, 0.6f); skyMean[k] = mean(0.7f, 0.02f, 0.98f, 0.2f)
         }
         println("rosto: %.0f -> %.0f   teto/céu: %.0f -> %.0f".format(faceMean[0], faceMean[1], skyMean[0], skyMean[1]))
-        assertTrue(faceMean[1] > faceMean[0] * 1.5)
+        assertTrue(faceMean[1] > faceMean[0] * 1.3)   // contido de propósito: só pele, sem auréola
         assertTrue(kotlin.math.abs(skyMean[1] - skyMean[0]) < 8)
     }
 }

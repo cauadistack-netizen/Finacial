@@ -86,4 +86,29 @@ class EditorRenderTest {
             File(dir, "objects_$k.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
+
+    @Test
+    fun efeitoSegueSilhueta() {
+        val dir = File(System.getProperty("aurora.beauty") ?: "")
+        assumeTrue(dir.isDirectory)
+        Stickers3D.init(RuntimeEnvironment.getApplication())
+        val photo = BitmapFactory.decodeFile(File(dir, "13aeeaa8.in.png").absolutePath).copy(Bitmap.Config.ARGB_8888, false)
+        // "TV" inclinada: quadrilátero torto como silhueta
+        fun quadMask(w: Int, h: Int): Pair<Bitmap, Bitmap> {
+            val m = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(m)
+            val path = android.graphics.Path().apply { moveTo(w * 0.1f, h * 0.25f); lineTo(w * 0.95f, 0f); lineTo(w * 0.85f, h * 0.8f); lineTo(0f, h * 1f); close() }
+            c.drawPath(path, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK })
+            val e = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            Canvas(e).drawPath(path, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = android.graphics.Paint.Style.STROKE; strokeWidth = 4f })
+            return m to e
+        }
+        val r = StudioRenderer().apply { flat = photo }
+        val tv = ObjectFx.Tag(android.graphics.RectF(0.03f, 0.05f, 0.38f, 0.3f), ObjectFx.Effect.SCREEN, "TV").apply { val (m, e) = quadMask(200, 140); mask = m; edge = e }
+        val nn = ObjectFx.Tag(android.graphics.RectF(0.62f, 0.05f, 0.97f, 0.3f), ObjectFx.Effect.NEON, "Quadro").apply { val (m, e) = quadMask(200, 140); mask = m; edge = e }
+        val vb = ObjectFx.Tag(android.graphics.RectF(0.62f, 0.55f, 0.97f, 0.8f), ObjectFx.Effect.VIBRATE, "Caixinha").apply { val (m, e) = quadMask(200, 140); mask = m; edge = e }
+        r.objects += listOf(tv, nn, vb)
+        val W = 540; val H = (W * photo.height / photo.width.toFloat()).toInt()
+        val b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888); r.draw(Canvas(b), W.toFloat(), H.toFloat(), 0.02f)
+        File(dir, "objects_mask.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
 }

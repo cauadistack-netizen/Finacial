@@ -284,7 +284,11 @@ class StudioActivity : Activity() {
     private suspend fun detectObjects(): Int {
         val e = edit ?: return 0
         val tags = withContext(Dispatchers.Default) {
-            try { val g = e.geometryPreview(); ObjectFx.detect(this@StudioActivity, g).also { g.recycle() } } catch (t: Throwable) { android.util.Log.e("AuroraEditor", "objetos", t); emptyList() }
+            try {
+                val g = e.geometryPreview()
+                // detecta e recorta a silhueta real de cada objeto
+                ObjectFx.detect(this@StudioActivity, g).also { list -> list.forEach { ObjectFx.refine(this@StudioActivity, g, it) }; g.recycle() }
+            } catch (t: Throwable) { android.util.Log.e("AuroraEditor", "objetos", t); emptyList() }
         }
         r.objects.removeAll { it.label != "Marcado" }
         r.objects += tags.filter { it.effect != ObjectFx.Effect.NONE }
@@ -299,7 +303,13 @@ class StudioActivity : Activity() {
         }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
         row.addView(chip("✋ Marcar objeto", view.markMode) {
             view.markMode = true
-            view.onRect = { rect -> r.objects += ObjectFx.Tag(rect, ObjectFx.Effect.VIBRATE, "Marcado"); runOnUiThread { buildTabs() } }
+            view.onRect = { rect ->
+                val tag = ObjectFx.Tag(rect, ObjectFx.Effect.VIBRATE, "Marcado")
+                r.objects += tag
+                // recorta a silhueta do objeto marcado (fica só a caixa se não der)
+                edit?.let { e -> scope.launch { withContext(Dispatchers.Default) { val g = e.geometryPreview(); ObjectFx.refine(this@StudioActivity, g, tag); g.recycle() }; view.invalidate() } }
+                runOnUiThread { buildTabs() }
+            }
             Toast.makeText(this, "Arraste o dedo sobre o objeto na foto", Toast.LENGTH_SHORT).show(); buildTabs()
         }, LinearLayout.LayoutParams(-2, dp(34)))
         panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })

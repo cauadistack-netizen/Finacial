@@ -30,7 +30,77 @@ object ObjectFx {
         FIRE("Fogo"), NEON("Contorno neon"), NONE("Nenhum")
     }
 
-    class Tag(var rect: RectF, var effect: Effect, val label: String) { val seed = (Math.random() * 1000).toInt() }
+    class Tag(var rect: RectF, var effect: Effect, val label: String) {
+        val seed = (Math.random() * 1000).toInt()
+        /** Silhueta real do objeto (alfa) dentro de [rect]; null = só a caixa. */
+        var mask: Bitmap? = null
+        /** Contorno (borda da silhueta) para o neon. */
+        var edge: Bitmap? = null
+    }
+
+    private var segmenter: com.google.mediapipe.tasks.vision.interactivesegmenterlegacy.InteractiveSegmenterLegacy? = null
+
+    /**
+     * Recorte por toque ("magic touch"): a partir do centro do objeto, a IA devolve a silhueta
+     * exata — até onde o objeto termina. O efeito passa a seguir a forma real (TV inclinada etc.).
+     */
+    @Synchronized fun refine(ctx: Context, bmp: Bitmap, tag: Tag, px: Float = tag.rect.centerX(), py: Float = tag.rect.centerY()) {
+        try {
+            val sg = segmenter ?: com.google.mediapipe.tasks.vision.interactivesegmenterlegacy.InteractiveSegmenterLegacy.createFromOptions(ctx,
+                com.google.mediapipe.tasks.vision.interactivesegmenterlegacy.InteractiveSegmenterLegacy.InteractiveSegmenterLegacyOptions.builder()
+                    .setBaseOptions(BaseOptions.builder().setModelAssetPath("object_mask.tflite").build())
+                    .setOutputConfidenceMasks(true).setOutputCategoryMask(false).build()).also { segmenter = it }
+            val s = 512f / max(bmp.width, bmp.height)
+            val small = if (s < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * s).toInt(), (bmp.height * s).toInt(), true) else bmp
+            val roi = com.google.mediapipe.tasks.vision.interactivesegmenterlegacy.InteractiveSegmenterLegacy.RegionOfInterest.create(
+                com.google.mediapipe.tasks.components.containers.NormalizedKeypoint.create(px, py))
+            val res = sg.segment(BitmapImageBuilder(small).build(), roi)
+            if (small !== bmp) small.recycle()
+            val m = res.confidenceMasks().orElse(null)?.firstOrNull() ?: return
+            val mw = m.width; val mh = m.height
+            val fb = com.google.mediapipe.framework.image.ByteBufferExtractor.extract(m).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+            val conf = FloatArray(fb.remaining()).also { fb.get(it) }
+            // limita à vizinhança da caixa (a IA às vezes "vaza" para algo colado)
+            val ex = RectF(tag.rect).apply { inset(-tag.rect.width() * 0.25f, -tag.rect.height() * 0.25f) }
+            var x0 = mw; var y0 = mh; var x1 = -1; var y1 = -1; var cnt = 0
+            for (y in (ex.top * mh).toInt().coerceAtLeast(0) until (ex.bottom * mh).toInt().coerceAtMost(mh))
+                for (x in (ex.left * mw).toInt().coerceAtLeast(0) until (ex.right * mw).toInt().coerceAtMost(mw))
+                    if (conf[y * mw + x] > 0.5f) { cnt++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
+            val boxArea = tag.rect.width() * mw * tag.rect.height() * mh
+            if (cnt < boxArea * 0.08f || x1 <= x0 || y1 <= y0) return
+            val bw = x1 - x0 + 1; val bh = y1 - y0 + 1
+            val a = IntArray(bw * bh)
+            for (y in 0 until bh) for (x in 0 until bw) {
+                val c = conf[(y0 + y) * mw + x0 + x]
+                a[y * bw + x] = (((c - 0.35f) / 0.3f).coerceIn(0f, 1f) * 255).toInt() shl 24
+            }
+            val mask = Bitmap.createBitmap(a, bw, bh, Bitmap.Config.ARGB_8888)
+            // borda: silhueta menos ela mesma "encolhida" 2 px
+            val e = IntArray(bw * bh)
+            for (y in 0 until bh) for (x in 0 until bw) {
+                val v = (a[y * bw + x] ushr 24)
+                if (v < 128) continue
+                var inner = true
+                loop@ for (dy in -2..2) for (dx in -2..2) {
+                    val yy = y + dy; val xx = x + dx
+                    if (yy < 0 || xx < 0 || yy >= bh || xx >= bw || (a[yy * bw + xx] ushr 24) < 128) { inner = false; break@loop }
+                }
+                if (!inner) e[y * bw + x] = 0xFF shl 24
+            }
+            tag.mask = mask
+            tag.edge = Bitmap.createBitmap(e, bw, bh, Bitmap.Config.ARGB_8888)
+            tag.rect = RectF(x0.toFloat() / mw, y0.toFloat() / mh, (x1 + 1f) / mw, (y1 + 1f) / mh)
+        } catch (t: Throwable) { android.util.Log.w("AuroraEditor", "recorte do objeto", t) }
+    }
+
+    /** Desenha [block] só dentro da silhueta do objeto (se houver). */
+    private fun masked(c: Canvas, r: RectF, mask: Bitmap?, block: () -> Unit) {
+        if (mask == null) { block(); return }
+        val sc = c.saveLayer(RectF(r).apply { inset(-r.width(), -r.height()) }, null)
+        block()
+        c.drawBitmap(mask, null, r, Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN) })
+        c.restoreToCount(sc)
+    }
 
     // nomes em português e efeito automático por tipo (classes COCO)
     private val MAP: Map<String, Pair<String, Effect>> = mapOf(
@@ -74,7 +144,10 @@ object ObjectFx {
         return out
     }
 
-    fun close() { try { detector?.close() } catch (_: Exception) {}; detector = null }
+    fun close() {
+        try { detector?.close() } catch (_: Exception) {}; detector = null
+        try { segmenter?.close() } catch (_: Exception) {}; segmenter = null
+    }
 
     // ------------------------------------------------------------------ desenho
 
@@ -98,7 +171,7 @@ object ObjectFx {
                     val sc = 1f + 0.07f * k
                     val jx = 0.012f * w * sin(t * 90f) * k
                     val dst = RectF(r.centerX() - w * sc / 2 + jx, r.centerY() - h * sc / 2, r.centerX() + w * sc / 2 + jx, r.centerY() + h * sc / 2)
-                    c.save(); c.clipRect(RectF(dst).apply { inset(-2f, -2f) }); c.drawBitmap(base, src, dst, bmpPaint); c.restore()
+                    masked(c, dst, tag.mask) { c.drawBitmap(base, src, dst, bmpPaint) }
                 }
                 val wave = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = max(2f, sz * 0.025f); strokeCap = Paint.Cap.ROUND }
                 for (i in 0 until 3) {
@@ -126,13 +199,17 @@ object ObjectFx {
                 }
             }
             Effect.SCREEN -> {
-                val fl = 0.5f + 0.5f * sin(t * 7f) * sin(t * 2.3f)
-                c.drawRect(r, Paint().apply { color = Color.argb((50 + 50 * fl).toInt(), 150, 200, 255); blendMode = android.graphics.BlendMode.SCREEN })
-                val line = Paint().apply { color = Color.argb(40, 255, 255, 255) }
-                val off = (t * h * 0.5f) % (h / 8f)
-                var y = r.top + off; while (y < r.bottom) { c.drawRect(r.left, y, r.right, y + max(1f, h / 60f), line); y += h / 8f }
-                c.drawRoundRect(RectF(r).apply { inset(-sz * 0.03f, -sz * 0.03f) }, sz * 0.04f, sz * 0.04f,
-                    Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = sz * 0.03f; color = Color.argb((120 * fl).toInt(), 140, 200, 255) })
+                // tela "viva": brilho que respira + varredura fina, só dentro da silhueta da tela
+                val fl = 0.5f + 0.5f * sin(t * 3f) * sin(t * 1.3f)
+                masked(c, r, tag.mask) {
+                    c.drawRect(r, Paint().apply { color = Color.argb((18 + 22 * fl).toInt(), 170, 210, 255); blendMode = android.graphics.BlendMode.SCREEN })
+                    val by = r.top + ((t * 0.4f) % 1.2f - 0.1f) * h
+                    c.drawRect(r.left, by, r.right, by + h * 0.06f, Paint().apply {
+                        shader = android.graphics.LinearGradient(0f, by, 0f, by + h * 0.06f, Color.TRANSPARENT, Color.argb(45, 255, 255, 255), Shader.TileMode.MIRROR)
+                        blendMode = android.graphics.BlendMode.SCREEN })
+                }
+                tag.edge?.let { e -> c.drawBitmap(e, null, r, Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                    colorFilter = android.graphics.PorterDuffColorFilter(Color.argb((70 * fl).toInt(), 150, 210, 255), android.graphics.PorterDuff.Mode.SRC_IN) }) }
             }
             Effect.HEARTS -> floaters(c, r, t, S, "pink_heart", 6, 0.3f, rise = true)
             Effect.NOTES -> notes(c, r, t, S, 5)
@@ -181,6 +258,16 @@ object ObjectFx {
             Effect.NEON -> {
                 val pul = 0.6f + 0.4f * sin(t * 4f)
                 val col = if ((S % 2) == 0) Color.rgb(255, 60, 200) else Color.rgb(0, 230, 255)
+                val edge = tag.edge
+                if (edge != null) {
+                    for ((k, a) in listOf(1.03f to 70, 1.015f to 120, 1f to 255)) {
+                        val rr = RectF(r.centerX() - r.width() * k / 2, r.centerY() - r.height() * k / 2, r.centerX() + r.width() * k / 2, r.centerY() + r.height() * k / 2)
+                        c.drawBitmap(edge, null, rr, Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                            colorFilter = android.graphics.PorterDuffColorFilter(col, android.graphics.PorterDuff.Mode.SRC_IN); alpha = (a * pul).toInt().coerceIn(0, 255)
+                            blendMode = android.graphics.BlendMode.SCREEN })
+                    }
+                    return
+                }
                 for ((k, a) in listOf(0.05f to 50, 0.03f to 90, 0.012f to 230)) c.drawRoundRect(r, sz * 0.06f, sz * 0.06f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE; strokeWidth = sz * k; color = col; alpha = (a * pul).toInt() })
             }
