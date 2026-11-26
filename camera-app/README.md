@@ -71,6 +71,9 @@ O modelo `face_landmarker.task` é do Google MediaPipe (Apache 2.0).
 - Sombra de olho ao vivo; olhos e boca aberta protegidos; batom com borda nítida (pesos negativos fora do lábio).
 - Rastreio do rosto em duas passadas: depois de achar o rosto, a IA analisa um recorte 320×320 só dele (erro médio cai de 0,64% para 0,33% do rosto; boca de 0,65% para 0,33%), com filtro One Euro (tremor parado −70%, sem atraso perceptível).
 - Conferido com um emulador numpy dos shaders nas fotos de calibração (preview ≈ foto final); shaders validados com glslang.
+- **Sem "sombra" atrasada**: a IA do rosto responde alguns quadros depois; agora o rosto é rastreado a CADA quadro
+  (recorte 64×64, erro médio 0,45% do rosto em fotos reais — `FaceTrackTest`) e as máscaras de pele/maquiagem são
+  deslocadas para a posição atual. O recorte enviado à IA também segue o rastreio.
 - A foto salva continua com o processamento completo.
 
 **Catálogo de maquiagem: 10 categorias × 100 opções** (✨ → Catálogo): Batom (25 cores × fosco/cremoso/gloss/degradê coreano),

@@ -117,6 +117,74 @@ class LivePreview(
     private var inflight: FloatArray? = null
     private var inflightN = 0
 
+    // ---- rastreio do rosto a cada quadro (as máscaras da IA chegam atrasadas; aqui elas são
+    // deslocadas para onde o rosto está AGORA — sem "sombra" atrasada quando você se mexe)
+    private val TRK = 64
+    private var texTrk = 0
+    private var fboTrk = 0
+    private val trkBuf by lazy { ByteBuffer.allocateDirect(TRK * TRK * 4).order(ByteOrder.nativeOrder()) }
+    private var trkPrev: ByteArray? = null
+    private var trkPrevC = floatArrayOf(0f, 0f)
+    private var trkPrevS = 0f
+    private val trkT = floatArrayOf(0f, 0f)                // deslocamento acumulado do rosto (px da tela)
+    private val trkHist = HashMap<Long, FloatArray>()       // quadro -> deslocamento acumulado naquele quadro
+    private var fIdx = 0L
+    @Volatile private var pendingFrame = 0L
+    @Volatile private var cropFrame = 0L
+    private var maskFrame = 0L
+    private var segFrame = 0L
+    @Volatile private var pendingSegFrame = 0L
+    private var faceC = floatArrayOf(0f, 0f)                // centro do rosto no quadro da última máscara
+    @Volatile private var pendingFaceC = floatArrayOf(0f, 0f)
+    private var speedFw = 0f
+    private var inflightFrame = 0L
+
+    private fun histT(k: Long): FloatArray = trkHist[k] ?: trkT
+
+    /** Recorte 64x64 do rosto -> luminância (linhas de cima para baixo). */
+    private fun trackPatch(cx: Float, cy: Float, side: Float): ByteArray {
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fboTrk)
+        GLES30.glViewport(0, 0, TRK, TRK)
+        GLES30.glUseProgram(pCrop); bindOes(pCrop, 0)
+        GLES30.glUniform2f(u(pCrop, "uC"), cx, cy)
+        GLES30.glUniform1f(u(pCrop, "uS"), side)
+        GLES30.glUniform2f(u(pCrop, "uRot"), 1f, 0f)
+        GLES30.glUniform2f(u(pCrop, "uScr"), workW.toFloat(), workH.toFloat())
+        drawQuad()
+        trkBuf.position(0)
+        GLES30.glReadPixels(0, 0, TRK, TRK, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, trkBuf)
+        val out = ByteArray(TRK * TRK)
+        for (yy in 0 until TRK) {
+            val src = (TRK - 1 - yy) * TRK * 4
+            for (xx in 0 until TRK) {
+                val i = src + xx * 4
+                val l = ((trkBuf.get(i).toInt() and 255) * 77 + (trkBuf.get(i + 1).toInt() and 255) * 150 + (trkBuf.get(i + 2).toInt() and 255) * 29) shr 8
+                out[yy * TRK + xx] = l.toByte()
+            }
+        }
+        return out
+    }
+
+    /** Mede quanto o rosto andou desde o quadro anterior e acumula. */
+    private fun track() {
+        if (!meshReady || fw < 8f) { trkPrev = null; return }
+        val off = floatArrayOf(trkT[0] - histT(maskFrame)[0], trkT[1] - histT(maskFrame)[1])
+        val cx = faceC[0] + off[0]; val cy = faceC[1] + off[1]
+        val side = fw * 1.15f
+        val cur = trackPatch(cx, cy, side)
+        val prev = trkPrev
+        if (prev != null && trkPrevS > 0f) {
+            val d = com.aurora.cam.video.VideoMotion.estimate(prev, cur, TRK, TRK)
+            if (kotlin.math.abs(d[0]) < 14f && kotlin.math.abs(d[1]) < 14f) {
+                val k = trkPrevS / TRK
+                val mx = d[0] * k + (cx - trkPrevC[0]); val my = d[1] * k + (cy - trkPrevC[1])
+                trkT[0] += mx; trkT[1] += my
+                speedFw = speedFw * 0.7f + 0.3f * (kotlin.math.hypot(mx, my) / max(fw, 1f))
+            }
+        }
+        trkPrev = cur; trkPrevC = floatArrayOf(cx, cy); trkPrevS = side
+    }
+
     @Volatile private var aiBusy = false
     @Volatile private var pending: LiveFaceModel.Result? = null
     @Volatile private var pendingSeg: FloatArray? = null
@@ -265,6 +333,7 @@ class LivePreview(
         GLES30.glBufferData(GLES30.GL_PIXEL_PACK_BUFFER, fS * fS * 4, null, GLES30.GL_STREAM_READ)
         GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
         texCrop = tex2d(cS, cS, GLES30.GL_RGBA8, GLES30.GL_RGBA, false); fboCrop = fbo(texCrop)
+        texTrk = tex2d(TRK, TRK, GLES30.GL_RGBA8, GLES30.GL_RGBA, false); fboTrk = fbo(texTrk)
         texSeg = tex2d(1, 1, GLES30.GL_R8, GLES30.GL_RED, false)
         texPerson = tex2d(1, 1, GLES30.GL_R8, GLES30.GL_RED, false)
         texPF = tex2d(pfW, pfH, GLES30.GL_RGBA8, GLES30.GL_RGBA, false); fboPF = fbo(texPF)
@@ -319,6 +388,10 @@ class LivePreview(
         st.updateTexImage()
         st.getTransformMatrix(stM)
         val o = options
+        fIdx++
+        try { track() } catch (e: Throwable) { trkPrev = null }
+        trkHist[fIdx] = trkT.copyOf()
+        trkHist.remove(fIdx - 90)
 
         // 1) cópia em meia resolução (+ mipmaps = desfoques baratos em várias escalas)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fboHalf)
@@ -345,7 +418,8 @@ class LivePreview(
                 GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
                 aiBusy = true
                 val ts = System.nanoTime()
-                ai.post { analyze(px, n, t, ts, o) }
+                val kA = inflightFrame
+                ai.post { analyze(px, n, t, ts, o, kA) }
             }
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
             inflight = null
@@ -353,7 +427,9 @@ class LivePreview(
 
         // 2b) novo pedido de imagem para a IA: recorte girado do rosto ou a imagem toda
         if (!aiBusy && inflight == null && landmarker != null) {
-            val ct = cropT
+            val ct0 = cropT
+            // o recorte da IA acompanha o rastreio (rosto já na posição de agora)
+            val ct = ct0?.let { c0 -> val b = histT(cropFrame); floatArrayOf(c0[0] + trkT[0] - b[0], c0[1] + trkT[1] - b[1], c0[2], c0[3]) }
             val n = if (ct != null) cS else fS
             val t = ct ?: run {
                 val cands = floatArrayOf(-deviceDeg.toFloat(), 0f, -90f, 90f, 180f)
@@ -371,7 +447,7 @@ class LivePreview(
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, pbo[0])
             GLES30.glReadPixels(0, 0, n, n, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, 0)
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
-            inflight = t; inflightN = n
+            inflight = t; inflightN = n; inflightFrame = fIdx
         }
 
         // 2c) Retrato: imagem pequena da cena inteira para a IA separar pessoa x fundo (a cada 4 quadros)
@@ -404,6 +480,7 @@ class LivePreview(
         // 3) novos dados da IA -> máscaras da malha
         pending?.let { res ->
             pending = null
+            maskFrame = pendingFrame; faceC = pendingFaceC
             fw = res.fw * pendingScale
             if (!uniInit) { uni.blendFrom(res.u, 1f); uniInit = true } else uni.blendFrom(res.u, 0.35f)
             val fb = ByteBuffer.allocateDirect(res.vbo.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(res.vbo).also { it.position(0) }
@@ -436,10 +513,12 @@ class LivePreview(
             bb.position(0)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texSeg)
             GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, sw, sh, 0, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, bb)
-            segT = pendingSegT; segOn = true
+            segT = pendingSegT; segOn = true; segFrame = pendingSegFrame
         }
         val faceNow = o.enabled && meshReady && SystemClock.uptimeMillis() - faceSeen < 400
-        faceAlpha += ((if (faceNow) 1f else 0f) - faceAlpha) * 0.25f
+        // em movimento muito rápido a máscara pode errar alguns px: suaviza o efeito um pouco
+        val moveFade = 1f - 0.4f * ((speedFw - 0.04f) / 0.08f).coerceIn(0f, 1f)
+        faceAlpha += ((if (faceNow) moveFade else 0f) - faceAlpha) * 0.3f
 
         // 4) filtro de pele bilateral separável (meia resolução)
         // mesma escala do filtro guiado da foto (raio ~1,6% do rosto, contraste ~0,45 sL)
@@ -476,7 +555,9 @@ class LivePreview(
         GLES30.glUniform2f(u(p, "uPx"), 1f / workW, 1f / workH)
         GLES30.glUniform1f(u(p, "uFace"), faceAlpha)
         GLES30.glUniform1f(u(p, "uSegOn"), if (segOn) 1f else 0f)
-        GLES30.glUniform4f(u(p, "uSegT"), segT[0], segT[1], segT[2], 0f)
+        val mb = histT(maskFrame); val sbT = histT(segFrame)
+        GLES30.glUniform2f(u(p, "uMaskOff"), (trkT[0] - mb[0]) / workW, -(trkT[1] - mb[1]) / workH)
+        GLES30.glUniform4f(u(p, "uSegT"), segT[0] + trkT[0] - sbT[0], segT[1] + trkT[1] - sbT[1], segT[2], 0f)
         GLES30.glUniform2f(u(p, "uSegRot"), kotlin.math.cos(segT[3]), kotlin.math.sin(segT[3]))
         GLES30.glUniform4f(u(p, "uSkinStats"), uni.mL, uni.sL, uni.muA, uni.muB)
         GLES30.glUniform1f(u(p, "uSat"), uni.sat)
@@ -528,7 +609,7 @@ class LivePreview(
     }
 
     /** [t]: recorte analisado [cx, cy, lado, ângulo] em pixels do preview; a imagem é [n]×[n]. */
-    private fun analyze(px: IntArray, n0: Int, t: FloatArray, ts: Long, o: BeautyOptions) {
+    private fun analyze(px: IntArray, n0: Int, t: FloatArray, ts: Long, o: BeautyOptions, kA: Long = 0L) {
         try {
             val lm = landmarker ?: return
             val w = n0; val h = n0
@@ -559,6 +640,7 @@ class LivePreview(
                 val side = max(max(mxu - mnu, mxv - mnv) * 1.7f, 64f)
                 val cu = (mnu + mxu) / 2f; val cv = (mnv + mxv) / 2f
                 cropT = floatArrayOf(c2 * cu - s2 * cv, s2 * cu + c2 * cv, side, th)
+                cropFrame = kA
                 // coordenadas no recorte atual (rosto em pé) para medir cor e montar os pesos
                 val xs = FloatArray(n); val ys = FloatArray(n); val zs = FloatArray(n)
                 for (i in 0 until n) {
@@ -576,6 +658,10 @@ class LivePreview(
                         r.vbo[k + 1] = 1f - f[i * 3 + 1] / workH * 2f
                     }
                     pendingScale = S / w
+                    var mx = 0f; var my = 0f
+                    for (i in 0 until n) { mx += f[i * 3]; my += f[i * 3 + 1] }
+                    pendingFaceC = floatArrayOf(mx / n, my / n)
+                    pendingFrame = kA
                     pending = r
                     faceSeen = SystemClock.uptimeMillis()
                 }
@@ -595,6 +681,7 @@ class LivePreview(
                     val fm = read(3); val b2 = read(2)
                     pendingSegW = masks[3].width
                     pendingSegT = t.copyOf()
+                    pendingSegFrame = kA
                     pendingSeg = FloatArray(fm.size) { fm[it] + b2[it] }
                 }
             }
@@ -706,6 +793,7 @@ uniform sampler2D uBil;
 uniform sampler2D uM0;
 uniform sampler2D uM1;
 uniform sampler2D uM2;
+uniform vec2 uMaskOff;
 uniform sampler2D uSeg;
 uniform float uLodMean;
 uniform float uLodWide;
@@ -785,16 +873,17 @@ void main() {
     vec3 c = cam(vUv);
     if (uFace < 0.01) { o = vec4(portraitMix(c), 1.0); return; }
     float mL = uSkinStats.x; float sL = uSkinStats.y; float muA = uSkinStats.z; float muB = uSkinStats.w;
-    vec4 m0 = textureLod(uM0, vUv, uLodMask);
-    vec4 m1 = textureLod(uM1, vUv, uLodMask);
-    vec4 m2 = textureLod(uM2, vUv, uLodMask);
+    vec2 mUv = vUv - uMaskOff;   // máscaras seguem o rosto quadro a quadro
+    vec4 m0 = textureLod(uM0, mUv, uLodMask);
+    vec4 m1 = textureLod(uM1, mUv, uLodMask);
+    vec4 m2 = textureLod(uM2, mUv, uLodMask);
     float cov = m1.a;
     // aberturas (olhos, boca aberta): buracos na malha. Dentro do rosto, a cobertura sem esfumar
     // zera os efeitos ali; na borda de fora do rosto a transição continua suave.
-    float covSharp = textureLod(uM1, vUv, 0.0).a;
+    float covSharp = textureLod(uM1, mUv, 0.0).a;
     // batom e sombra precisam de borda nítida (seguem o contorno do lábio/pálpebra)
-    vec4 m0s = textureLod(uM0, vUv, 0.0);
-    vec4 m2s = textureLod(uM2, vUv, 0.0);
+    vec4 m0s = textureLod(uM0, mUv, 0.0);
+    vec4 m2s = textureLod(uM2, mUv, 0.0);
     float hole = mix(1.0, smoothstep(0.35, 0.75, covSharp), smoothstep(0.55, 0.8, cov));
     vec3 lb = lab(c);
     float L = lb.x; float A = lb.y; float B = lb.z;
