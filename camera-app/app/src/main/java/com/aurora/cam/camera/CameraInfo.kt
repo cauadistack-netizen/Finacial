@@ -108,6 +108,13 @@ class CameraInfo(val id: String, val chars: CameraCharacteristics) {
             .sortedByDescending { it.width.toLong() * it.height }
     }
 
+    /** Tamanho do fluxo contínuo da Live Photo (~960 px de largura). */
+    fun liveSize(ratio169: Boolean): Size? {
+        val a = aspectFor(ratio169)
+        val list = map.getOutputSizes(ImageFormat.YUV_420_888).filter { closeAspect(it, a) }
+        return list.filter { it.width in 640..1280 }.minByOrNull { kotlin.math.abs(it.width - 960) }
+    }
+
     val rawSize: Size? get() = if (!raw) null else map.getOutputSizes(ImageFormat.RAW_SENSOR)?.maxByOrNull { it.width.toLong() * it.height }
 
     fun previewSize(ratio169: Boolean, maxW: Int = 1920, maxH: Int = 1440): Size {

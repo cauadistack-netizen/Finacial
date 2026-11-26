@@ -78,6 +78,8 @@ class CameraController(
     private val handler = Handler(camThread.looper)
     private val imgThread = HandlerThread("img").apply { start() }
     private val imgHandler = Handler(imgThread.looper)
+    private val liveThread = HandlerThread("live").apply { start() }
+    private val liveHandler = Handler(liveThread.looper)
     private val executor = Executor { handler.post(it) }
 
     private var device: CameraDevice? = null
@@ -86,6 +88,13 @@ class CameraController(
     private var yuvReader: ImageReader? = null
     private var jpegReader: ImageReader? = null
     private var rawReader: ImageReader? = null
+    private var liveReader: ImageReader? = null
+    /** Recebe os quadros do fluxo da Live Photo (baixa resolução, contínuo). */
+    @Volatile var liveSink: ((YuvFrame) -> Unit)? = null
+    var liveActive = false
+        private set
+    var liveSize: Size? = null
+        private set
     private var videoSurface: Surface? = null
     private var recorder: MediaRecorder? = null
     private var videoUri: Uri? = null
@@ -166,12 +175,15 @@ class CameraController(
         releaseOutputs()
         camThread.quitSafely()
         imgThread.quitSafely()
+        liveThread.quitSafely()
     }
 
     private fun releaseOutputs() {
         yuvReader?.close(); yuvReader = null
         jpegReader?.close(); jpegReader = null
         rawReader?.close(); rawReader = null
+        liveReader?.close(); liveReader = null
+        liveActive = false
         videoSurface?.release(); videoSurface = null
     }
 
@@ -218,15 +230,23 @@ class CameraController(
         when (newMode) {
             Mode.PHOTO, Mode.NIGHT -> {
                 burstSupported = false
-                for (size in info.yuvFallbackSizes(r169).take(4).ifEmpty { listOf(info.yuvBurstSize(r169)) }) {
-                    val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 5)
-                    reader.setOnImageAvailableListener({ onYuv(it) }, imgHandler)
-                    val s = createSession(listOf(prev, reader.surface))
-                    if (s != null) {
-                        session = s; yuvReader = reader; burstSize = size; burstSupported = true
-                        break
+                val wantLive = newMode == Mode.PHOTO && settings.livePhoto
+                val liveSz = if (wantLive) info.liveSize(r169) else null
+                // tenta com Live Photo (3 fluxos); se o aparelho não aceitar, sem ela
+                outer@ for (withLive in listOfNotNull(if (liveSz != null) true else null, false)) {
+                    for (size in info.yuvFallbackSizes(r169).take(4).ifEmpty { listOf(info.yuvBurstSize(r169)) }) {
+                        val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 5)
+                        reader.setOnImageAvailableListener({ onYuv(it) }, imgHandler)
+                        val lr = if (withLive) ImageReader.newInstance(liveSz!!.width, liveSz.height, ImageFormat.YUV_420_888, 4) else null
+                        lr?.setOnImageAvailableListener({ onLive(it) }, liveHandler)
+                        val s = createSession(listOfNotNull(prev, reader.surface, lr?.surface))
+                        if (s != null) {
+                            session = s; yuvReader = reader; burstSize = size; burstSupported = true
+                            liveReader = lr; liveActive = lr != null; liveSize = if (lr != null) liveSz else null
+                            break@outer
+                        }
+                        reader.close(); lr?.close()
                     }
-                    reader.close()
                 }
                 if (session == null) {
                     // último recurso: JPEG do ISP
@@ -269,6 +289,22 @@ class CameraController(
             }
             jr.close(); rr?.close()
         }
+    }
+
+    private fun onLive(reader: ImageReader) {
+        val img = try { reader.acquireLatestImage() } catch (_: Exception) { null } ?: return
+        val sink = liveSink
+        if (sink == null) { img.close(); return }
+        val f = try { YuvFrame.fromImage(img) } catch (_: Exception) { null } finally { img.close() }
+        if (f != null) sink(f)
+    }
+
+    /** Converte o tremor medido na imagem da Live (px/s) para rad/s. */
+    fun liveShakeToRad(pxPerSec: Float): Float {
+        val ls = liveSize ?: return Float.NaN
+        val bs = burstSize ?: return Float.NaN
+        val scale = max(bs.width, bs.height).toFloat() / max(ls.width, ls.height)
+        return (pxPerSec * scale / focalPx()).toFloat()
     }
 
     private fun onYuv(reader: ImageReader) {
@@ -352,6 +388,7 @@ class CameraController(
         val tmpl = if (mode == Mode.VIDEO) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
         val b = dev.createCaptureRequest(tmpl)
         previewSurface?.let { b.addTarget(it) }
+        liveReader?.let { b.addTarget(it.surface) }
         if (mode == Mode.VIDEO) {
             if (recording) videoSurface?.let { b.addTarget(it) }
             info.bestFpsRange(effectiveFps(), true)?.let { b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
@@ -493,7 +530,8 @@ class CameraController(
         val aeExp = lastAeExposure
         val aeIso = lastAeIso
         val bytesPerFrame = (burstSize?.let { it.width.toLong() * it.height * 3 / 2 } ?: 18_000_000L)
-        val budget = (Runtime.getRuntime().maxMemory() * 0.45).toLong() - bytesPerFrame * 6
+        val liveReserve = if (liveActive) 80_000_000L else 0L   // buffer + clipe da Live Photo
+        val budget = (Runtime.getRuntime().maxMemory() * 0.45).toLong() - bytesPerFrame * 6 - liveReserve
         val maxFramesMem = max(1L, budget / bytesPerFrame).toInt()
         val sharpCap = if (stabilize && !stable) maxSharpExposureNs(shakeRadS) else Long.MAX_VALUE
 

@@ -7,6 +7,8 @@ import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -30,6 +32,9 @@ data class BurstJob(
     val saveOriginal: Boolean,
     /** Quadros com nitidez abaixo desta fração da referência são descartados (0 = nunca). */
     val minSharpness: Float = 0f,
+    /** Clipe da Live Photo (null = foto normal). */
+    val live: CompletableDeferred<LiveClip>? = null,
+    val stabilizeLive: Boolean = true,
 )
 
 /**
@@ -37,7 +42,7 @@ data class BurstJob(
  * os primeiros como referência, alinha e funde os demais, faz o acabamento e salva.
  * Só a referência + acumuladores ficam na memória, então dá para fundir 15+ quadros.
  */
-class BurstProcessor(private val cr: ContentResolver) {
+class BurstProcessor(private val cr: ContentResolver, private val cacheDir: File) {
 
     suspend fun run(
         frames: ReceiveChannel<YuvFrame>,
@@ -73,12 +78,41 @@ class BurstProcessor(private val cr: ContentResolver) {
         val merged = merger.result()
         val tMerge = System.currentTimeMillis() - t0
 
-        val name = MediaSaver.newName("AUR_", ".jpg")
         val meta = job.meta.await()
+        // JPEG + EXIF num arquivo temporário (assim dá para anexar o vídeo da Live depois)
+        val tmpJpg = File(cacheDir, "aur_${System.nanoTime()}.jpg")
+        try {
+            tmpJpg.outputStream().buffered().use { Finisher.finish(merged, job.finish, it, job.jpegQuality) }
+            ExifInterface(tmpJpg.absolutePath).apply { writeExifTags(this, meta, merged.frames); saveAttributes() }
+        } catch (e: Exception) {
+            Log.e("AuroraCam", "Falha ao gerar JPEG", e)
+            tmpJpg.delete()
+            return null
+        }
+        var bytes = tmpJpg.readBytes()
+        tmpJpg.delete()
+
+        var isMotion = false
+        if (job.live != null) {
+            progress("Montando Live Photo…")
+            val clip = withTimeoutOrNull(8000) { job.live.await() }
+            val rot = when (meta.exifOrientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                else -> 0
+            }
+            val mp4 = clip?.let { LiveEncoder.encode(it, job.stabilizeLive, rot, File(cacheDir, "live_${System.nanoTime()}.mp4")) }
+            if (mp4 != null) {
+                bytes = MotionPhoto.assemble(bytes, mp4.first, mp4.second)
+                isMotion = true
+            }
+        }
+
+        val name = MediaSaver.newName("AUR_", if (isMotion) ".MP.jpg" else ".jpg")
         val uri = MediaSaver.createImage(cr, name, "image/jpeg") ?: return null
         try {
-            MediaSaver.write(cr, uri) { Finisher.finish(merged, job.finish, it, job.jpegQuality) }
-            writeExif(uri, meta, merged.frames)
+            MediaSaver.write(cr, uri) { it.write(bytes) }
             MediaSaver.publish(cr, uri)
         } catch (e: Exception) {
             Log.e("AuroraCam", "Falha ao salvar", e)

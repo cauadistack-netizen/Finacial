@@ -89,6 +89,9 @@ class Settings(ctx: Context) {
     var brokenIds: Set<String>
         get() = sp.getStringSet("broken", emptySet()) ?: emptySet()
         set(v) = sp.edit().putStringSet("broken", v).apply()
+    var livePhoto: Boolean
+        get() = sp.getBoolean("live", true)
+        set(v) = sp.edit().putBoolean("live", v).apply()
     var lastCameraId: String?
         get() = sp.getString("camId", null)
         set(v) = sp.edit().putString("camId", v).apply()

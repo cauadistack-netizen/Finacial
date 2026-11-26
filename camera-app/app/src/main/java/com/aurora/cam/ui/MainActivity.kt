@@ -50,6 +50,8 @@ import com.aurora.cam.processing.BurstJob
 import com.aurora.cam.processing.BurstProcessor
 import com.aurora.cam.processing.CaptureMeta
 import com.aurora.cam.processing.FinishParams
+import com.aurora.cam.processing.LiveRing
+import com.aurora.cam.processing.LiveStabilizer
 import com.aurora.cam.processing.YuvFrame
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -101,6 +103,8 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var btnGrid: TextView
     private lateinit var btnRatio: TextView
     private lateinit var btnSwitch: TextView
+    private lateinit var btnLive: TextView
+    private val liveRing = LiveRing()
     private lateinit var evRow: LinearLayout
     private lateinit var evSeek: SeekBar
     private lateinit var evValue: TextView
@@ -198,7 +202,7 @@ class MainActivity : Activity(), SensorEventListener {
                 deviceDeg = o
                 val snapped = ((o + 45) / 90 * 90) % 360
                 val rot = -snapped.toFloat()
-                for (v in listOf(btnFlash, btnTimer, btnGrid, btnRatio, btnSwitch, thumb)) {
+                for (v in listOf(btnFlash, btnLive, btnTimer, btnGrid, btnRatio, btnSwitch, thumb)) {
                     if (v.rotation != rot) v.animate().rotation(if (rot < -180) rot + 360 else rot).setDuration(200).start()
                 }
             }
@@ -215,6 +219,8 @@ class MainActivity : Activity(), SensorEventListener {
         controller = c
         c.onError = { msg -> main.post { if (controller === c) lensFailed(id, msg) } }
         c.onResult = { r -> onCaptureResult(r) }
+        c.liveSink = { f -> liveRing.push(f) }
+        liveRing.clear()
         openJob = scope.launch {
             try {
                 c.open()
@@ -266,6 +272,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun reconfigure() {
         val c = controller ?: return
+        liveRing.clear()
         scope.launch {
             try {
                 c.configure(mode, preview.surfaceTexture!!) { size -> main.post { applyPreviewSize(size) } }
@@ -291,6 +298,8 @@ class MainActivity : Activity(), SensorEventListener {
         btnTimer.visibility = if (mode == Mode.VIDEO) View.INVISIBLE else View.VISIBLE
         updateShutterIcon()
         setupEvRow()
+        btnLive.visibility = if (mode == Mode.PHOTO) View.VISIBLE else View.INVISIBLE
+        updateLiveButton()
         val note = when {
             mode == Mode.VIDEO -> c.videoLabel()
             (mode == Mode.PHOTO || mode == Mode.NIGHT) && !c.burstSupported -> "Multi-frame indisponível: usando JPEG"
@@ -362,14 +371,25 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun shootBurst(c: CameraController) {
-        if (!settings.stabilizer) { startBurst(c); return }
         capturing = true
         shutter.isEnabled = false
         scope.launch {
-            waitSteady()
+            if (settings.stabilizer) waitSteady()
             capturing = false
             if (controller === c) startBurst(c) else shutter.isEnabled = true
         }
+    }
+
+    /**
+     * Tremor real em rad/s. Com a Live ativa mede o movimento na própria imagem (já
+     * descontando o OIS); senão usa o giroscópio.
+     */
+    private suspend fun measureShake(c: CameraController): Float {
+        val gyro = sqrt(gyroEnergy)
+        if (!c.liveActive) return gyro
+        val px = withContext(Dispatchers.Default) { LiveStabilizer.shakePxPerSec(liveRing.recent(8)) } ?: return gyro
+        val rad = c.liveShakeToRad(px)
+        return if (rad.isNaN()) gyro else max(rad, gyro * 0.35f)
     }
 
     /**
@@ -391,9 +411,11 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun startBurst(c: CameraController) {
+    private suspend fun startBurst(c: CameraController) {
         val stable = gyroEnergy < 0.0004f
-        val plan = c.planBurst(stable, sqrt(gyroEnergy), settings.stabilizer)
+        val live = if (mode == Mode.PHOTO && settings.livePhoto && c.liveActive) liveRing.begin() else null
+        val shake = measureShake(c)
+        val plan = c.planBurst(stable, shake, settings.stabilizer)
         val frames = Channel<YuvFrame>(Channel.UNLIMITED)
         val metaD = CompletableDeferred<CaptureMeta>()
         val nightish = mode == Mode.NIGHT
@@ -401,6 +423,8 @@ class MainActivity : Activity(), SensorEventListener {
         val job = BurstJob(
             plan.frames, fp, settings.ghostRobustness / 100f, settings.jpegQuality, metaD, settings.saveOriginal,
             minSharpness = if (settings.stabilizer && !stable) 0.62f else 0f,
+            live = live,
+            stabilizeLive = settings.stabilizer,
         )
 
         capturing = true
@@ -413,7 +437,7 @@ class MainActivity : Activity(), SensorEventListener {
             status(if (secs > 1.0) "Segure firme… %.1fs".format(secs) else "Segure firme…", 0)
         }
 
-        val processor = BurstProcessor(contentResolver)
+        val processor = BurstProcessor(contentResolver, cacheDir)
         val work = scope.launch(Dispatchers.Default) {
             val uri = try {
                 processor.run(frames, job) { msg -> main.post { if (!capturing) status(msg, 0) } }
@@ -616,6 +640,7 @@ class MainActivity : Activity(), SensorEventListener {
         btnGrid = findViewById(R.id.btnGrid)
         btnRatio = findViewById(R.id.btnRatio)
         btnSwitch = findViewById(R.id.btnSwitch)
+        btnLive = findViewById(R.id.btnLive)
         evRow = findViewById(R.id.evRow)
         evSeek = findViewById(R.id.evSeek)
         evValue = findViewById(R.id.evValue)
@@ -640,6 +665,11 @@ class MainActivity : Activity(), SensorEventListener {
             c.flash = FlashMode.entries[(c.flash.ordinal + 1) % FlashMode.entries.size]
             btnFlash.text = c.flash.label
             c.refresh()
+        }
+        btnLive.setOnClickListener {
+            if (capturing) return@setOnClickListener
+            settings.livePhoto = !settings.livePhoto
+            reconfigure()
         }
         btnTimer.setOnClickListener {
             timerSec = when (timerSec) { 0 -> 3; 3 -> 10; else -> 0 }
@@ -676,6 +706,14 @@ class MainActivity : Activity(), SensorEventListener {
             true
         }
         preview.setOnLongClickListener { controller?.resetTapFocus(); true }
+    }
+
+    private fun updateLiveButton() {
+        val on = settings.livePhoto && controller?.liveActive == true
+        btnLive.text = if (on) "◉ Live" else "○ Live"
+        btnLive.setTextColor(if (on) Color.rgb(255, 213, 79) else Color.WHITE)
+        if (settings.livePhoto && mode == Mode.PHOTO && controller?.liveActive == false)
+            status("Live Photo não suportada nesta lente", 2500)
     }
 
     private fun gridLabel() = when (settings.grid) { 0 -> "▦ Off"; 1 -> "▦ 3x3"; else -> "▦ 4x4" }
@@ -971,6 +1009,10 @@ class MainActivity : Activity(), SensorEventListener {
         slider("Fusão (anti-fantasma ↔ menos ruído)", 50, 200, settings.ghostRobustness, { "$it%" }) { settings.ghostRobustness = it }
         toggle("Usar redução de ruído do ISP também", settings.ispNoiseReduction) { settings.ispNoiseReduction = it }
         toggle("Salvar também a foto original (comparação)", settings.saveOriginal) { settings.saveOriginal = it }
+
+        section("Live Photo")
+        toggle("Live Photo (1,5 s antes + 1,5 s depois)", settings.livePhoto) { settings.livePhoto = it; reconfigure() }
+        note("Salva no formato Motion Photo (abre na galeria da Xiaomi e no Google Fotos; em outros apps aparece como foto normal). Com o estabilizador ligado, o vídeo da Live também é estabilizado (corte de ~9% nas bordas). O vídeo contínuo também é usado para medir o tremor real na imagem.")
 
         section("Estabilizador")
         toggle("Estabilizador forte (para mãos que tremem)", settings.stabilizer) { settings.stabilizer = it }

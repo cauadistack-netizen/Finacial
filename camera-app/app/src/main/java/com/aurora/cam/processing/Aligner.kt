@@ -25,14 +25,17 @@ object Aligner {
     private const val TILE_R4 = 2
     private const val FULL_R = 2
 
-    fun align(ref: YuvFrame, alt: YuvFrame): Alignment {
+    /**
+     * Deslocamento global (translação) de [alt] em relação a [ref], com precisão de 1 px.
+     * Retorna [dx, dy, dx16, dy16]. Usado no burst e na estabilização da Live Photo.
+     */
+    fun global(ref: YuvFrame, alt: YuvFrame, gr: Int = GLOBAL_R): IntArray {
         val w = ref.width
         val h = ref.height
-        val tilesX = (w + TILE - 1) / TILE
-        val tilesY = (h + TILE - 1) / TILE
-        val dx = IntArray(tilesX * tilesY)
-        val dy = IntArray(tilesX * tilesY)
-
+        val rl4 = ref.lum4
+        val al4 = alt.lum4
+        val ry = ref.y
+        val ay = alt.y
         // ---------- 1) Global, escala 1/16 ----------
         val w4 = ref.w4
         val h4 = ref.h4
@@ -40,11 +43,10 @@ object Aligner {
         val a16 = YuvFrame.downsample4(alt.lum4, w4, h4)
         val w16 = w4 / 4
         val h16 = h4 / 4
-        var bestG = Long.MAX_VALUE
-        var gx = 0
-        var gy = 0
-        val m = GLOBAL_R
-        for (oy in -GLOBAL_R..GLOBAL_R) for (ox in -GLOBAL_R..GLOBAL_R) {
+        val m = gr
+        val side16 = 2 * gr + 1
+        val costs16 = LongArray(side16 * side16)
+        for (oy in -gr..gr) for (ox in -gr..gr) {
             var s = 0L
             for (y in m until h16 - m) {
                 val rr = y * w16
@@ -52,32 +54,35 @@ object Aligner {
                 for (x in m until w16 - m) s += abs(r16[rr + x] - a16[ar + x])
             }
             // leve preferência por deslocamentos pequenos
-            s += (abs(ox) + abs(oy)).toLong() * (w16 * h16 / 16)
-            if (s < bestG) { bestG = s; gx = ox; gy = oy }
+            s += (abs(ox) + abs(oy)).toLong() * (w16 * h16 / 64)
+            costs16[(oy + gr) * side16 + ox + gr] = s
         }
-        val rl4 = ref.lum4
-        val al4 = alt.lum4
-        val ry = ref.y
-        val ay = alt.y
+        // os 3 melhores candidatos grossos (padrões repetitivos podem enganar a escala 1/16)
+        val cand = costs16.indices.sortedBy { costs16[it] }.take(3)
 
-        // ---------- 1b) Global refinado na escala 1/4 (imagem inteira) ----------
-        var g4x = gx * 4
-        var g4y = gy * 4
+        // ---------- 1b) Refino de cada candidato na escala 1/4 (imagem inteira) ----------
+        var g4x = 0
+        var g4y = 0
+        var gx = 0
+        var gy = 0
         run {
-            val cx = g4x; val cy = g4y
             var best = Long.MAX_VALUE
-            val mm = 4 * GLOBAL_R + 4
-            for (oy in cy - 3..cy + 3) for (ox in cx - 3..cx + 3) {
-                var s = 0L
-                var y = mm
-                while (y < h4 - mm) {
-                    val rr = y * w4
-                    val ar = (y + oy) * w4 + ox
-                    var x = mm
-                    while (x < w4 - mm) { s += abs(rl4[rr + x] - al4[ar + x]); x += 1 }
-                    y += 1
+            val mm = 4 * gr + 4
+            for (c in cand) {
+                val cgx = c % side16 - gr
+                val cgy = c / side16 - gr
+                for (oy in cgy * 4 - 3..cgy * 4 + 3) for (ox in cgx * 4 - 3..cgx * 4 + 3) {
+                    var s = 0L
+                    var y = mm
+                    while (y < h4 - mm) {
+                        val rr = y * w4
+                        val ar = (y + oy) * w4 + ox
+                        var x = mm
+                        while (x < w4 - mm) { s += abs(rl4[rr + x] - al4[ar + x]); x += 1 }
+                        y += 1
+                    }
+                    if (s < best) { best = s; g4x = ox; g4y = oy; gx = cgx; gy = cgy }
                 }
-                if (s < best) { best = s; g4x = ox; g4y = oy }
             }
         }
         // ---------- 1c) Global exato em resolução cheia (paralelo por candidato) ----------
@@ -85,7 +90,7 @@ object Aligner {
         var gfy = g4y * 4
         run {
             val cx = gfx; val cy = gfy
-            val mm = 16 * GLOBAL_R + 24
+            val mm = 16 * gr + 24
             val R = 4
             val side = 2 * R + 1
             val costs = LongArray(side * side)
@@ -110,6 +115,28 @@ object Aligner {
             gfx = cx + bk % side - R
             gfy = cy + bk / side - R
         }
+        return intArrayOf(gfx, gfy, gx, gy)
+    }
+
+    fun align(ref: YuvFrame, alt: YuvFrame): Alignment {
+        val w = ref.width
+        val h = ref.height
+        val tilesX = (w + TILE - 1) / TILE
+        val tilesY = (h + TILE - 1) / TILE
+        val dx = IntArray(tilesX * tilesY)
+        val dy = IntArray(tilesX * tilesY)
+
+        val rl4 = ref.lum4
+        val al4 = alt.lum4
+        val ry = ref.y
+        val ay = alt.y
+        val w4 = ref.w4
+        val h4 = ref.h4
+        val g = global(ref, alt)
+        val gfx = g[0]
+        val gfy = g[1]
+        val gx = g[2]
+        val gy = g[3]
         val gx4 = Math.floorDiv(gfx + 2, 4)
         val gy4 = Math.floorDiv(gfy + 2, 4)
 

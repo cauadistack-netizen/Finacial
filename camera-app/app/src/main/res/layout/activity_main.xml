@@ -67,6 +67,7 @@
         android:paddingEnd="8dp">
 
         <TextView android:id="@+id/btnFlash" style="@style/TopBtn" android:text="⚡ Off" />
+        <TextView android:id="@+id/btnLive" style="@style/TopBtn" android:text="◉ Live" />
         <TextView android:id="@+id/btnTimer" style="@style/TopBtn" android:text="⏱ Off" />
         <TextView android:id="@+id/btnGrid" style="@style/TopBtn" android:text="▦ Off" />
         <TextView android:id="@+id/btnRatio" style="@style/TopBtn" android:text="4:3" />

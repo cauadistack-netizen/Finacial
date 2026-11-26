@@ -14,9 +14,14 @@ App de câmera nativo (Camera2 API) com **fotografia computacional própria**, n
 **Brilho na tela**: barra ☀ nos modos FOTO e NOITE (-2 a +2 EV), lembrada separadamente para cada modo. Toque no valor para voltar ao padrão.
 O modo Noite agora vem mais natural (um pouco mais escuro, -0.7 EV); escurecer desliga o clareamento automático.
 
+**Live Photo** (botão ◉ Live no modo FOTO): o app grava continuamente ~1,5 s em baixa resolução e, ao fotografar,
+junta 1,5 s antes + 1,5 s depois. Salva como **Motion Photo** (`AUR_….MP.jpg`, padrão Google: JPEG + XMP + MP4 no fim),
+que a galeria da Xiaomi e o Google Fotos reproduzem; outros apps veem uma foto normal. O instante da foto é marcado no vídeo.
+Com o estabilizador ligado, o clipe é estabilizado (trajetória suavizada + corte de ~9%): no teste, tremor de 20 px/quadro caiu para 1,8 px.
+
 **Estabilizador forte** (ligado por padrão, para quem treme muito):
 1. Ao tocar, o app espera o momento mais firme (giroscópio, máx. ~1,2 s) antes de disparar.
-2. O tempo de cada quadro é limitado pelo tremor medido (≈1,5 px de borrão no máximo), compensado com ISO maior e mais quadros.
+2. O tempo de cada quadro é limitado pelo tremor medido — com a Live ativa, medido na própria imagem (já descontando o OIS), senão pelo giroscópio (≈1,5 px de borrão no máximo), compensado com ISO maior e mais quadros.
 3. Quadros tremidos (nitidez < 62% da referência) são descartados antes da fusão.
 4. Alinhamento aguenta deslocamentos de até ~190 px entre quadros.
 5. No vídeo, usa o modo de estabilização mais forte que o aparelho expõe (*preview stabilization*, Android 13+) + OIS.
