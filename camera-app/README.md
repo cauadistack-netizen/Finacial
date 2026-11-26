@@ -49,7 +49,11 @@ O mesmo processamento aparece no preview. Se a GPU falhar, o app volta sozinho p
 - Lip tint (natural, berry, coral, tijolo, cacau), blush (terracota, pêssego, rosado, bronze) e iluminador (dourado, champagne, bronze), com intensidade; o iluminador fica mais forte onde a superfície encara a luz.
 - Pele forte mas natural: além da suavização, remove pontualmente espinhas, manchinhas e vermelhidão (fechamento morfológico), devolvendo só textura do tamanho de poro.
 - Glow (aspecto úmido sem clarear), aegyo-sal, sombra, lip tint em degradê (coreano) com brilho labial, blush mais alto (coreano).
-- Looks prontos (padrões fortes): Pele, Natural, Coreano, Marcante. Cores calibradas para pele morena média de subtom quente.
+- IA de segmentação (MediaPipe Selfie Multiclass, Apache 2.0) separa pele do rosto de cabelo, fone, mão e fundo pixel a pixel.
+- Detecção de pelos: muito escuro = pelo; moderadamente escuro só com textura de fios (sombra lisa e manchinhas não contam).
+- Manchas removidas com compensação local (a mancha some sem clarear a região).
+- Blush "sunburn" (W pelas maçãs e ponte do nariz, sem a ponta) e iluminador pêssego (laranja suave).
+- 8 looks prontos: Pele, Natural, Sunburn, Coreano, Glow dourado, Terracota, Vinho, Marcante — cores escolhidas pelas recomendações para pele morena média de subtom quente.
 - 📷 Copiar make de uma foto: detecta o rosto na foto escolhida e copia batom (cor e degradê), blush marcado e sombra colorida; a cor é adaptada à luz/pele. O iluminador não é copiado (o brilho natural da pele confunde a medição).
 - Versão Kotlin validada contra o protótipo (diferença média < 0,2/255).
 O modelo `face_landmarker.task` é do Google MediaPipe (Apache 2.0).

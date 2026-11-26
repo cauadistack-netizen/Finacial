@@ -8,6 +8,8 @@ import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
+import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter
+import java.nio.ByteOrder
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -78,7 +80,56 @@ class FaceMesh(private val ctx: Context) {
         null
     }
 
-    fun close() { try { landmarker?.close() } catch (_: Exception) {}; landmarker = null }
+    private var segmenter: ImageSegmenter? = null
+
+    @Synchronized
+    private fun seg(): ImageSegmenter {
+        segmenter?.let { return it }
+        val opts = ImageSegmenter.ImageSegmenterOptions.builder()
+            .setBaseOptions(BaseOptions.builder().setModelAssetPath("selfie_multiclass.tflite").build())
+            .setRunningMode(RunningMode.IMAGE)
+            .setOutputConfidenceMasks(true)
+            .setOutputCategoryMask(false)
+            .build()
+        return ImageSegmenter.createFromOptions(ctx, opts).also { segmenter = it }
+    }
+
+    /**
+     * IA de segmentação (MediaPipe Selfie Multiclass): probabilidade de "pele do rosto" por pixel.
+     * Devolve um amostrador (x, y normalizados no [bmp] original) -> 0..1, ou null se falhar.
+     */
+    fun faceSkin(bmp: Bitmap, rotationDeg: Int): ((Float, Float) -> Float)? = try {
+        val s = 512f / max(bmp.width, bmp.height)
+        val m = Matrix().apply { postScale(s, s); postRotate(rotationDeg.toFloat()) }
+        val small = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        val res = seg().segment(BitmapImageBuilder(small).build())
+        small.recycle()
+        val masks = res.confidenceMasks().orElse(null)
+        if (masks == null || masks.size < 4) null else {
+            val mp = masks[3]   // 0 fundo, 1 cabelo, 2 pele do corpo, 3 pele do rosto, 4 roupa, 5 outros
+            val mw = mp.width; val mh = mp.height
+            val buf = com.google.mediapipe.framework.image.ByteBufferExtractor.extract(mp).order(ByteOrder.nativeOrder()).asFloatBuffer()
+            val arr = FloatArray(mw * mh); buf.get(arr)
+            val rot = ((rotationDeg % 360) + 360) % 360
+            val fn: (Float, Float) -> Float = { x, y ->
+                // original -> "em pé" (mesma rotação aplicada na imagem)
+                val (u, v) = when (rot) { 90 -> (1f - y) to x; 180 -> (1f - x) to (1f - y); 270 -> y to (1f - x); else -> x to y }
+                val fx = (u * mw - 0.5f).coerceIn(0f, mw - 1f); val fy = (v * mh - 0.5f).coerceIn(0f, mh - 1f)
+                val ix = fx.toInt(); val iy = fy.toInt(); val ax = fx - ix; val ay = fy - iy
+                val ix1 = kotlin.math.min(ix + 1, mw - 1); val iy1 = kotlin.math.min(iy + 1, mh - 1)
+                (arr[iy * mw + ix] * (1 - ax) + arr[iy * mw + ix1] * ax) * (1 - ay) + (arr[iy1 * mw + ix] * (1 - ax) + arr[iy1 * mw + ix1] * ax) * ay
+            }
+            fn
+        }
+    } catch (e: Throwable) {
+        Log.e("AuroraBeauty", "segmentação", e)
+        null
+    }
+
+    fun close() {
+        try { landmarker?.close() } catch (_: Exception) {}; landmarker = null
+        try { segmenter?.close() } catch (_: Exception) {}; segmenter = null
+    }
 
     companion object {
     /** Normais por vértice: quanto cada ponto encara a câmera e quanto aponta para cima. */

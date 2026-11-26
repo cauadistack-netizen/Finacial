@@ -43,10 +43,21 @@ class BeautyEngineTest {
                     println("EXTRAI $look: $found lip=${o.custom?.lip} grad=${o.lipGradient} blush=${o.custom?.blush}")
                 }
             }
+            // máscara da IA exportada do Python (float32, mesmo tamanho da foto)
+            val fsFile = File(dir, "$base.faceskin.bin")
+            val sampler: ((Float, Float) -> Float)? = if (!fsFile.exists()) null else {
+                val bb = java.nio.ByteBuffer.wrap(fsFile.readBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+                val arr = FloatArray(bb.remaining()); bb.get(arr)
+                val mw = bmp.width; val mh = bmp.height
+                val fn: (Float, Float) -> Float = { u, v ->
+                    arr[(v * mh).toInt().coerceIn(0, mh - 1) * mw + (u * mw).toInt().coerceIn(0, mw - 1)]
+                }
+                fn
+            }
             for ((name, opt) in BeautyOptions.PRESETS) {
                 val b = bmp.copy(Bitmap.Config.ARGB_8888, true)
                 val t0 = System.currentTimeMillis()
-                BeautyEngine.apply(b, BeautyEngine.Face(x, y, facing, up), tris, opt)
+                BeautyEngine.apply(b, BeautyEngine.Face(x, y, facing, up), tris, opt, sampler)
                 println("$base $name: ${System.currentTimeMillis() - t0} ms (${b.width}x${b.height})")
                 File(dir, "$base.kt_$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }

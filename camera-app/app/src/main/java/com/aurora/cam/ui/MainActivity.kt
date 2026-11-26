@@ -1255,7 +1255,13 @@ class MainActivity : Activity(), SensorEventListener {
             val sv = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for ((name, color) in items) {
-                val tv = chip(if (name == BO.FROM_PHOTO) "📷 da foto" else name, name == selected) { onPick(name) }
+                val label = when (name) {
+                    BO.FROM_PHOTO -> "📷 da foto"
+                    "classico" -> "Clássico"
+                    "sunburn" -> "Sunburn (nariz)"
+                    else -> name
+                }
+                val tv = chip(label, name == selected) { onPick(name) }
                 if (color != null) {
                     val dot = android.graphics.drawable.GradientDrawable().apply {
                         shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(color); setSize(dp(14), dp(14))
@@ -1332,8 +1338,11 @@ class MainActivity : Activity(), SensorEventListener {
         chipRow(colors(BO.BLUSH_COLORS, null) + (if (cust?.blush != null) listOf(BO.FROM_PHOTO to null) else emptyList()), b.blushColor) {
             save(cur().copy(blushColor = it, blush = if (cur().blush == 0f) 0.5f else cur().blush)); showBeauty()
         }
+        chipRow(listOf("classico" to null, "sunburn" to null), b.blushStyle) {
+            save(cur().copy(blushStyle = it, blush = if (cur().blush == 0f) 0.6f else cur().blush)); showBeauty()
+        }
         bar("Intensidade", b.blush) { save(cur().copy(blush = it)) }
-        bar("Mais alto (coreano)", b.blushLift) { save(cur().copy(blushLift = it)) }
+        if (b.blushStyle != BO.SUNBURN) bar("Mais alto (coreano)", b.blushLift) { save(cur().copy(blushLift = it)) }
 
         title("Iluminador")
         chipRow(colors(BO.HIGHLIGHT_COLORS, null), b.highlightColor) {
@@ -1347,6 +1356,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         bar("Intensidade", b.shadow) { save(cur().copy(shadow = it)) }
 
+        hint("Dicas para o seu tom (morena média, subtom quente): blush pêssego, coral, terracota ou vinho; iluminador pêssego/dourado (champagne tende a ficar artificial); batom vermelho fechado, tijolo, caramelo ou vinho. Berry e rosa frio podem acinzentar.")
         hint("Aplicado nas fotos dos modos FOTO e NOITE (o preview ainda mostra sem efeito). Tudo roda no celular, sem internet.")
     }
 

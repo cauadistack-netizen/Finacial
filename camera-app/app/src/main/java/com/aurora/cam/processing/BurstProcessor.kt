@@ -94,7 +94,7 @@ class BurstProcessor(
             val post: ((android.graphics.Bitmap) -> Unit)? = if (beauty == null) null else { bmp ->
                 progress("Beleza…")
                 val face = faceMesh!!.detect(bmp, rotDeg)
-                if (face != null) com.aurora.cam.beauty.BeautyEngine.apply(bmp, face, faceMesh.tris, beauty)
+                if (face != null) com.aurora.cam.beauty.BeautyEngine.apply(bmp, face, faceMesh.tris, beauty, faceMesh.faceSkin(bmp, rotDeg))
             }
             tmpJpg.outputStream().buffered().use { Finisher.finish(merged, job.finish, it, job.jpegQuality, post) }
             ExifInterface(tmpJpg.absolutePath).apply { writeExifTags(this, meta, merged.frames); saveAttributes() }

@@ -120,7 +120,7 @@ class Settings(ctx: Context) {
             "underEye" to v.underEye, "shine" to v.shine, "softLight" to v.softLight, "glow" to v.glow, "aegyo" to v.aegyo,
             "lip" to v.lip, "lipGradient" to v.lipGradient, "gloss" to v.gloss, "blush" to v.blush, "blushLift" to v.blushLift,
             "highlight" to v.highlight, "shadow" to v.shadow)) j.put(k, x.toDouble())
-        j.put("lipColor", v.lipColor); j.put("blushColor", v.blushColor)
+        j.put("lipColor", v.lipColor); j.put("blushColor", v.blushColor); j.put("blushStyle", v.blushStyle)
         j.put("highlightColor", v.highlightColor); j.put("shadowColor", v.shadowColor)
         v.custom?.let { c ->
             j.put("custom", org.json.JSONObject().apply {
@@ -145,7 +145,7 @@ class Settings(ctx: Context) {
             shine = f("shine", d.shine), softLight = f("softLight", d.softLight), glow = f("glow", d.glow), aegyo = f("aegyo", d.aegyo),
             lip = f("lip", d.lip), lipColor = j.optString("lipColor", d.lipColor), lipGradient = f("lipGradient", d.lipGradient),
             gloss = f("gloss", d.gloss), blush = f("blush", d.blush), blushColor = j.optString("blushColor", d.blushColor),
-            blushLift = f("blushLift", d.blushLift), highlight = f("highlight", d.highlight),
+            blushLift = f("blushLift", d.blushLift), blushStyle = j.optString("blushStyle", d.blushStyle), highlight = f("highlight", d.highlight),
             highlightColor = j.optString("highlightColor", d.highlightColor), shadow = f("shadow", d.shadow),
             shadowColor = j.optString("shadowColor", d.shadowColor), custom = custom,
         )
