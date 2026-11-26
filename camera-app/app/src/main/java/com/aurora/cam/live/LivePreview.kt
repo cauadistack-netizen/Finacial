@@ -56,8 +56,8 @@ class LivePreview(
     private val workH = camW
     private val halfW = workW / 2; private val halfH = workH / 2
     private val qW = workW / 4; private val qH = workH / 4
-    private val aW = 270; private val aH = (270f * workH / workW).roundToInt()
-    private val cS = 320   // recorte quadrado do rosto para a IA (2ª passada, mais precisa)
+    private val fS = 384   // busca: quadrado girado cobrindo a imagem toda
+    private val cS = 320   // recorte quadrado do rosto, girado junto com ele (mais preciso)
 
     private val glThread = HandlerThread("live-gl").apply { start() }
     private val gl = Handler(glThread.looper)
@@ -81,18 +81,28 @@ class LivePreview(
     private var texAna = 0; private var fboAna = 0
     private var texCrop = 0; private var fboCrop = 0
     private var pCrop = 0
-    /** Região do rosto (normalizada, origem em cima à esquerda): x0, y0, largura, altura. null = procurar na imagem toda. */
-    @Volatile private var cropRect: FloatArray? = null
+    /**
+     * Recorte que a IA analisa, em pixels do preview: [centroX, centroY, lado, ângulo(rad)].
+     * O ângulo acompanha a inclinação do rosto (linha dos olhos) — rosto sempre "em pé" para a IA.
+     * null = procurar na imagem toda, tentando a posição do celular e depois as outras.
+     */
+    @Volatile private var cropT: FloatArray? = null
+    /** Orientação do celular (0, 90, 180, 270), vinda da Activity. */
+    @Volatile var deviceDeg = 0
+    private var searchIdx = 0
     private var lost = 0
     private val euro = OneEuro(LiveFaceModel.NV * 3)
-    @Volatile private var pendingSegRect = floatArrayOf(0f, 0f, 1f, 1f)
-    private var segRect = floatArrayOf(0f, 0f, 1f, 1f)
+    @Volatile private var pendingSegT = floatArrayOf(0f, 0f, 1f, 0f)
+    private var segT = floatArrayOf(0f, 0f, 1f, 0f)
     private var segW = 1; private var segH = 1
     private var texSeg = 0
     private var vbo = 0; private var ibo = 0; private var nIdx = 0
     private lateinit var quad: FloatBuffer
     private val stM = FloatArray(16)
-    private val readBuf by lazy { ByteBuffer.allocateDirect(max(aW * aH, cS * cS) * 4).order(ByteOrder.nativeOrder()) }
+    // leitura assíncrona (PBO): o pedido sai num quadro e é lido no seguinte — a GPU não para
+    private val pbo = IntArray(1)
+    private var inflight: FloatArray? = null
+    private var inflightN = 0
 
     @Volatile private var aiBusy = false
     @Volatile private var pending: LiveFaceModel.Result? = null
@@ -236,7 +246,11 @@ class LivePreview(
         texBilB = tex2d(halfW, halfH, GLES30.GL_RGBA8, GLES30.GL_RGBA, false); fboBilB = fbo(texBilB)
         for (i in 0..2) texM[i] = tex2d(qW, qH, GLES30.GL_RGBA8, GLES30.GL_RGBA, true)
         fboMask = fbo(*texM)
-        texAna = tex2d(aW, aH, GLES30.GL_RGBA8, GLES30.GL_RGBA, false); fboAna = fbo(texAna)
+        texAna = tex2d(fS, fS, GLES30.GL_RGBA8, GLES30.GL_RGBA, false); fboAna = fbo(texAna)
+        GLES30.glGenBuffers(1, pbo, 0)
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, pbo[0])
+        GLES30.glBufferData(GLES30.GL_PIXEL_PACK_BUFFER, fS * fS * 4, null, GLES30.GL_STREAM_READ)
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
         texCrop = tex2d(cS, cS, GLES30.GL_RGBA8, GLES30.GL_RGBA, false); fboCrop = fbo(texCrop)
         texSeg = tex2d(1, 1, GLES30.GL_R8, GLES30.GL_RED, false)
 
@@ -297,30 +311,52 @@ class LivePreview(
         GLES30.glUseProgram(pCopy); bindOes(pCopy, 0); drawQuad()
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texHalf); GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
 
-        // 2) imagem para a IA (quando ela estiver livre): recorte do rosto ou a imagem toda
-        if (!aiBusy && landmarker != null) {
-            val cr = cropRect
-            val rw = if (cr != null) cS else aW; val rh = if (cr != null) cS else aH
-            val rect = cr ?: floatArrayOf(0f, 0f, 1f, 1f)
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, if (cr != null) fboCrop else fboAna)
-            GLES30.glViewport(0, 0, rw, rh)
-            GLES30.glUseProgram(pCrop); bindOes(pCrop, 0)
-            GLES30.glUniform4f(u(pCrop, "uCrop"), rect[0], rect[1], rect[2], rect[3])
-            drawQuad()
-            readBuf.position(0)
-            GLES30.glReadPixels(0, 0, rw, rh, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, readBuf)
-            val px = IntArray(rw * rh)
-            for (yy in 0 until rh) {
-                val src = (rh - 1 - yy) * rw * 4   // GL lê de baixo para cima
-                for (xx in 0 until rw) {
-                    val i = src + xx * 4
-                    val r = readBuf.get(i).toInt() and 255; val g = readBuf.get(i + 1).toInt() and 255; val b = readBuf.get(i + 2).toInt() and 255
-                    px[yy * rw + xx] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        // 2a) leitura pedida no quadro anterior: já está pronta, entrega para a IA
+        inflight?.let { t ->
+            val n = inflightN
+            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, pbo[0])
+            val mapped = GLES30.glMapBufferRange(GLES30.GL_PIXEL_PACK_BUFFER, 0, n * n * 4, GLES30.GL_MAP_READ_BIT) as? ByteBuffer
+            if (mapped != null) {
+                mapped.order(ByteOrder.nativeOrder())
+                val px = IntArray(n * n)
+                for (yy in 0 until n) {
+                    val src = (n - 1 - yy) * n * 4   // GL lê de baixo para cima
+                    for (xx in 0 until n) {
+                        val i = src + xx * 4
+                        val r = mapped.get(i).toInt() and 255; val g = mapped.get(i + 1).toInt() and 255; val b = mapped.get(i + 2).toInt() and 255
+                        px[yy * n + xx] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    }
                 }
+                GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
+                aiBusy = true
+                val ts = System.nanoTime()
+                ai.post { analyze(px, n, t, ts, o) }
             }
-            aiBusy = true
-            val ts = System.nanoTime()
-            ai.post { analyze(px, rw, rh, rect, ts, o) }
+            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+            inflight = null
+        }
+
+        // 2b) novo pedido de imagem para a IA: recorte girado do rosto ou a imagem toda
+        if (!aiBusy && inflight == null && landmarker != null) {
+            val ct = cropT
+            val n = if (ct != null) cS else fS
+            val t = ct ?: run {
+                val cands = floatArrayOf(-deviceDeg.toFloat(), 0f, -90f, 90f, 180f)
+                val ang = Math.toRadians(cands[searchIdx % cands.size].toDouble()).toFloat()
+                floatArrayOf(workW / 2f, workH / 2f, max(workW, workH).toFloat(), ang)
+            }
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, if (ct != null) fboCrop else fboAna)
+            GLES30.glViewport(0, 0, n, n)
+            GLES30.glUseProgram(pCrop); bindOes(pCrop, 0)
+            GLES30.glUniform2f(u(pCrop, "uC"), t[0], t[1])
+            GLES30.glUniform1f(u(pCrop, "uS"), t[2])
+            GLES30.glUniform2f(u(pCrop, "uRot"), kotlin.math.cos(t[3]), kotlin.math.sin(t[3]))
+            GLES30.glUniform2f(u(pCrop, "uScr"), workW.toFloat(), workH.toFloat())
+            drawQuad()
+            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, pbo[0])
+            GLES30.glReadPixels(0, 0, n, n, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, 0)
+            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+            inflight = t; inflightN = n
         }
 
         // 3) novos dados da IA -> máscaras da malha
@@ -341,7 +377,7 @@ class LivePreview(
             GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, s, 0)
             GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, s, 8)
             GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, s, 20)
-            GLES30.glVertexAttribPointer(3, 3, GLES30.GL_FLOAT, false, s, 36)
+            GLES30.glVertexAttribPointer(3, 4, GLES30.GL_FLOAT, false, s, 36)
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, ibo)
             GLES30.glDrawElements(GLES30.GL_TRIANGLES, nIdx, GLES30.GL_UNSIGNED_SHORT, 0)
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
@@ -358,7 +394,7 @@ class LivePreview(
             bb.position(0)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texSeg)
             GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, sw, sh, 0, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, bb)
-            segRect = pendingSegRect; segOn = true
+            segT = pendingSegT; segOn = true
         }
         val faceNow = o.enabled && meshReady && SystemClock.uptimeMillis() - faceSeen < 400
         faceAlpha += ((if (faceNow) 1f else 0f) - faceAlpha) * 0.25f
@@ -393,7 +429,8 @@ class LivePreview(
         GLES30.glUniform2f(u(p, "uPx"), 1f / workW, 1f / workH)
         GLES30.glUniform1f(u(p, "uFace"), faceAlpha)
         GLES30.glUniform1f(u(p, "uSegOn"), if (segOn) 1f else 0f)
-        GLES30.glUniform4f(u(p, "uSegR"), segRect[0], segRect[1], segRect[2], segRect[3])
+        GLES30.glUniform4f(u(p, "uSegT"), segT[0], segT[1], segT[2], 0f)
+        GLES30.glUniform2f(u(p, "uSegRot"), kotlin.math.cos(segT[3]), kotlin.math.sin(segT[3]))
         GLES30.glUniform4f(u(p, "uSkinStats"), uni.mL, uni.sL, uni.muA, uni.muB)
         GLES30.glUniform1f(u(p, "uSat"), uni.sat)
         GLES30.glUniform3f(u(p, "uLipC"), uni.lipL, uni.lipA, uni.lipB)
@@ -415,6 +452,10 @@ class LivePreview(
         GLES30.glUniform3f(u(p, "uBlushOpt"), o.blush, if (delta != null) 1f else 0f, if (o.blushStyle == BeautyOptions.CLASSIC) 1f else 0f)
         val ht = BeautyOptions.HIGHLIGHT_COLORS[o.highlightColor] ?: BeautyOptions.HIGHLIGHT_COLORS.values.first()
         GLES30.glUniform4f(u(p, "uHl"), ht.l, ht.a, ht.b, o.highlight)
+        val sh = if (o.shadowColor == BeautyOptions.FROM_PHOTO && o.custom?.shadow != null) o.custom.shadow
+            else BeautyOptions.SHADOW_COLORS[o.shadowColor] ?: BeautyOptions.SHADOW_COLORS.values.first()
+        GLES30.glUniform4f(u(p, "uShadow"), sh.l, sh.a, sh.b, o.shadow)
+        GLES30.glUniform1f(u(p, "uLidL"), uni.lidL)
         drawQuad()
         EGL14.eglSwapBuffers(display, screen)
     }
@@ -424,48 +465,62 @@ class LivePreview(
     @Volatile private var pendingScale = 1f
     @Volatile private var pendingSegW = 1
 
-    /** [rect]: região analisada (normalizada, em cima à esquerda) — a imagem [w]×[h] é esse recorte. */
-    private fun analyze(px: IntArray, w: Int, h: Int, rect: FloatArray, ts: Long, o: BeautyOptions) {
+    /** [t]: recorte analisado [cx, cy, lado, ângulo] em pixels do preview; a imagem é [n]×[n]. */
+    private fun analyze(px: IntArray, n0: Int, t: FloatArray, ts: Long, o: BeautyOptions) {
         try {
             val lm = landmarker ?: return
+            val w = n0; val h = n0
             val bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
             val mp = BitmapImageBuilder(bmp).build()
             val face = lm.detect(mp).faceLandmarks().firstOrNull()
             val n = LiveFaceModel.NV
+            val c = kotlin.math.cos(t[3]); val sn = kotlin.math.sin(t[3]); val S = t[2]
             if (face != null && face.size >= n) {
                 lost = 0
-                // pontos na imagem inteira (pixels do preview) -> filtro One Euro
+                // recorte (girado) -> pixels do preview -> filtro One Euro
                 val raw = FloatArray(n * 3)
                 for (i in 0 until n) {
-                    raw[i * 3] = (rect[0] + face[i].x() * rect[2]) * workW
-                    raw[i * 3 + 1] = (rect[1] + face[i].y() * rect[3]) * workH
-                    raw[i * 3 + 2] = face[i].z() * rect[2] * workW
+                    val ax = (face[i].x() - 0.5f) * S; val ay = (face[i].y() - 0.5f) * S
+                    raw[i * 3] = t[0] + c * ax - sn * ay
+                    raw[i * 3 + 1] = t[1] + sn * ax + c * ay
+                    raw[i * 3 + 2] = face[i].z() * S
                 }
                 val f = euro.filter(raw, ts)
-                // próximo recorte: quadrado de 1,7× o rosto, centrado
-                var mnx = Float.MAX_VALUE; var mxx = -Float.MAX_VALUE; var mny = Float.MAX_VALUE; var mxy = -Float.MAX_VALUE
-                for (i in 0 until n) { mnx = min(mnx, f[i * 3]); mxx = max(mxx, f[i * 3]); mny = min(mny, f[i * 3 + 1]); mxy = max(mxy, f[i * 3 + 1]) }
-                val side = max(max(mxx - mnx, mxy - mny) * 1.7f, 64f)
-                val cx = (mnx + mxx) / 2f; val cy = (mny + mxy) / 2f
-                cropRect = floatArrayOf((cx - side / 2) / workW, (cy - side / 2) / workH, side / workW, side / workH)
-                // coordenadas no recorte atual (para medir cor da pele/boca nesta imagem)
-                val xs = FloatArray(n) { (f[it * 3] / workW - rect[0]) / rect[2] * w }
-                val ys = FloatArray(n) { (f[it * 3 + 1] / workH - rect[1]) / rect[3] * h }
-                val zs = FloatArray(n) { f[it * 3 + 2] / (rect[2] * workW) * w }
+                // próximo recorte: girado pela linha dos olhos, 1,7× o rosto medido nesse eixo
+                val th = kotlin.math.atan2(f[263 * 3 + 1] - f[33 * 3 + 1], f[263 * 3] - f[33 * 3])
+                val c2 = kotlin.math.cos(th); val s2 = kotlin.math.sin(th)
+                var mnu = Float.MAX_VALUE; var mxu = -Float.MAX_VALUE; var mnv = Float.MAX_VALUE; var mxv = -Float.MAX_VALUE
+                for (i in 0 until n) {
+                    val uu = c2 * f[i * 3] + s2 * f[i * 3 + 1]; val vv = -s2 * f[i * 3] + c2 * f[i * 3 + 1]
+                    mnu = min(mnu, uu); mxu = max(mxu, uu); mnv = min(mnv, vv); mxv = max(mxv, vv)
+                }
+                val side = max(max(mxu - mnu, mxv - mnv) * 1.7f, 64f)
+                val cu = (mnu + mxu) / 2f; val cv = (mnv + mxv) / 2f
+                cropT = floatArrayOf(c2 * cu - s2 * cv, s2 * cu + c2 * cv, side, th)
+                // coordenadas no recorte atual (rosto em pé) para medir cor e montar os pesos
+                val xs = FloatArray(n); val ys = FloatArray(n); val zs = FloatArray(n)
+                for (i in 0 until n) {
+                    val dx = f[i * 3] - t[0]; val dy = f[i * 3 + 1] - t[1]
+                    xs[i] = ((c * dx + sn * dy) / S + 0.5f) * w
+                    ys[i] = ((-sn * dx + c * dy) / S + 0.5f) * h
+                    zs[i] = f[i * 3 + 2] / S * w
+                }
                 val L = FloatArray(px.size); val A = FloatArray(px.size); val B = FloatArray(px.size)
                 BeautyEngine.toLab(px, L, A, B)
                 LiveFaceModel.compute(xs, ys, zs, w, h, L, A, B, o, tris)?.let { r ->
-                    // posições da malha na tela inteira
-                    for (i in 0 until n) {
+                    for (i in 0 until n) {   // posições da malha na tela inteira
                         val k = i * LiveFaceModel.STRIDE
                         r.vbo[k] = f[i * 3] / workW * 2f - 1f
                         r.vbo[k + 1] = 1f - f[i * 3 + 1] / workH * 2f
                     }
-                    pendingScale = rect[2] * workW / w
+                    pendingScale = S / w
                     pending = r
                     faceSeen = SystemClock.uptimeMillis()
                 }
-            } else if (++lost >= 2) { cropRect = null; euro.reset() }   // perdeu o rosto: procura na imagem toda
+            } else {
+                if (cropT == null) searchIdx++                       // tenta a próxima posição do celular
+                if (++lost >= 2) { cropT = null; euro.reset() }      // perdeu o rosto: procura na imagem toda
+            }
             // segmentação pele/cabelo: a cada 3 análises
             if (aiCount++ % 3 == 0) segmenter?.let { sg ->
                 val r = sg.segment(mp)
@@ -477,7 +532,7 @@ class LivePreview(
                     }
                     val fm = read(3); val b2 = read(2)
                     pendingSegW = masks[3].width
-                    pendingSegRect = rect.copyOf()
+                    pendingSegT = t.copyOf()
                     pendingSeg = FloatArray(fm.size) { fm[it] + b2[it] }
                 }
             }
@@ -515,12 +570,18 @@ void main() { o = vec4(texture(uOes, (uTex * vec4(vUv, 0.0, 1.0)).xy).rgb, 1.0);
 precision mediump float;
 uniform samplerExternalOES uOes;
 uniform mat4 uTex;
-uniform vec4 uCrop;
+uniform vec2 uC;
+uniform float uS;
+uniform vec2 uRot;
+uniform vec2 uScr;
 in vec2 vUv;
 out vec4 o;
 void main() {
-    vec2 s = vec2(uCrop.x + vUv.x * uCrop.z, 1.0 - (uCrop.y + (1.0 - vUv.y) * uCrop.w));
-    o = vec4(texture(uOes, (uTex * vec4(s, 0.0, 1.0)).xy).rgb, 1.0);
+    vec2 a = vec2(vUv.x - 0.5, 0.5 - vUv.y) * uS;
+    vec2 p = uC + vec2(uRot.x * a.x - uRot.y * a.y, uRot.y * a.x + uRot.x * a.y);
+    vec2 s = vec2(p.x / uScr.x, 1.0 - p.y / uScr.y);
+    float inside = step(0.0, s.x) * step(s.x, 1.0) * step(0.0, s.y) * step(s.y, 1.0);
+    o = vec4(texture(uOes, (uTex * vec4(s, 0.0, 1.0)).xy).rgb * inside, 1.0);
 }
 """
 
@@ -550,10 +611,10 @@ void main() {
 in vec2 aPos;
 in vec3 aN;
 in vec4 aW0;
-in vec3 aW1;
+in vec4 aW1;
 out vec3 vN;
 out vec4 vW0;
-out vec3 vW1;
+out vec4 vW1;
 void main() { vN = aN; vW0 = aW0; vW1 = aW1; gl_Position = vec4(aPos, 0.0, 1.0); }
 """
 
@@ -561,14 +622,14 @@ void main() { vN = aN; vW0 = aW0; vW1 = aW1; gl_Position = vec4(aPos, 0.0, 1.0);
 precision mediump float;
 in vec3 vN;
 in vec4 vW0;
-in vec3 vW1;
+in vec4 vW1;
 layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
 layout(location = 2) out vec4 o2;
 void main() {
     o0 = clamp(vW0, 0.0, 1.0);
     o1 = vec4(normalize(vN) * 0.5 + 0.5, 1.0);
-    o2 = vec4(clamp(vW1, 0.0, 1.0), 1.0);
+    o2 = clamp(vW1, 0.0, 1.0);
 }
 """
 
@@ -590,7 +651,8 @@ uniform float uLodMask;
 uniform vec2 uPx;
 uniform float uFace;
 uniform float uSegOn;
-uniform vec4 uSegR;
+uniform vec4 uSegT;
+uniform vec2 uSegRot;
 uniform vec4 uSkinStats;
 uniform float uSat;
 uniform vec3 uLipC;
@@ -607,6 +669,8 @@ uniform vec3 uBlushT;
 uniform vec3 uBlushD;
 uniform vec3 uBlushOpt;
 uniform vec4 uHl;
+uniform vec4 uShadow;
+uniform float uLidL;
 in vec2 vUv;
 out vec4 o;
 
@@ -641,9 +705,17 @@ void main() {
     vec4 m1 = textureLod(uM1, vUv, uLodMask);
     vec4 m2 = textureLod(uM2, vUv, uLodMask);
     float cov = m1.a;
+    // aberturas (olhos, boca aberta): buracos na malha. Dentro do rosto, a cobertura sem esfumar
+    // zera os efeitos ali; na borda de fora do rosto a transição continua suave.
+    float covSharp = textureLod(uM1, vUv, 0.0).a;
+    // batom e sombra precisam de borda nítida (seguem o contorno do lábio/pálpebra)
+    vec4 m0s = textureLod(uM0, vUv, 0.0);
+    vec4 m2s = textureLod(uM2, vUv, 0.0);
+    float hole = mix(1.0, smoothstep(0.35, 0.75, covSharp), smoothstep(0.55, 0.8, cov));
     vec3 lb = lab(c);
     float L = lb.x; float A = lb.y; float B = lb.z;
-    vec2 su = vec2((vUv.x - uSegR.x) / uSegR.z, (1.0 - vUv.y - uSegR.y) / uSegR.w);
+    vec2 dp = vec2(vUv.x, 1.0 - vUv.y) / uPx - uSegT.xy;
+    vec2 su = vec2(uSegRot.x * dp.x + uSegRot.y * dp.y, -uSegRot.y * dp.x + uSegRot.x * dp.y) / uSegT.z + 0.5;
     float inS = step(0.0, su.x) * step(su.x, 1.0) * step(0.0, su.y) * step(su.y, 1.0);
     float seg = uSegOn > 0.5 ? clamp(texture(uSeg, su).r * 1.25, 0.0, 1.0) * inS : 1.0;
     vec3 meanLab = lab(textureLod(uHalf, vUv, uLodMean).rgb);
@@ -655,7 +727,7 @@ void main() {
     float very = clamp((mL - 4.0 * sL - meanLab.x) / (1.2 * sL), 0.0, 1.0);
     float mod2 = clamp((mL - 1.5 * sL - meanLab.x) / sL, 0.0, 1.0);
     float dark = max(very * hairness, m2.b * mod2);
-    float skin = clamp(m0.r / max(cov, 0.3), 0.0, 1.0) * clamp(cov * 1.5, 0.0, 1.0) * seg * (1.0 - dark) * uFace;
+    float skin = clamp(m0.r / max(cov, 0.3), 0.0, 1.0) * clamp(cov * 1.5, 0.0, 1.0) * seg * (1.0 - dark) * uFace * hole;
 
     // suavização com textura: base bilateral + poros de volta
     vec3 bl = lab(texture(uBil, vUv).rgb);
@@ -674,7 +746,7 @@ void main() {
     oL += kk * (tgt - oL); oA += kk * (wideLab.y - oA); oB += kk * (wideLab.z - oB);
 
     // olheiras
-    float ue = clamp(m2.r / max(cov, 0.3), 0.0, 1.0) * (1.0 - dark) * uSkinOpt2.x * uFace;
+    float ue = clamp(m2.r / max(cov, 0.3), 0.0, 1.0) * (1.0 - dark) * uSkinOpt2.x * uFace * hole;
     float lift = max(max(0.0, mL - meanLab.x), clamp(wideLab.x - meanLab.x, 0.0, 2.0 * sL));
     oL += ue * lift * 0.85; oA += ue * (muA - oA) * 0.5; oB += ue * (muB - oB) * 0.5;
 
@@ -709,9 +781,18 @@ void main() {
         oL += uSkinOpt2.z * gm * max(0.0, oL - meanLab.x + 0.25 * sL) * 0.9;
     }
 
+    // sombra: cor sobre a pálpebra, mais forte perto dos cílios
+    if (uShadow.w > 0.0) {
+        float shw = clamp(m2s.a / max(covSharp, 0.5), 0.0, 1.0) * smoothstep(0.3, 0.7, covSharp);
+        float k = clamp(shw * uShadow.w * 1.3, 0.0, 0.9) * (1.0 - dark * 0.7) * uFace * hole;
+        oA += k * (uShadow.y - oA) * 0.8;
+        oB += k * (uShadow.z - oB) * 0.8;
+        oL += k * (uShadow.x - uLidL) * 0.8;
+    }
+
     // lip tint + brilho labial
     if (uLipOpt.x > 0.0) {
-        float lw = clamp(m0.g / max(cov, 0.3), 0.0, 1.0) * uFace;
+        float lw = clamp(m0s.g / max(covSharp, 0.5), 0.0, 1.0) * smoothstep(0.3, 0.7, covSharp) * uFace;
         float k = clamp(lw * uLipOpt.x * 1.15, 0.0, 0.95);
         oA += k * (uLipT.y - uLipC.y);
         oB += k * (uLipT.z - uLipC.z);
@@ -723,7 +804,7 @@ void main() {
     if (uBlushOpt.x > 0.0) {
         float lit = clamp((meanLab.x - (mL - 2.0 * sL)) / (1.5 * sL), 0.25, 1.0);
         float bw = clamp(m0.b / max(cov, 0.3), 0.0, 1.0);
-        float base = uBlushOpt.z > 0.5 ? bw * skin : bw * seg * (1.0 - dark) * uFace;
+        float base = uBlushOpt.z > 0.5 ? bw * skin : bw * seg * (1.0 - dark) * uFace * hole;
         float k = clamp(base * uBlushOpt.x * 1.4, 0.0, 0.7) * lit;
         if (uBlushOpt.y > 0.5) { oA += k * uBlushD.y / 0.7; oB += k * uBlushD.z / 0.7; oL += k * uBlushD.x / 0.7; }
         else { oA += k * (uBlushT.y - muA) * 0.8; oB += k * (uBlushT.z - muB) * 0.8; oL += k * min(0.0, uBlushT.x - mL) * 0.3; }

@@ -213,6 +213,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if (o == ORIENTATION_UNKNOWN) return
                 deviceDeg = o
                 val snapped = ((o + 45) / 90 * 90) % 360
+                controller?.livePreview?.deviceDeg = snapped   // IA ao vivo procura o rosto na posição do celular
                 val rot = -snapped.toFloat()
                 for (v in listOf(btnFlash, btnLive, btnBeauty, btnTimer, btnGrid, btnRatio, btnSwitch, thumb)) {
                     if (v.rotation != rot) v.animate().rotation(if (rot < -180) rot + 360 else rot).setDuration(200).start()

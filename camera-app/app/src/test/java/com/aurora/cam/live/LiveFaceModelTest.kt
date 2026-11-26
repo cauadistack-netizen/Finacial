@@ -31,7 +31,7 @@ class LiveFaceModelTest {
                 val out = ByteBuffer.allocate(4 * (r.vbo.size + 32)).order(ByteOrder.LITTLE_ENDIAN)
                 for (v in r.vbo) out.putFloat(v)
                 for (v in floatArrayOf(u.mL, u.sL, u.muA, u.muB, u.sat, u.lipL, u.lipA, u.lipB, if (u.lightOn) 1f else 0f, u.la,
-                        u.lb[0], u.lb[1], u.lb[2], u.lam, u.meanRatio, u.p85, u.p99, r.fw)) out.putFloat(v)
+                        u.lb[0], u.lb[1], u.lb[2], u.lam, u.meanRatio, u.p85, u.p99, r.fw, u.lidL)) out.putFloat(v)
                 File(dir, "$base.$name.live.bin").writeBytes(out.array().copyOf(out.position()))
                 if (name == "Pele") println("$base fw=${r.fw} mL=${u.mL} sL=${u.sL} sat=${u.sat} luz=${u.lightOn} lam=${u.lam} lip=(${u.lipL},${u.lipA},${u.lipB})")
             }

@@ -65,6 +65,9 @@ O modelo `face_landmarker.task` é do Google MediaPipe (Apache 2.0).
   a cada 3 análises, medição da cor da pele/boca e estimativa da direção/dureza da luz.
 - GPU a cada quadro: a malha é desenhada com "pesos" por vértice (pele, lábio, blush, iluminador, olheira, glow, barba)
   → máscaras suaves; filtro bilateral separável + mipmaps; composição final em Lab com as mesmas fórmulas da foto.
+- Recorte da IA girado junto com o rosto (linha dos olhos) e busca inicial pela posição do celular: com o celular deitado o erro cai de 17% para 0,31% do rosto; inclinado 45°, de 1,69% para 0,29%.
+- Leitura da imagem para a IA assíncrona (PBO): a GPU não para esperando.
+- Sombra de olho ao vivo; olhos e boca aberta protegidos; batom com borda nítida (pesos negativos fora do lábio).
 - Rastreio do rosto em duas passadas: depois de achar o rosto, a IA analisa um recorte 320×320 só dele (erro médio cai de 0,64% para 0,33% do rosto; boca de 0,65% para 0,33%), com filtro One Euro (tremor parado −70%, sem atraso perceptível).
 - Conferido com um emulador numpy dos shaders nas fotos de calibração (preview ≈ foto final); shaders validados com glslang.
 - A foto salva continua com o processamento completo.

@@ -20,6 +20,7 @@ class LiveUniforms {
     var lipL = 40f; var lipA = 25f; var lipB = 14f
     var lightOn = false; var la = 0.2f; val lb = FloatArray(3); var lam = 1f; var meanRatio = 1f
     var p85 = 70f; var p99 = 85f
+    var lidL = 50f
 
     fun blendFrom(o: LiveUniforms, k: Float) {
         fun m(a: Float, b: Float) = a + (b - a) * k
@@ -27,7 +28,7 @@ class LiveUniforms {
         lipL = m(lipL, o.lipL); lipA = m(lipA, o.lipA); lipB = m(lipB, o.lipB)
         lightOn = o.lightOn
         la = m(la, o.la); for (i in 0..2) lb[i] = m(lb[i], o.lb[i]); lam = m(lam, o.lam); meanRatio = m(meanRatio, o.meanRatio)
-        p85 = m(p85, o.p85); p99 = m(p99, o.p99)
+        p85 = m(p85, o.p85); p99 = m(p99, o.p99); lidL = m(lidL, o.lidL)
     }
 }
 
@@ -39,8 +40,8 @@ class LiveUniforms {
  */
 object LiveFaceModel {
     const val NV = 468
-    /** floats por vértice: pos(2) normal(3) pesos0(4: pele, lábio, blush, iluminador) pesos1(3: olheira, glow, barba) */
-    const val STRIDE = 12
+    /** floats por vértice: pos(2) normal(3) pesos0(4: pele, lábio, blush, iluminador) pesos1(4: olheira, glow, barba, sombra) */
+    const val STRIDE = 13
 
     val LIP_REGION = intArrayOf(0, 11, 12, 13, 14, 15, 16, 17, 37, 38, 39, 40, 41, 42, 61, 62, 72, 73, 74, 76, 77, 78, 80, 81, 82,
         84, 85, 86, 87, 88, 89, 90, 91, 95, 96, 146, 178, 179, 180, 181, 183, 184, 185, 191, 267, 268, 269, 270, 271, 272, 291,
@@ -121,11 +122,13 @@ object LiveFaceModel {
         for (i in BeautyEngine.EYE_L) skinW[i] = 0f
         for (i in BeautyEngine.FACE_OVAL) skinW[i] = min(skinW[i], 0.5f)   // borda: o efeito vai sumindo
 
-        val lipW = FloatArray(NV)
+        // fora do lábio = negativo: a interpolação cruza o zero quase em cima do contorno
+        // (o shader corta em 0) — borda nítida no lugar certo, sem vazar para a pele
+        val lipW = FloatArray(NV) { -8f }
         val gr = o.lipGradient
         for (i in LIP_REGION) lipW[i] = (1 - gr) + gr * 0.6f
         for (i in BeautyEngine.LIPS_IN) lipW[i] = 1f
-        for (i in BeautyEngine.LIPS_OUT) lipW[i] = ((1 - gr) + gr * 0.15f) * 0.6f   // contorno: menos, para não vazar
+        for (i in BeautyEngine.LIPS_OUT) lipW[i] = ((1 - gr) + gr * 0.15f) * 0.85f   // contorno do lábio
 
         fun mix(a: Int, b: Int, t: Float) = floatArrayOf(x[a] * t + x[b] * (1 - t), y[a] * t + y[b] * (1 - t))
         val blushW = FloatArray(NV)
@@ -215,6 +218,31 @@ object LiveFaceModel {
             for (i in LIP_REGION) beardW[i] = 1f
         }
 
+        // ---------------- sombra (pálpebra): forte na linha dos cílios, some até a sobrancelha ----------------
+        // (o recorte da IA é girado com o rosto, então aqui "para cima" é sempre -y)
+        val shadowW = FloatArray(NV)
+        for ((lid, brow, eye) in listOf(Triple(BeautyEngine.LID_R.copyOf(9), BeautyEngine.BROW_R, BeautyEngine.EYE_R),
+                Triple(BeautyEngine.LID_L.copyOf(9), BeautyEngine.BROW_L, BeautyEngine.EYE_L))) {
+            val lx = FloatArray(lid.size) { x[lid[it]] }; val ly = FloatArray(lid.size) { y[lid[it]] }
+            val bx = FloatArray(brow.size) { x[brow[it]] }; val by = FloatArray(brow.size) { y[brow[it]] }
+            val ex0 = eye.minOf { x[it] }; val ex1 = eye.maxOf { x[it] }; val ew = ex1 - ex0
+            val eyeTop = eye.minOf { y[it] }; val eyeMid = eye.map { y[it] }.average().toFloat()
+            for (i in 0 until NV) {
+                if (x[i] < ex0 - 0.2f * ew || x[i] > ex1 + 0.25f * ew) continue
+                if (y[i] > eyeMid) continue                          // só acima do olho
+                val dl = distPoly(x[i], y[i], lx, ly); val db = distPoly(x[i], y[i], bx, by)
+                if (y[i] < by.min() - 0.1f * ew) continue
+                val t = dl / max(dl + db, 1e-3f)                       // 0 na linha dos cílios, 1 na sobrancelha
+                shadowW[i] = max(shadowW[i], ((1f - t) * 1.15f).coerceIn(0f, 1f) * (if (y[i] <= eyeTop + 0.05f * ew) 1f else 0.7f))
+            }
+        }
+        for (i in BROW_REGION) shadowW[i] *= 0.15f
+        for (i in BeautyEngine.EYE_R.drop(1).take(8) + BeautyEngine.EYE_L.drop(1).take(8)) shadowW[i] = 0f   // pálpebra de baixo
+        run {
+            val lv = (0 until NV).filter { shadowW[it] > 0.5f }.map { at(Lb, it) }.sorted()
+            if (lv.isNotEmpty()) u.lidL = lv[lv.size / 2]
+        }
+
         // ---------------- luz: Y ≈ a + b·n nos vértices de pele ----------------
         run {
             val rows = ArrayList<FloatArray>(); val yv = ArrayList<Float>(); val wv0 = ArrayList<Float>()
@@ -258,7 +286,7 @@ object LiveFaceModel {
             vbo[k + 1] = 1f - y[i] / h * 2f
             vbo[k + 2] = nrm[0][i]; vbo[k + 3] = nrm[1][i]; vbo[k + 4] = nrm[2][i]
             vbo[k + 5] = skinW[i]; vbo[k + 6] = lipW[i]; vbo[k + 7] = blushW[i]; vbo[k + 8] = hlW[i]
-            vbo[k + 9] = underW[i]; vbo[k + 10] = glowW[i]; vbo[k + 11] = beardW[i]
+            vbo[k + 9] = underW[i]; vbo[k + 10] = glowW[i]; vbo[k + 11] = beardW[i]; vbo[k + 12] = shadowW[i]
         }
         return Result(vbo, u, fw)
     }
