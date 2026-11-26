@@ -78,7 +78,7 @@ class StudioActivity : Activity() {
         tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(6), dp(4), dp(6), dp(4)) }
         col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tabs) })
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(2), dp(10), dp(10)) }
-        col.addView(panel, LinearLayout.LayoutParams(-1, dp(190)))
+        col.addView(android.widget.ScrollView(this).apply { addView(panel) }, LinearLayout.LayoutParams(-1, dp(230)))
 
         busy = TextView(this).apply {
             setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER; setBackgroundColor(Color.argb(190, 0, 0, 0)); visibility = View.GONE
@@ -99,7 +99,7 @@ class StudioActivity : Activity() {
     }
 
     override fun onDestroy() { scope.cancel(); try { faceMesh.close() } catch (_: Exception) {}; super.onDestroy() }
-    override fun onPause() { view.playing = false; super.onPause() }
+    override fun onPause() { view.playing = false; stopMusic(); super.onPause() }
     override fun onResume() { super.onResume(); view.playing = true; view.invalidate() }
 
     // ------------------------------------------------------------------ UI helpers
@@ -224,18 +224,128 @@ class StudioActivity : Activity() {
         hint(panel, "Filtros com grão de filme, brilho difuso, luz vazando, vinheta, data de câmera digital, VHS e RGB.")
     }
 
+    // ---- música (opcional)
+    private var musicUri: Uri? = null
+    private var musicName = ""
+    private var musicStart = 0f
+    private var musicInVideo = true
+    private var player: android.media.MediaPlayer? = null
+    private val tapper = Music.Tapper()
+    private val PICK_MUSIC = 8
+
     private fun partyPanel() {
-        val st = PartyFx.Style.entries
         panel.addView(Switch(this).apply {
-            text = if (r.isVideo) "Edição de festa no ritmo" else "Festa no 3D (parallax no ritmo)"
+            text = if (r.isVideo) "Travadas e efeitos" else "Travadas e efeitos no 3D"
             setTextColor(Color.WHITE); isChecked = if (r.isVideo) r.partyOn else r.partyPhoto
             setOnCheckedChangeListener { _, v -> if (r.isVideo) r.partyOn = v else r.partyPhoto = v }
         })
-        chipRow(panel, st.map { it.label }, st.indexOf(r.party)) { r.party = st[it]; if (!r.isVideo) r.partyPhoto = true; buildTabs() }
-        slider(panel, { "BPM ${80 + it}" }, 90, (r.bpm - 80).roundToInt()) { r.bpm = 80f + it }
+        fun label(s: String) = panel.addView(TextView(this).apply {
+            text = s; setTextColor(Color.rgb(255, 213, 79)); textSize = 11f; letterSpacing = 0.08f; setPadding(0, dp(10), 0, 0)
+        })
+        fun on() { if (r.isVideo) r.partyOn = true else r.partyPhoto = true }
+        label("TRAVADAS (TIPO JOGO) — ESCOLHA UMA")
+        val ls = PartyFx.Lag.entries
+        chipRow(panel, ls.map { it.label }, ls.indexOf(r.lag)) { r.lag = ls[it]; on(); buildTabs() }
+        label("EFEITOS — LIGUE QUANTOS QUISER")
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (f in PartyFx.Fx.entries) {
+            if (r.isVideo && f == PartyFx.Fx.AURA) continue   // a aura precisa do recorte da pessoa (foto 3D)
+            val sel = f in r.effects
+            row.addView(chip((if (sel) "✓ " else "") + f.label, sel) {
+                if (sel) r.effects.remove(f) else r.effects.add(f); on(); buildTabs()
+            }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
+        }
+        panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         slider(panel, { "Intensidade ${it}%" }, 150, (r.partyIntensity * 100).roundToInt()) { r.partyIntensity = it / 100f }
-        hint(panel, "Escolha o BPM da música que você vai pôr no post (funk/pop ~128–130). O vídeo sai sem som para você colocar a música no Instagram/TikTok, já no ritmo.")
+
+        label("MÚSICA (OPCIONAL)")
+        panel.addView(Switch(this).apply {
+            text = "Sincronizar com a batida de uma música"; setTextColor(Color.WHITE); isChecked = r.music != null
+            setOnCheckedChangeListener { _, v ->
+                r.music = if (v) MusicSync(r.bpm, r.music?.phase ?: 0f) else null
+                if (!v) stopMusic() else restartPreview()
+                buildTabs()
+            }
+        })
+        if (r.music == null) {
+            hint(panel, "Sem música, as travadas acontecem no tempo delas, irregulares, como um jogo travando de verdade.")
+            return
+        }
+        val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btns.addView(chip("🎵 Música do celular", musicUri != null) { pickMusic() }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
+        btns.addView(chip("👂 Ouvir (Spotify…)", false) { listenBpm() }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
+        val tapChip = chip("👆 Toque no ritmo", false) {}
+        tapChip.setOnClickListener {
+            tapper.tap(android.os.SystemClock.uptimeMillis())?.let { b ->
+                r.bpm = b; r.music = MusicSync(b, 0f); tapChip.text = "👆 %.0f BPM".format(b)
+            } ?: run { tapChip.text = "👆 continue…" }
+        }
+        btns.addView(tapChip, LinearLayout.LayoutParams(-2, dp(34)))
+        panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(btns) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        slider(panel, { "BPM ${80 + it}" }, 100, ((r.music?.bpm ?: r.bpm) - 80).roundToInt()) { r.bpm = 80f + it; r.music = MusicSync(r.bpm, r.music?.phase ?: 0f) }
+        if (musicUri != null) {
+            hint(panel, "🎵 $musicName")
+            slider(panel, { "Começa em ${it}s" }, 240, musicStart.roundToInt()) { musicStart = it.toFloat() }
+            panel.addView(chip("↻ Aplicar início e detectar batida", false) { analyzeMusic() }, LinearLayout.LayoutParams(-2, dp(34)).apply { topMargin = dp(4) })
+            panel.addView(Switch(this).apply {
+                text = "Colocar a música no vídeo exportado"; setTextColor(Color.WHITE); isChecked = musicInVideo
+                setOnCheckedChangeListener { _, v -> musicInVideo = v }
+            })
+        }
+        hint(panel, "Spotify não libera o áudio das músicas para outros apps — dá para usar \"Ouvir\" (toque a música no Spotify perto do celular) ou \"Toque no ritmo\" para pegar o BPM e pôr a música depois no Instagram/TikTok. Com uma música do celular, ela vai junto no vídeo.")
     }
+
+    private fun pickMusic() {
+        @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("audio/*"), PICK_MUSIC)
+    }
+
+    private fun analyzeMusic() {
+        val uri = musicUri ?: return
+        setBusy("Ouvindo a batida da música…")
+        scope.launch {
+            val ms = withContext(Dispatchers.Default) { Music.decode(this@StudioActivity, uri, musicStart, 30f)?.let { Music.detectBpm(it.mono, it.monoSr) } }
+            setBusy(null)
+            if (ms == null) { Toast.makeText(this@StudioActivity, "Não consegui ler essa música", Toast.LENGTH_LONG).show(); return@launch }
+            r.bpm = ms.bpm; r.music = ms
+            Toast.makeText(this@StudioActivity, "%.0f BPM".format(ms.bpm), Toast.LENGTH_SHORT).show()
+            restartPreview(); buildTabs()
+        }
+    }
+
+    private fun listenBpm() {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 3); return
+        }
+        stopMusic()
+        setBusy("Ouvindo… toque a música (ex.: no Spotify) perto do celular")
+        scope.launch {
+            val ms = withContext(Dispatchers.Default) { Music.listen(8f) { p -> runOnUiThread { setBusy("Ouvindo… ${(8 * (1 - p)).toInt() + 1}s") } } }
+            setBusy(null)
+            if (ms == null) { Toast.makeText(this@StudioActivity, "Não deu para ouvir a batida — tente mais alto ou use \"Toque no ritmo\"", Toast.LENGTH_LONG).show(); return@launch }
+            r.bpm = ms.bpm; r.music = MusicSync(ms.bpm, 0f)
+            Toast.makeText(this@StudioActivity, "%.0f BPM".format(ms.bpm), Toast.LENGTH_SHORT).show()
+            buildTabs()
+        }
+    }
+
+    /** Reinicia a prévia do zero (e a música, se houver) para as batidas casarem. */
+    private fun restartPreview() {
+        view.restart()
+        stopMusic()
+        val uri = musicUri ?: return
+        if (r.music == null) return
+        try {
+            player = android.media.MediaPlayer().apply {
+                setDataSource(this@StudioActivity, uri); prepare(); seekTo((musicStart * 1000).toInt()); isLooping = false; start()
+                setOnCompletionListener { restartPreview() }
+            }
+        } catch (_: Exception) { player = null }
+        // a prévia e a música recomeçam juntas a cada exportSeconds
+        view.loopSeconds = r.exportSeconds()
+        view.onLoop = { runOnUiThread { player?.let { p -> try { p.seekTo((musicStart * 1000).toInt()) } catch (_: Exception) {} } } }
+    }
+
+    private fun stopMusic() { player?.let { try { it.stop(); it.release() } catch (_: Exception) {} }; player = null; view.onLoop = null; view.loopSeconds = 0f }
 
     // ------------------------------------------------------------------ abrir
 
@@ -250,6 +360,11 @@ class StudioActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_MUSIC && resultCode == RESULT_OK) data?.data?.let { u ->
+            musicUri = u; musicStart = 0f
+            musicName = try { contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } } catch (_: Exception) { null } ?: "música"
+            analyzeMusic(); return
+        }
         if (requestCode == PICK && resultCode == RESULT_OK) data?.data?.let { load(it) }
         else if (requestCode == PICK && r.scene == null && r.video == null) finish()
     }
@@ -309,18 +424,22 @@ class StudioActivity : Activity() {
         val frames = (r.exportSeconds() * fps).roundToInt()
         val sel = r.selected; r.selected = null
         view.playing = false
+        stopMusic()
+        val mUri = if (r.music != null && musicInVideo) musicUri else null
+        val secs = r.exportSeconds()
         setBusy("Criando o vídeo… 0%")
         scope.launch {
             val uri = withContext(Dispatchers.Default) {
                 try {
-                    Mp4Writer.export(contentResolver, cacheDir, w, h, fps, frames, { p -> runOnUiThread { setBusy("Criando o vídeo… ${(p * 100).toInt()}%") } }) { c, _, t ->
+                    val aac = mUri?.let { u -> Music.decode(this@StudioActivity, u, musicStart, secs + 0.5f)?.let { Music.encodeAac(it, secs) } }
+                    Mp4Writer.export(contentResolver, cacheDir, w, h, fps, frames, { p -> runOnUiThread { setBusy("Criando o vídeo… ${(p * 100).toInt()}%") } }, aac) { c, _, t ->
                         c.drawColor(Color.BLACK)
                         c.scale((w / 16 * 16).toFloat() / w, (h / 16 * 16).toFloat() / h)
                         r.draw(c, w.toFloat(), h.toFloat(), t)
                     }
                 } catch (e: Throwable) { android.util.Log.e("AuroraStudio", "export", e); null }
             }
-            setBusy(null); r.selected = sel; view.playing = true; view.invalidate()
+            setBusy(null); r.selected = sel; view.playing = true; restartPreview(); view.invalidate()
             if (uri == null) { Toast.makeText(this@StudioActivity, "Falha ao criar o vídeo", Toast.LENGTH_LONG).show(); return@launch }
             Toast.makeText(this@StudioActivity, "Salvo na galeria (DCIM/AuroraCam)", Toast.LENGTH_SHORT).show()
             val send = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

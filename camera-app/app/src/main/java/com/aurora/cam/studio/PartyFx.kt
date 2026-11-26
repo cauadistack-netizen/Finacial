@@ -75,110 +75,142 @@ class VideoSource private constructor(val frames: List<ByteArray>, val fps: Floa
     }
 }
 
+/** Música opcional: BPM e onde cai a primeira batida (segundos). */
+class MusicSync(val bpm: Float, val phase: Float = 0f)
+
 /**
- * Edição de festa no ritmo (BPM): o tempo do vídeo é remapeado batida a batida.
- * Cada estilo devolve as camadas (tempo de origem, opacidade) a desenhar no tempo t.
+ * Travadas (tipo jogo travando) + efeitos visuais, com música OPCIONAL:
+ *  - sem música: as travadas acontecem no tempo delas (como um lag de verdade, irregular);
+ *  - com música: travadas e efeitos caem nas batidas.
  */
 object PartyFx {
-    enum class Style(val label: String) {
-        DIVA("Diva ✨"), STUTTER("Vai e volta"), REWIND("Rebobina DJ"), VELOCITY("Velocity"), ECHO("Eco neon"), STROBE("Strobo"), MIX("Mix festa")
+    enum class Lag(val label: String) {
+        NONE("Sem travada"), GAME("Lag de jogo"), STUTTER("Stutter"), FRAMEDROP("FPS caindo"), FREEZE("Congela"),
+        REWIND("Rebobina"), PINGPONG("Ping-pong"), DIVA("Diva ✨"), MIX("Mix de travadas")
     }
+
+    enum class Fx(val label: String) {
+        GLITCH("Glitch de jogo"), HUD("HUD (FPS/ping)"), ZOOM("Zoom no impacto"), FLASH("Flash"), RGB("RGB"), SHAKE("Tremida"),
+        ECHO("Rastro neon"), STROBE("Strobo"), FACE_ZOOM("Zoom no rosto"), AURA("Aura"), SPARKLE("Brilhos")
+    }
+
+    val DEFAULT_FX = setOf(Fx.GLITCH, Fx.ZOOM, Fx.RGB)
 
     class Layer(val src: Float, val alpha: Float, val tint: Int = 0)
     class Frame(val layers: List<Layer>, val beatU: Float, val beat: Int, val punch: Float, val flash: Float, val split: Float, val dark: Float,
-                /** zoom extra em direção ao rosto (0..) e explosão de brilhos (0..1). */
-                val faceZoom: Float = 0f, val sparkle: Float = 0f, val shakeX: Float = 0f, val shakeY: Float = 0f)
+                val faceZoom: Float = 0f, val sparkle: Float = 0f, val shakeX: Float = 0f, val shakeY: Float = 0f, val aura: Float = 0f,
+                /** 0..1: quanto o quadro está "travado" (glitch de blocos, HUD vermelho). */
+                val glitch: Float = 0f, val hud: Boolean = false, val fps: Int = 60, val ping: Int = 24, val frozenFor: Float = 0f)
 
     private fun smooth(u: Float) = u * u * (3 - 2 * u)
+    private fun rnd(i: Int) = ((kotlin.math.sin(i * 12.9898 + 78.233) * 43758.5453) % 1.0).let { (it - floor(it)).toFloat() }
 
-    fun frame(style0: Style, t: Float, bpm: Float, intensity: Float): Frame {
-        val B = 60f / bpm
-        val k = floor(t / B).toInt()
-        val u = t / B - k
-        val style = if (style0 == Style.MIX) arrayOf(Style.DIVA, Style.STUTTER, Style.REWIND, Style.VELOCITY, Style.ECHO)[(k / 8) % 5] else style0
-        val hit = exp(-u * 7f)
-        var punch = 0.07f * intensity * hit
-        var flash = 0f
-        var split = 0.004f * intensity * hit
-        var dark = 0f
-        var faceZoom = 0f; var sparkle = 0f; var shx = 0f; var shy = 0f
-        val layers: List<Layer> = when (style) {
-            Style.DIVA -> {
-                // frase de 8 batidas: ta-ta (stutter) · rebobina brilhando · câmera lenta no rosto · POSE (congela + flash + brilhos) · arranque
-                val ph = k / 8; val b = k % 8; val s0 = ph * 6 * B
+    /** Tempo de origem + estado da travada. */
+    private class Timing(val src: Float, val lagging: Float, val accent: Float, val push: Float, val rewinding: Boolean,
+                         val hitAge: Float, val fps: Int, val frozenFor: Float)
+
+    // ------------------------------------------------------------------ sem música: lag irregular, como num jogo
+    private class Event(val start: Float, val dur: Float, val type: Int, val q: Float)   // type: 0 congela, 1 stutter, 2 volta, 3 fps baixo
+    private val schedules = HashMap<Lag, List<Event>>()
+
+    private fun schedule(lag: Lag): List<Event> = schedules.getOrPut(lag) {
+        val out = ArrayList<Event>(); var t = 0.5f; var i = 0
+        while (t < 180f) {
+            val r = rnd(i * 7 + lag.ordinal * 101)
+            val type = when (lag) {
+                Lag.FREEZE -> 0; Lag.STUTTER -> 1; Lag.REWIND -> 2; Lag.FRAMEDROP -> 3
+                else -> if (r < 0.42f) 0 else if (r < 0.75f) 1 else if (r < 0.88f) 2 else 3
+            }
+            val dur = when (type) { 0 -> 0.12f + 0.45f * rnd(i * 3 + 1); 1 -> 0.25f + 0.35f * rnd(i * 5 + 2); 2 -> 0.2f + 0.2f * rnd(i + 9); else -> 0.5f + 0.6f * rnd(i + 4) }
+            out += Event(t, dur, type, 0.06f + 0.06f * rnd(i * 11 + 3))
+            // às vezes um "micro-travadinha" logo depois (bem de jogo)
+            if (lag == Lag.GAME && rnd(i * 13) < 0.35f) out += Event(t + dur + 0.12f, 0.06f + 0.05f * rnd(i * 17), 0, 0.08f)
+            t += dur + 0.45f + 1.1f * rnd(i * 19 + 5)
+            i++
+        }
+        out
+    }
+
+    private fun freeTiming(lag: Lag, t: Float): Timing {
+        if (lag == Lag.NONE) return Timing(t, 0f, 0f, 0f, false, 9f, 60, 0f)
+        if (lag == Lag.PINGPONG) { val p = (t / 1.2f) % 2f; val tri = if (p < 1f) p else 2f - p; return Timing(floor(t / 2.4f) * 0.6f + smooth(tri) * 1.2f, 0f, 0f, 0f, p >= 1f, 9f, 60, 0f) }
+        val ev = schedule(if (lag == Lag.DIVA || lag == Lag.MIX) Lag.GAME else lag)
+        var last: Event? = null
+        for (e in ev) { if (e.start > t) break; last = e }
+        val e = last ?: return Timing(t, 0f, 0f, 0f, false, 9f, 60, 0f)
+        val age = t - e.start
+        val after = age - e.dur
+        if (after >= 0f) return Timing(t, 0f, 0f, 0f, false, after, 60, 0f)    // passou: pula para o "agora" (alcança o tempo)
+        return when (e.type) {
+            0 -> Timing(e.start, 1f, 0.6f, 0f, false, age, 1 + (5 * rnd((t * 10).toInt())).toInt(), age)
+            1 -> Timing(e.start + (age % e.q), 0.8f, 0.3f, 0f, false, age % e.q, 12 + (8 * rnd((t * 20).toInt())).toInt(), 0f)
+            2 -> Timing(e.start - age * 1.8f, 0.6f, 0.4f, 0f, true, age, 24, 0f)
+            else -> { val f = 6f + 6f * rnd(e.start.toInt()); Timing(floor(t * f) / f, 0.35f, 0f, 0f, false, (t * f) % 1f / f, f.toInt(), 0f) }
+        }
+    }
+
+    // ------------------------------------------------------------------ com música: tudo cai nas batidas
+    private fun beatTiming(lag0: Lag, t: Float, B: Float, k: Int, u: Float): Timing {
+        val lag = if (lag0 == Lag.MIX) arrayOf(Lag.GAME, Lag.STUTTER, Lag.DIVA, Lag.REWIND, Lag.FRAMEDROP)[(k / 8) % 5] else lag0
+        val age = u * B
+        return when (lag) {
+            Lag.NONE, Lag.MIX -> Timing(t, 0f, 0f, 0f, false, age, 60, 0f)
+            Lag.GAME -> {
+                // compasso de 4: normal, normal, trava na metade, stutter rápido
+                val b = k % 4
                 when (b) {
-                    0, 1, 2 -> {
-                        // cada batida: metade toca, metade repete ("ta-ta")
-                        val half = if (u < 0.5f) u * 2f else (u - 0.5f) * 2f
-                        punch = 0.09f * intensity * (if (u < 0.5f) exp(-u * 12f) else exp(-(u - 0.5f) * 12f))
-                        if (b == 0) flash = 0.35f * intensity * exp(-u * 9f)
-                        listOf(Layer(s0 + (b + 0.5f * half) * B, 1f))
-                    }
-                    3 -> {
-                        val e = smooth(u)
-                        split = 0.012f * intensity * (1f - u)
-                        shx = 0.012f * intensity * kotlin.math.sin(u * 40f) * (1f - u); shy = 0.008f * intensity * kotlin.math.cos(u * 33f) * (1f - u)
-                        val s = s0 + (3f - 2f * e) * B
-                        listOf(Layer(s - 0.12f, 0.35f * intensity, 0xFFFF4FD8.toInt()), Layer(s - 0.06f, 0.45f * intensity, 0xFFFFD36B.toInt()), Layer(s, 1f))
-                    }
-                    4, 5 -> {
-                        // câmera lenta entrando no rosto
-                        val v = (b - 4 + u) / 2f
-                        faceZoom = 0.16f * intensity * smooth(v)
-                        listOf(Layer(s0 + (1f + 0.35f * v) * B, 1f))
-                    }
-                    6 -> {
-                        // POSE: congela, flash forte e brilhos
-                        faceZoom = 0.16f * intensity * (1f - 0.3f * u)
-                        flash = 0.6f * intensity * exp(-u * 7f)
-                        sparkle = exp(-u * 1.5f) * intensity
-                        punch = 0.06f * intensity * exp(-u * 8f)
-                        listOf(Layer(s0 + 1.35f * B, 1f))
-                    }
-                    else -> {
-                        // arranque: rápido, com rastro rosa/dourado
-                        val e = u * u
-                        faceZoom = 0.11f * intensity * (1f - e)
-                        val s = s0 + (1.35f + 4.65f * e) * B
-                        listOf(Layer(s - 0.15f, 0.3f * intensity, 0xFFFFD36B.toInt()), Layer(s - 0.08f, 0.4f * intensity, 0xFFFF4FD8.toInt()), Layer(s, 1f))
-                    }
+                    2 -> if (u < 0.5f) Timing(t, 0f, 0f, 0f, false, age, 60, 0f) else Timing((k + 0.5f) * B, 1f, 0.6f, 0f, false, (u - 0.5f) * B, 3, (u - 0.5f) * B)
+                    3 -> { val q = B / 8; Timing((k + 0f) * B - B * 0.5f + (age % q), 0.8f, 0.3f, 0f, false, age % q, 15, 0f) }
+                    else -> Timing(t, 0f, 0f, 0f, false, age, 60, 0f)
                 }
             }
-            Style.STUTTER -> {
-                // cada batida de conteúdo toca duas vezes; na 2ª vez, batidas ímpares tocam para trás
-                val cb = k / 2; val rep = k % 2
-                val back = rep == 1 && cb % 2 == 1
-                if (rep == 1) flash = 0.25f * intensity * exp(-u * 10f)
-                listOf(Layer((cb + if (back) 1f - u else u) * B, 1f))
+            Lag.STUTTER -> { val cb = k / 2; val back = k % 2 == 1 && cb % 2 == 1; Timing((cb + if (back) 1f - u else u) * B, if (k % 2 == 1) 0.6f else 0f, 0.3f, 0f, back, age, if (k % 2 == 1) 20 else 60, 0f) }
+            Lag.FRAMEDROP -> { val f = if (k % 2 == 0) 8f else 60f; Timing(floor(t * f) / f, if (f < 30f) 0.4f else 0f, 0f, 0f, false, age, f.toInt(), 0f) }
+            Lag.FREEZE -> { val fr = u >= 0.6f; Timing((k + if (fr) 0.6f else u) * B, if (fr) 1f else 0f, if (fr) 0.7f else 0f, 0f, false, age, if (fr) 2 else 60, if (fr) (u - 0.6f) * B else 0f) }
+            Lag.REWIND -> { val cyc = k / 4; val b = k % 4; val s0 = cyc * 2 * B
+                if (b < 3) Timing(s0 + (b + u) * B, 0f, 0f, 0f, false, age, 60, 0f) else Timing(s0 + (3f - smooth(u)) * B, 0.6f, 0.6f, 0f, true, age, 24, 0f) }
+            Lag.PINGPONG -> { val p = (k % 2 + u) / 2f; val tri = if (p < 0.5f) p * 2f else 2f - p * 2f; Timing((k / 2) * 0.5f * B + smooth(tri) * B, 0f, 0f, 0f, p >= 0.5f, age, 60, 0f) }
+            Lag.DIVA -> {
+                val ph = k / 8; val b = k % 8; val s0 = ph * 6 * B
+                when (b) {
+                    0, 1, 2 -> { val half = if (u < 0.5f) u * 2f else (u - 0.5f) * 2f; Timing(s0 + (b + 0.5f * half) * B, 0.3f, 0f, 0f, false, (if (u < 0.5f) u else u - 0.5f) * B, 60, 0f) }
+                    3 -> Timing(s0 + (3f - 2f * smooth(u)) * B, 0.6f, 0.5f, 0f, true, age, 24, 0f)
+                    4, 5 -> { val v = (b - 4 + u) / 2f; Timing(s0 + (1f + 0.35f * v) * B, 0f, 0f, smooth(v), false, 9f, 60, 0f) }
+                    6 -> Timing(s0 + 1.35f * B, 1f, 1f, 1f - 0.3f * u, false, age, 2, age)
+                    else -> { val e = u * u; Timing(s0 + (1.35f + 4.65f * e) * B, 0.2f, 0.3f, 0.7f * (1f - e), false, age, 60, 0f) }
+                }
             }
-            Style.REWIND -> {
-                // 3 batidas para frente, 1 rebobinando (tipo scratch); avança 2 batidas por ciclo
-                val cyc = k / 4; val b = k % 4; val s0 = cyc * 2 * B
-                val s = if (b < 3) s0 + (b + u) * B else s0 + (3f - smooth(u)) * B
-                if (b == 3) { split = 0.01f * intensity; punch = 0.05f * intensity }
-                if (b == 0) flash = 0.3f * intensity * exp(-u * 9f)
-                listOf(Layer(s, 1f))
-            }
-            Style.VELOCITY -> {
-                // rápido saindo da batida e câmera lenta chegando na próxima
-                val e = 1f - (1f - u) * (1f - u) * (1f - u)
-                punch = 0.1f * intensity * hit
-                listOf(Layer((k + e) * B * 1.6f, 1f))
-            }
-            Style.ECHO -> {
-                val s = t
-                val d = B / 4
-                listOf(Layer(s - 3 * d, 0.22f * intensity, 0xFF00E5FF.toInt()), Layer(s - 2 * d, 0.3f * intensity, 0xFFFF2BD6.toInt()),
-                    Layer(s - d, 0.4f * intensity, 0xFF00E5FF.toInt()), Layer(s, 1f))
-            }
-            Style.STROBE -> {
-                val q = floor(u * 4).toInt()
-                dark = if (q % 2 == 1) 0.55f * intensity else 0f
-                flash = if (q == 0) 0.35f * intensity * exp(-u * 16f) else 0f
-                listOf(Layer(t, 1f))
-            }
-            Style.MIX -> listOf(Layer(t, 1f))
         }
-        return Frame(layers, u, k, punch, flash, split, dark, faceZoom, sparkle, shx, shy)
+    }
+
+    fun frame(lag: Lag, fx: Set<Fx>, t: Float, music: MusicSync?, intensity: Float): Frame {
+        val B = if (music != null) 60f / music.bpm else 0.5f
+        val tb = if (music != null) t - music.phase else t
+        val k = floor(tb / B).toInt(); val u = tb / B - k
+        val tm = if (music != null) beatTiming(lag, t, B, k, u) else freeTiming(lag, t)
+        val I = intensity
+        // impacto: na batida (com música) ou no começo de cada travada (sem música)
+        val hit = if (music != null) exp(-u * 7f) else exp(-tm.hitAge / 0.09f) * (if (tm.lagging > 0f || tm.hitAge < 0.3f) 1f else 0f)
+        val bar = music != null && k % 4 == 0
+        val acc = tm.accent
+        val punch = if (Fx.ZOOM in fx) 0.07f * I * hit * (if (bar) 1.4f else 1f) else 0f
+        val flash = if (Fx.FLASH in fx) (0.22f * I * hit * (if (music == null || bar) 1f else 0.45f) + 0.35f * I * acc * hit).coerceAtMost(0.8f) else 0f
+        val split = if (Fx.RGB in fx) 0.005f * I * hit + 0.008f * I * tm.lagging + (if (tm.rewinding) 0.008f * I else 0f) else 0f
+        var shx = 0f; var shy = 0f
+        if (Fx.SHAKE in fx) { val a = (0.008f * hit + 0.006f * tm.lagging) * I; shx = a * kotlin.math.sin(t * 61f); shy = a * 0.7f * kotlin.math.cos(t * 47f) }
+        val dark = if (Fx.STROBE in fx && music != null && floor(u * 4).toInt() % 2 == 1) 0.5f * I else if (Fx.STROBE in fx && tm.lagging > 0.5f && (t * 16).toInt() % 2 == 0) 0.4f * I else 0f
+        val faceZoom = if (Fx.FACE_ZOOM in fx) 0.15f * I * max(tm.push, if (music != null && lag != Lag.DIVA) 0.5f * smooth(((k % 4) + u) / 4f) else 0.08f * tm.lagging) else 0f
+        val moment = max(acc, if (bar) exp(-u * 3f) * 0.6f else 0f)
+        val layers = ArrayList<Layer>()
+        if (Fx.ECHO in fx) {
+            val d = if (music != null) B / 4 else 0.1f
+            layers += Layer(tm.src - 3 * d, 0.2f * I, 0xFF00E5FF.toInt()); layers += Layer(tm.src - 2 * d, 0.28f * I, 0xFFFF2BD6.toInt())
+            layers += Layer(tm.src - d, 0.38f * I, 0xFFFFD36B.toInt())
+        }
+        layers += Layer(tm.src, 1f)
+        val glitch = if (Fx.GLITCH in fx) (tm.lagging * I).coerceIn(0f, 1f) else 0f
+        val ping = if (tm.lagging > 0.5f) 400 + (599 * rnd((t * 7).toInt())).toInt() else 18 + (14 * rnd((t * 3).toInt())).toInt()
+        return Frame(layers, u, k, punch, flash, split, dark, faceZoom, if (Fx.SPARKLE in fx) moment * I else 0f, shx, shy,
+            if (Fx.AURA in fx) moment * I else 0f, glitch, Fx.HUD in fx, tm.fps, ping, tm.frozenFor)
     }
 }

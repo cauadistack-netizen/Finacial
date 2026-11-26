@@ -22,7 +22,7 @@ object Mp4Writer {
     /** [draw] recebe (canvas, índice do quadro, tempo em segundos). [progress] 0..1. */
     fun export(
         cr: ContentResolver, cacheDir: File, width: Int, height: Int, fps: Int, frames: Int,
-        progress: (Float) -> Unit, draw: (Canvas, Int, Float) -> Unit,
+        progress: (Float) -> Unit, audio: Music.AacTrack? = null, draw: (Canvas, Int, Float) -> Unit,
     ): Uri? {
         val w = width / 16 * 16; val h = height / 16 * 16
         val tmp = File(cacheDir, "studio_${System.nanoTime()}.mp4")
@@ -38,6 +38,7 @@ object Mp4Writer {
         codec.start()
         val muxer = MediaMuxer(tmp.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         var track = -1
+        var aTrack = -1
         val info = MediaCodec.BufferInfo()
         fun drain(end: Boolean) {
             if (end) codec.signalEndOfInputStream()
@@ -45,7 +46,11 @@ object Mp4Writer {
                 val idx = codec.dequeueOutputBuffer(info, if (end) 10_000 else 0)
                 when {
                     idx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!end) return
-                    idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> { track = muxer.addTrack(codec.outputFormat); muxer.start() }
+                    idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        track = muxer.addTrack(codec.outputFormat)
+                        if (audio != null) aTrack = muxer.addTrack(audio.format)
+                        muxer.start()
+                    }
                     idx >= 0 -> {
                         val buf = codec.getOutputBuffer(idx)!!
                         if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info.size = 0
@@ -67,6 +72,11 @@ object Mp4Writer {
                 progress((i + 1f) / frames)
             }
             drain(true)
+            // música (opcional): só até o fim do vídeo
+            if (aTrack >= 0 && audio != null) {
+                val endUs = frames * 1_000_000L / fps
+                for ((b, inf) in audio.samples) { if (inf.presentationTimeUs > endUs) break; b.position(0); muxer.writeSampleData(aTrack, b, inf) }
+            }
         } finally {
             try { codec.stop() } catch (_: Exception) {}
             codec.release(); surface.release()

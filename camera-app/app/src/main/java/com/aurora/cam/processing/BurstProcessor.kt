@@ -98,6 +98,8 @@ class BurstProcessor(
             }
             val portrait = job.portrait?.takeIf { faceMesh != null }
             val post: ((android.graphics.Bitmap) -> Unit)? = if (beauty == null && portrait == null) null else { bmp ->
+                // a IA do rosto não é thread-safe: duas fotos revelando juntas usam uma de cada vez
+                synchronized(faceMesh!!) {
                 if (beauty != null) {
                     progress("Beleza…")
                     val face = faceMesh!!.detect(bmp, rotDeg)
@@ -106,6 +108,7 @@ class BurstProcessor(
                 if (portrait != null) {
                     progress("Retrato…")
                     faceMesh!!.person(bmp, rotDeg)?.let { com.aurora.cam.beauty.PortraitEngine.apply(bmp, it, portrait, job.portraitDepth) }
+                }
                 }
             }
             tmpJpg.outputStream().buffered().use { Finisher.finish(merged, job.finish, it, job.jpegQuality, post) }

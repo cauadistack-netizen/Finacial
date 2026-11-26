@@ -33,7 +33,10 @@ class StudioRenderer {
     var lookStrength = 0.7f
     val stickers = ArrayList<Placed>()
     var selected: Placed? = null
-    var party = PartyFx.Style.DIVA
+    var lag = PartyFx.Lag.GAME
+    val effects = PartyFx.DEFAULT_FX.toMutableSet()
+    /** Música opcional (null = travadas no tempo delas, sem batida). */
+    var music: MusicSync? = null
     var bpm = 128f
     var partyIntensity = 1f
     var partyOn = true
@@ -47,15 +50,15 @@ class StudioRenderer {
 
     /** Duração sugerida do MP4 exportado. */
     fun exportSeconds(): Float = if (isVideo) {
-        if (partyOn) (60f / bpm) * 32f else video!!.duration
-    } else if (partyPhoto) (60f / bpm) * 32f else period * 2f
+        if (partyOn) music?.let { (60f / it.bpm) * 32f } ?: 12f else video!!.duration
+    } else if (partyPhoto) music?.let { (60f / it.bpm) * 32f } ?: 12f else period * 2f
 
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
     /** Desenha o quadro do tempo [t] num retângulo 0..w, 0..h. */
     fun draw(cv: Canvas, w: Float, h: Float, t: Float, showSelection: Boolean = false) {
-        val pf = if (partyActive) PartyFx.frame(party, t, bpm, partyIntensity) else null
-        aura = pf?.sparkle ?: 0f
+        val pf = if (partyActive) PartyFx.frame(lag, effects, t, music, partyIntensity) else null
+        aura = if (isVideo) 0f else pf?.aura ?: 0f
         val base = Looks.scaled(look, lookStrength)
         val lk = if (pf != null && pf.split > 0f) Look(base.name, base.matrix, base.grain, base.glow, base.glowTint, base.vignette, base.leak, base.date, base.vhs,
             base.rgbSplit + pf.split, base.border) else base
@@ -81,6 +84,8 @@ class StudioRenderer {
             }
             if (pf != null && pf.sparkle > 0.02f) drawSparkles(c, fcx, fcy, w, t, pf.sparkle)
         }
+        if (pf != null && pf.glitch > 0.02f) drawGlitch(cv, w, h, t, pf.glitch)
+        if (pf != null && pf.hud) drawHud(cv, w, h, t, pf)
         if (pf != null) {
             if (pf.flash > 0f) cv.drawRect(0f, 0f, w, h, Paint().apply { color = Color.argb((255 * pf.flash).toInt().coerceIn(0, 255), 255, 255, 255) })
             if (pf.dark > 0f) cv.drawRect(0f, 0f, w, h, Paint().apply { color = Color.argb((255 * pf.dark).toInt().coerceIn(0, 255), 0, 0, 0) })
@@ -118,7 +123,7 @@ class StudioRenderer {
         val sc = scene ?: return
         // na festa a câmera dá uma volta por compasso (4 batidas) e mais ampla: o vai-e-volta aparece
         val party = partyActive
-        val u = if (party) ((t / (4f * 60f / bpm)) % 1f) else (t / period) % 1f
+        val u = if (party) ((t / (music?.let { 4f * 60f / it.bpm } ?: (period * 0.6f))) % 1f) else (t / period) % 1f
         val amt = if (party) amount * 1.5f else amount
         val cam = sc.cam(motion, u, amt)
         sc.drawBg(c, w, h, cam, amt)
@@ -183,6 +188,60 @@ class StudioRenderer {
         c.translate(px, py); c.rotate(s.rot); c.scale(size, size)
         try { s.sticker.draw(c, t + s.phase * 3f) } catch (_: Exception) {}
         c.restoreToCount(save)
+    }
+
+    // ------------------------------------------------------------------ travada de jogo
+
+    /**
+     * Glitch de jogo: faixas horizontais do próprio quadro deslocadas (como vídeo corrompido)
+     * e blocos de "pixel corrompido".
+     */
+    private fun drawGlitch(cv: Canvas, w: Float, h: Float, t: Float, a: Float) {
+        val key = (t * 12).toInt()
+        val rnd = kotlin.random.Random(key)
+        // faixas: desenha a própria cena de novo deslocada, recortada em faixas finas
+        val n = 3 + (5 * a).toInt()
+        for (i in 0 until n) {
+            val y = rnd.nextFloat() * h; val hh = h * (0.01f + 0.05f * rnd.nextFloat())
+            val dx = (rnd.nextFloat() - 0.5f) * w * 0.12f * a
+            cv.save(); cv.clipRect(0f, y, w, y + hh); cv.translate(dx, 0f)
+            val p = Paint().apply { color = if (i % 2 == 0) Color.argb(70, 255, 0, 150) else Color.argb(70, 0, 230, 255); blendMode = android.graphics.BlendMode.SCREEN }
+            cv.drawRect(-dx, y, w - dx, y + hh, p)
+            cv.restore()
+        }
+        // blocos de "pixel corrompido" com cores do próprio quadro (tons neutros + neon)
+        val nb = (6 + 14 * a).toInt()
+        for (i in 0 until nb) {
+            val bw = w * (0.03f + 0.1f * rnd.nextFloat()); val bh = bw * (0.3f + 0.7f * rnd.nextFloat())
+            val x = rnd.nextFloat() * (w - bw); val y = rnd.nextFloat() * (h - bh)
+            val c = when (rnd.nextInt(5)) { 0 -> Color.rgb(255, 0, 140); 1 -> Color.rgb(0, 230, 255); 2 -> Color.rgb(140, 255, 0); 3 -> Color.BLACK; else -> Color.WHITE }
+            cv.drawRect(x, y, x + bw, y + bh, Paint().apply { color = c; alpha = (110 + 120 * rnd.nextFloat() * a).toInt().coerceIn(0, 255); blendMode = android.graphics.BlendMode.DIFFERENCE })
+        }
+        // linhas de varredura
+        if (a > 0.5f) {
+            val lp = Paint().apply { color = Color.argb((40 * a).toInt(), 0, 0, 0) }
+            var y = 0f; val step = max(3f, h / 240f)
+            while (y < h) { cv.drawRect(0f, y, w, y + step * 0.5f, lp); y += step }
+        }
+    }
+
+    /** HUD de jogo: FPS e ping no canto, ficam vermelhos e disparam quando trava; "carregando" se congelar. */
+    private fun drawHud(cv: Canvas, w: Float, h: Float, t: Float, f: PartyFx.Frame) {
+        val bad = f.fps < 30
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = w * 0.038f; typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
+            color = if (bad) Color.rgb(255, 60, 60) else Color.rgb(120, 255, 120); setShadowLayer(w * 0.006f, 0f, 0f, Color.BLACK)
+        }
+        cv.drawText("FPS %2d".format(f.fps), w * 0.05f, h * 0.07f, tp)
+        tp.color = if (f.ping > 200) Color.rgb(255, 60, 60) else Color.rgb(255, 230, 120)
+        cv.drawText("PING %dms".format(f.ping), w * 0.05f, h * 0.07f + w * 0.05f, tp)
+        if (f.frozenFor > 0.15f) {
+            // "carregando…": anel girando no meio
+            val r = w * 0.06f; val cx = w / 2; val cy = h / 2
+            val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = r * 0.22f; strokeCap = Paint.Cap.ROUND; color = Color.WHITE }
+            cv.drawCircle(cx, cy, r * 1.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(110, 0, 0, 0) })
+            cv.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), (t * 400f) % 360f, 270f, false, ring)
+        }
     }
 
     /** Explosão de brilhos em volta do rosto (momento "pose" da Diva). */

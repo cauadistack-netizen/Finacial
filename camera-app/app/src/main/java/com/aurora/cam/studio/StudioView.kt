@@ -12,7 +12,11 @@ import kotlin.math.min
 
 /** Prévia animada do Studio + toque: arrastar, pinçar (tamanho) e girar adesivos. */
 class StudioView(ctx: Context, val r: StudioRenderer) : View(ctx) {
-    private val t0 = SystemClock.uptimeMillis()
+    private var t0 = SystemClock.uptimeMillis()
+    /** Se > 0, a prévia recomeça do zero a cada [loopSeconds] (junto com a música). */
+    var loopSeconds = 0f
+    var onLoop: (() -> Unit)? = null
+    fun restart() { t0 = SystemClock.uptimeMillis() }
     var playing = true
     var onSelect: ((Placed?) -> Unit)? = null
     private var cx0 = 0f; private var cy0 = 0f; private var cw = 1f; private var ch = 1f
@@ -23,7 +27,8 @@ class StudioView(ctx: Context, val r: StudioRenderer) : View(ctx) {
         val a = r.aspect
         cw = min(width.toFloat(), height * a); ch = cw / a
         cx0 = (width - cw) / 2; cy0 = (height - ch) / 2
-        val t = (SystemClock.uptimeMillis() - t0) / 1000f
+        var t = (SystemClock.uptimeMillis() - t0) / 1000f
+        if (loopSeconds > 0f && t >= loopSeconds) { restart(); t = 0f; onLoop?.invoke() }
         canvas.save(); canvas.translate(cx0, cy0); canvas.clipRect(0f, 0f, cw, ch)
         r.draw(canvas, cw, ch, t, showSelection = true)
         canvas.restore()

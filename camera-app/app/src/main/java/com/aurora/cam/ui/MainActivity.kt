@@ -125,7 +125,9 @@ class MainActivity : Activity(), SensorEventListener {
     private var deviceDeg = 0
     private var timerSec = 0
     private var capturing = false
-    private var processing = false
+    /** Fotos ainda sendo reveladas em segundo plano (dá para tirar a próxima enquanto isso). */
+    private var pendingJobs = 0
+    private val processing get() = pendingJobs > 0
     private var lastUri: Uri? = null
     private val sound = MediaActionSound()
     private val main = Handler(Looper.getMainLooper())
@@ -359,7 +361,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun onShutter() {
         val c = controller ?: return
         if (mode == Mode.VIDEO) { toggleRecording(); return }
-        if (capturing || processing) return
+        if (capturing || pendingJobs >= 2) return   // até 2 revelando ao mesmo tempo (memória)
         if (timerSec > 0) {
             capturing = true
             shutter.isEnabled = false
@@ -429,8 +431,8 @@ class MainActivity : Activity(), SensorEventListener {
             val g = gyroFast
             val dt = SystemClock.uptimeMillis() - t0
             if (g < 0.0006f) break                         // já está firme
-            if (dt > 350 && g <= minSeen * 1.15f) break     // momento mais calmo até agora
-            if (dt > 1200) break
+            if (dt > 150 && g <= minSeen * 1.15f) break     // momento mais calmo até agora
+            if (dt > 450) break                              // nunca segura o disparo por muito tempo
             minSeen = min(minSeen, g)
             delay(15)
         }
@@ -456,7 +458,7 @@ class MainActivity : Activity(), SensorEventListener {
         )
 
         capturing = true
-        processing = true
+        pendingJobs++
         shutter.isEnabled = false
         if (settings.shutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
         flashScreen()
@@ -476,8 +478,8 @@ class MainActivity : Activity(), SensorEventListener {
                 null
             }
             withContext(Dispatchers.Main) {
-                processing = false
-                shutter.isEnabled = !capturing
+                pendingJobs--
+                shutter.isEnabled = !capturing && pendingJobs < 2
                 if (uri != null) { statusText.visibility = View.GONE; onSaved(uri) }
                 else status("Falha ao processar", 2500)
                 if (live != null) {
@@ -496,8 +498,9 @@ class MainActivity : Activity(), SensorEventListener {
                 status("Falha na captura: ${e.message}", 2500)
             }
             capturing = false
-            if (processing) status("Processando…", 0)
-            if (!work.isActive) shutter.isEnabled = true
+            // a rajada acabou: libera o botão já (a revelação continua em segundo plano)
+            if (processing) status("Salvando em segundo plano…", 1200)
+            shutter.isEnabled = pendingJobs < 2
         }
     }
 

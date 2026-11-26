@@ -90,7 +90,7 @@ class StudioRenderTest {
         val photo = BitmapFactory.decodeFile(File(dir, "$base.in.png").absolutePath).copy(Bitmap.Config.ARGB_8888, false)
         val sc = Scene3D(photo) { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] }
         val r = StudioRenderer().apply {
-            scene = sc; motion = Scene3D.Motion.ORBIT; amount = 1.2f; partyPhoto = true; party = PartyFx.Style.DIVA; bpm = 128f
+            scene = sc; motion = Scene3D.Motion.ORBIT; amount = 1.2f; partyPhoto = true; lag = PartyFx.Lag.DIVA; music = MusicSync(128f); effects.addAll(listOf(PartyFx.Fx.AURA, PartyFx.Fx.SPARKLE, PartyFx.Fx.FACE_ZOOM, PartyFx.Fx.FLASH))
             look = Looks.ALL.first { it.name == "Rosé" }
         }
         fun st(name: String) = Stickers.ALL.first { it.name == name }
@@ -107,13 +107,37 @@ class StudioRenderTest {
         println("diva: $n quadros")
     }
 
-    /** Remapeamento de tempo da festa: sem saltos absurdos e avançando no geral. */
     @Test
-    fun partyTimeline() {
-        for (st in PartyFx.Style.entries) {
-            val s = (0 until 240).map { PartyFx.frame(st, it / 30f, 128f, 1f).layers.last().src }
-            println("${st.label}: " + s.filterIndexed { i, _ -> i % 10 == 0 }.joinToString(" ") { "%.2f".format(it) })
-            assertTrue(st.label, s.last() > 2f)
+    fun lagFrames() {
+        val dir = File(System.getProperty("aurora.beauty") ?: "")
+        assumeTrue(dir.isDirectory)
+        val base = "b76ced5d"
+        val bb = ByteBuffer.wrap(File(dir, "$base.person.bin").readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        val mw = bb.int; val mh = bb.int
+        val m = FloatArray(mw * mh) { bb.float }
+        val photo = BitmapFactory.decodeFile(File(dir, "$base.in.png").absolutePath).copy(Bitmap.Config.ARGB_8888, false)
+        val sc = Scene3D(photo) { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] }
+        val r = StudioRenderer().apply { scene = sc; motion = Scene3D.Motion.SWING; amount = 1.2f; partyPhoto = true; lag = PartyFx.Lag.GAME
+            effects.add(PartyFx.Fx.HUD) }
+        val out = File(dir, "lag"); out.deleteRecursively(); out.mkdirs()
+        val W = 270; val H = (W / r.aspect).toInt()
+        for (i in 0 until 120) {
+            val b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+            r.draw(Canvas(b), W.toFloat(), H.toFloat(), i / 20f)
+            File(out, "f%03d.png".format(i)).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    /** Travadas: com e sem música o tempo avança no geral (sem saltos absurdos) e o lag aparece. */
+    @Test
+    fun lagTimeline() {
+        for (lag in PartyFx.Lag.entries) for (m in listOf(null, MusicSync(128f))) {
+            val fr = (0 until 600).map { PartyFx.frame(lag, PartyFx.Fx.entries.toSet(), it / 30f, m, 1f) }
+            val s = fr.map { it.layers.last().src }
+            val lagging = fr.count { it.glitch > 0.3f }
+            println("${lag.label} ${if (m == null) "livre" else "128bpm"}: fim=%.1fs travado=%d%%".format(s.last(), lagging * 100 / fr.size))
+            assertTrue(lag.label, s.last() > 4f)
+            assertTrue(lag.label, s.all { it > -3f && it < 40f })
         }
     }
 }

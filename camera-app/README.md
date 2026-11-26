@@ -109,12 +109,21 @@ descarte mais rigoroso dos quadros tremidos.
   Noir, Sépia, Lomo, Polaroid, Rosé, Glitter — com grão, brilho difuso (GPU, Android 12+), luz vazando, vinheta, RGB.
 - **Festa (vídeo)**: edição no ritmo (BPM 80–170): Vai e volta (stutter), Rebobina DJ, Velocity, Eco neon, Strobo, Mix festa;
   zoom de impacto, flash e RGB nas batidas. Sai sem som, para pôr a música no Instagram/TikTok já no ritmo.
+- **Travadas tipo jogo** (escolha uma): Lag de jogo, Stutter, FPS caindo, Congela, Rebobina, Ping-pong, Diva, Mix — e
+  **efeitos** independentes (ligue quantos quiser): Glitch de jogo, HUD (FPS/ping + "carregando"), Zoom no impacto, Flash,
+  RGB, Tremida, Rastro neon, Strobo, Zoom no rosto, Aura, Brilhos. **Música opcional**: sem música as travadas são
+  irregulares como um lag de verdade; com música caem nas batidas. BPM por arquivo do celular (detecção automática; a música
+  entra no MP4), por "Ouvir" (microfone — ex.: Spotify tocando) ou "Toque no ritmo". O Spotify não libera o áudio para
+  outros apps, então músicas de lá servem só para pegar o BPM. `MusicTest`: BPM ±0,7, fase ≤ 23 ms.
 - **Exporta MP4 H.264** (até 1080×1920, 30 qps) salvo em DCIM/AuroraCam e abre "Postar em…" (Instagram, TikTok, WhatsApp…).
 
 **Estabilização de vídeo por giroscópio** (tipo iPhone/Samsung): compensa os 3 giros da mão (inclusive rolagem) e a
 "gelatina" do sensor; opções *Super estável* e *Horizonte travado*. Os eixos/sinais do giroscópio em relação à imagem são
 **auto-calibrados** comparando o giro com o movimento medido na imagem (inteira e metades) — fica salvo por câmera.
 Teste `GyroStabTest` (3 "aparelhos" simulados com eixos trocados): calibração exata, tremor ÷10, giro ÷4–6.
+
+**Foto mais rápida**: sem esperas fixas antes da rajada (estabilizar ≤ 0,45 s, foco só se não estiver focado, exposição sem
+espera fixa de 700 ms) e o botão volta logo após a rajada — a revelação continua em segundo plano (até 2 fotos ao mesmo tempo).
 
 **Correção de travamento**: a câmera/GPU agora fecham fora da thread principal (antes o fechamento esperava a GPU, que
 esperava a tela: ao voltar para o app o preview ficava preso); reabrir espera o fechamento anterior.

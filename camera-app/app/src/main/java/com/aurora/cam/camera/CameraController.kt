@@ -805,10 +805,13 @@ class CameraController(
         if (mode == Mode.PRO && pro.focusDiopters != null) return
         if (info.minFocusDist <= 0f) return   // foco fixo
         val s = session ?: return
+        // já em foco (foco contínuo): não precisa travar de novo
+        val cur = lastResult?.get(CaptureResult.CONTROL_AF_STATE)
+        if (cur == CameraMetadata.CONTROL_AF_STATE_PASSIVE_FOCUSED || cur == CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED) return
         val b = previewRequest() ?: return
         b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
         try { s.capture(b.build(), repeatingCallback, handler) } catch (_: Exception) { return }
-        awaitResult(1200) {
+        awaitResult(600) {
             val st = it.get(CaptureResult.CONTROL_AF_STATE)
             st == CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED ||
                 st == CameraMetadata.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED ||
@@ -822,16 +825,18 @@ class CameraController(
         b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
         try { s.setRepeatingRequest(b.build(), repeatingCallback, handler) } catch (_: Exception) { return }
         if (evSteps != userEvSteps) {
-            awaitResult(700) { false } // deixa o AE convergir com a compensação
+            // deixa o AE reagir à compensação (2 quadros), sem espera fixa
+            var n = 0
+            awaitResult(250) { ++n >= 2 }
         }
-        awaitResult(800) {
+        awaitResult(400) {
             val st = it.get(CaptureResult.CONTROL_AE_STATE)
             st == CameraMetadata.CONTROL_AE_STATE_CONVERGED || st == CameraMetadata.CONTROL_AE_STATE_FLASH_REQUIRED
         }
         if (info.hasAeLock) {
             b.set(CaptureRequest.CONTROL_AE_LOCK, true)
             try { s.setRepeatingRequest(b.build(), repeatingCallback, handler) } catch (_: Exception) { return }
-            awaitResult(600) { it.get(CaptureResult.CONTROL_AE_STATE) == CameraMetadata.CONTROL_AE_STATE_LOCKED }
+            awaitResult(300) { it.get(CaptureResult.CONTROL_AE_STATE) == CameraMetadata.CONTROL_AE_STATE_LOCKED }
         }
     }
 
