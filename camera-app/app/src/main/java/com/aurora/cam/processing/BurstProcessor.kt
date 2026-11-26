@@ -33,6 +33,8 @@ data class BurstJob(
     val minSharpness: Float = 0f,
     /** Beleza/maquiagem (null = desligada). */
     val beauty: com.aurora.cam.beauty.BeautyOptions? = null,
+    /** Modo Retrato: força do desfoque do fundo (null = desligado). */
+    val portrait: Float? = null,
 )
 
 /**
@@ -91,10 +93,17 @@ class BurstProcessor(
                 ExifInterface.ORIENTATION_ROTATE_270 -> 270
                 else -> 0
             }
-            val post: ((android.graphics.Bitmap) -> Unit)? = if (beauty == null) null else { bmp ->
-                progress("Beleza…")
-                val face = faceMesh!!.detect(bmp, rotDeg)
-                if (face != null) com.aurora.cam.beauty.BeautyEngine.apply(bmp, face, faceMesh.tris, beauty, faceMesh.faceSkin(bmp, rotDeg))
+            val portrait = job.portrait?.takeIf { faceMesh != null }
+            val post: ((android.graphics.Bitmap) -> Unit)? = if (beauty == null && portrait == null) null else { bmp ->
+                if (beauty != null) {
+                    progress("Beleza…")
+                    val face = faceMesh!!.detect(bmp, rotDeg)
+                    if (face != null) com.aurora.cam.beauty.BeautyEngine.apply(bmp, face, faceMesh.tris, beauty, faceMesh.faceSkin(bmp, rotDeg))
+                }
+                if (portrait != null) {
+                    progress("Retrato…")
+                    faceMesh!!.person(bmp, rotDeg)?.let { com.aurora.cam.beauty.PortraitEngine.apply(bmp, it, portrait) }
+                }
             }
             tmpJpg.outputStream().buffered().use { Finisher.finish(merged, job.finish, it, job.jpegQuality, post) }
             ExifInterface(tmpJpg.absolutePath).apply { writeExifTags(this, meta, merged.frames); saveAttributes() }

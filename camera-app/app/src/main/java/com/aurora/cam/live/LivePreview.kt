@@ -87,6 +87,17 @@ class LivePreview(
      * null = procurar na imagem toda, tentando a posição do celular e depois as outras.
      */
     @Volatile private var cropT: FloatArray? = null
+    /** Modo Retrato: força do desfoque do fundo (0 = desligado). */
+    @Volatile var portrait = 0f
+    private val pfW = 192
+    private val pfH = (192f * workH / workW).roundToInt()
+    private var texPF = 0; private var fboPF = 0
+    private var texPerson = 0
+    @Volatile private var personBusy = false
+    @Volatile private var pendingPerson: FloatArray? = null
+    @Volatile private var pendingPersonW = 1
+    private var personOn = false
+    private var frameNo = 0
     /** Orientação do celular (0, 90, 180, 270), vinda da Activity. */
     @Volatile var deviceDeg = 0
     private var searchIdx = 0
@@ -253,6 +264,8 @@ class LivePreview(
         GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
         texCrop = tex2d(cS, cS, GLES30.GL_RGBA8, GLES30.GL_RGBA, false); fboCrop = fbo(texCrop)
         texSeg = tex2d(1, 1, GLES30.GL_R8, GLES30.GL_RED, false)
+        texPerson = tex2d(1, 1, GLES30.GL_R8, GLES30.GL_RED, false)
+        texPF = tex2d(pfW, pfH, GLES30.GL_RGBA8, GLES30.GL_RGBA, false); fboPF = fbo(texPF)
 
         val b = IntArray(2); GLES30.glGenBuffers(2, b, 0); vbo = b[0]; ibo = b[1]
         val idx = tris.filter { it < LiveFaceModel.NV }
@@ -359,6 +372,33 @@ class LivePreview(
             inflight = t; inflightN = n
         }
 
+        // 2c) Retrato: imagem pequena da cena inteira para a IA separar pessoa x fundo (a cada 4 quadros)
+        frameNo++
+        if (portrait > 0f && !personBusy && frameNo % 4 == 0 && segmenter != null) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fboPF)
+            GLES30.glViewport(0, 0, pfW, pfH)
+            GLES30.glUseProgram(pCopy); bindOes(pCopy, 0); drawQuad()
+            val bb = ByteBuffer.allocateDirect(pfW * pfH * 4).order(ByteOrder.nativeOrder())
+            GLES30.glReadPixels(0, 0, pfW, pfH, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bb)
+            val px = IntArray(pfW * pfH)
+            for (yy in 0 until pfH) for (xx in 0 until pfW) {
+                val i = ((pfH - 1 - yy) * pfW + xx) * 4
+                px[yy * pfW + xx] = (0xFF shl 24) or ((bb.get(i).toInt() and 255) shl 16) or ((bb.get(i + 1).toInt() and 255) shl 8) or (bb.get(i + 2).toInt() and 255)
+            }
+            personBusy = true
+            ai.post { segmentPerson(px) }
+        }
+        pendingPerson?.let { m ->
+            pendingPerson = null
+            val w = pendingPersonW; val h = m.size / max(1, w)
+            val bb = ByteBuffer.allocateDirect(m.size).order(ByteOrder.nativeOrder())
+            for (v in m) bb.put((((v - 0.5f) * 1.6f + 0.5f).coerceIn(0f, 1f) * 255f).toInt().toByte())
+            bb.position(0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texPerson)
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, w, h, 0, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, bb)
+            personOn = true
+        }
+
         // 3) novos dados da IA -> máscaras da malha
         pending?.let { res ->
             pending = null
@@ -422,6 +462,10 @@ class LivePreview(
         bindTex(p, "uHalf", texHalf, 1); bindTex(p, "uBil", texBilB, 2)
         bindTex(p, "uM0", texM[0], 3); bindTex(p, "uM1", texM[1], 4); bindTex(p, "uM2", texM[2], 5)
         bindTex(p, "uSeg", texSeg, 6)
+        bindTex(p, "uPerson", texPerson, 7)
+        val pr = if (portrait > 0f && personOn) portrait else 0f
+        GLES30.glUniform1f(u(p, "uPortrait"), pr)
+        GLES30.glUniform1f(u(p, "uBlurLod"), max(1f, log2(max(2f, workW * 0.5f * 0.03f * (0.4f + pr)))))
         val halfFw = max(fw / 2f, 4f)
         GLES30.glUniform1f(u(p, "uLodMean"), max(0f, log2(halfFw * 0.024f)))
         GLES30.glUniform1f(u(p, "uLodWide"), max(0f, log2(halfFw * 0.06f)))
@@ -464,6 +508,21 @@ class LivePreview(
 
     @Volatile private var pendingScale = 1f
     @Volatile private var pendingSegW = 1
+
+    private fun segmentPerson(px: IntArray) {
+        try {
+            val sg = segmenter ?: return
+            val bmp = Bitmap.createBitmap(px, pfW, pfH, Bitmap.Config.ARGB_8888)
+            val masks = sg.segment(BitmapImageBuilder(bmp).build()).confidenceMasks().orElse(null)
+            bmp.recycle()
+            if (masks != null && masks.isNotEmpty()) {
+                val b = ByteBufferExtractor.extract(masks[0]).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                val bg = FloatArray(b.remaining()).also { b.get(it) }
+                pendingPersonW = masks[0].width
+                pendingPerson = FloatArray(bg.size) { 1f - bg[it] }
+            }
+        } catch (e: Throwable) { Log.w(TAG, "retrato", e) } finally { personBusy = false }
+    }
 
     /** [t]: recorte analisado [cx, cy, lado, ângulo] em pixels do preview; a imagem é [n]×[n]. */
     private fun analyze(px: IntArray, n0: Int, t: FloatArray, ts: Long, o: BeautyOptions) {
@@ -671,8 +730,20 @@ uniform vec3 uBlushOpt;
 uniform vec4 uHl;
 uniform vec4 uShadow;
 uniform float uLidL;
+uniform sampler2D uPerson;
+uniform float uPortrait;
+uniform float uBlurLod;
 in vec2 vUv;
 out vec4 o;
+
+// Retrato: fundo desfocado (mipmaps da imagem em meia resolução), pessoa nítida
+vec3 portraitMix(vec3 col) {
+    if (uPortrait <= 0.0) return col;
+    float pm = texture(uPerson, vec2(vUv.x, 1.0 - vUv.y)).r;
+    vec3 bg = textureLod(uHalf, vUv, uBlurLod).rgb * 0.5
+            + textureLod(uHalf, vUv, uBlurLod + 0.7).rgb * 0.5;
+    return mix(bg, col, pm);
+}
 
 vec3 toLin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
 vec3 toSrgb(vec3 v) { v = clamp(v, 0.0, 1.0); return mix(v * 12.92, 1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), v)); }
@@ -699,7 +770,7 @@ vec3 cam(vec2 uv) { return texture(uOes, (uTex * vec4(uv, 0.0, 1.0)).xy).rgb; }
 
 void main() {
     vec3 c = cam(vUv);
-    if (uFace < 0.01) { o = vec4(c, 1.0); return; }
+    if (uFace < 0.01) { o = vec4(portraitMix(c), 1.0); return; }
     float mL = uSkinStats.x; float sL = uSkinStats.y; float muA = uSkinStats.z; float muB = uSkinStats.w;
     vec4 m0 = textureLod(uM0, vUv, uLodMask);
     vec4 m1 = textureLod(uM1, vUv, uLodMask);
@@ -821,7 +892,7 @@ void main() {
         oA += k * (uHl.y - oA) * 0.2;
     }
 
-    o = vec4(rgb(vec3(oL, oA, oB)), 1.0);
+    o = vec4(portraitMix(rgb(vec3(oL, oA, oB))), 1.0);
 }
 """
     }

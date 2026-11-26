@@ -155,6 +155,28 @@ class FaceMesh(private val ctx: Context) {
         null
     }
 
+    /** IA: probabilidade de "pessoa" (tudo que não é fundo: cabelo, rosto, corpo, roupa) por pixel. */
+    fun person(bmp: Bitmap, rotationDeg: Int): ((Float, Float) -> Float)? = try {
+        val s = 512f / max(bmp.width, bmp.height)
+        val m = Matrix().apply { postScale(s, s); postRotate(rotationDeg.toFloat()) }
+        val small = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        val res = seg().segment(BitmapImageBuilder(small).build())
+        small.recycle()
+        val masks = res.confidenceMasks().orElse(null)
+        if (masks == null || masks.isEmpty()) null else {
+            val mw = masks[0].width; val mh = masks[0].height
+            val b = com.google.mediapipe.framework.image.ByteBufferExtractor.extract(masks[0]).order(ByteOrder.nativeOrder()).asFloatBuffer()
+            val bg = FloatArray(b.remaining()).also { b.get(it) }
+            val rot = ((rotationDeg % 360) + 360) % 360
+            val fn: (Float, Float) -> Float = { x, y ->
+                val (u, v) = when (rot) { 90 -> (1f - y) to x; 180 -> (1f - x) to (1f - y); 270 -> y to (1f - x); else -> x to y }
+                val ix = (u * mw).toInt().coerceIn(0, mw - 1); val iy = (v * mh).toInt().coerceIn(0, mh - 1)
+                1f - bg[iy * mw + ix]
+            }
+            fn
+        }
+    } catch (e: Throwable) { Log.e("AuroraBeauty", "pessoa", e); null }
+
     fun close() {
         try { landmarker?.close() } catch (_: Exception) {}; landmarker = null
         try { segmenter?.close() } catch (_: Exception) {}; segmenter = null

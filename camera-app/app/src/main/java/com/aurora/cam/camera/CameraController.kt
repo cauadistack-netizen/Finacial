@@ -259,8 +259,9 @@ class CameraController(
         }
 
         val beautyNow = settings.beauty
-        if ((newMode == Mode.PHOTO || newMode == Mode.NIGHT) && beautyNow.enabled && settings.beautyLive) {
+        if (newMode.burst && settings.beautyLive && (beautyNow.enabled || newMode == Mode.PORTRAIT)) {
             val lp = com.aurora.cam.live.LivePreview(ctx, texture, previewSize.width, previewSize.height, beautyNow)
+            if (newMode == Mode.PORTRAIT) lp.portrait = settings.portraitBlur / 100f
             lp.onError = { msg -> onError?.invoke("Beleza ao vivo: $msg") }
             val input = try { withTimeoutOrNull(4000) { lp.start().await() } } catch (e: Exception) { Log.e(TAG, "live", e); null }
             if (input != null) { livePreview = lp; previewSurface = input } else lp.release()
@@ -272,7 +273,7 @@ class CameraController(
         val prev = previewSurface!!
 
         when (newMode) {
-            Mode.PHOTO, Mode.NIGHT -> {
+            Mode.PHOTO, Mode.NIGHT, Mode.PORTRAIT -> {
                 burstSupported = false
                 val wantLive = newMode == Mode.PHOTO && settings.livePhoto
                 // tenta Live em alta resolução, depois menor, depois sem Live (3 fluxos nem sempre cabem)
@@ -764,7 +765,7 @@ class CameraController(
             res?.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: plan.exposureNs,
             info.focalLengths.firstOrNull() ?: 0f,
             info.apertures.firstOrNull() ?: 0f,
-            if (mode == Mode.NIGHT) "Noite" else "HDR+",
+            when (mode) { Mode.NIGHT -> "Noite"; Mode.PORTRAIT -> "Retrato"; else -> "HDR+" },
         )
     }
 

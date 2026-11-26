@@ -3,7 +3,11 @@ package com.aurora.cam.camera
 import android.content.Context
 import kotlin.math.min
 
-enum class Mode(val label: String) { NIGHT("NOITE"), PHOTO("FOTO"), PRO("PRO"), VIDEO("VÍDEO") }
+enum class Mode(val label: String) {
+    NIGHT("NOITE"), PORTRAIT("RETRATO"), PHOTO("FOTO"), PRO("PRO"), VIDEO("VÍDEO");
+    /** Modos que usam o burst multi-frame (HDR+) e a beleza. */
+    val burst get() = this == PHOTO || this == NIGHT || this == PORTRAIT
+}
 
 enum class FlashMode(val label: String) { OFF("⚡ Off"), ON("⚡ On"), TORCH("🔦 Lanterna") }
 
@@ -161,6 +165,10 @@ class Settings(ctx: Context) {
     var beautyLive: Boolean
         get() = sp.getBoolean("beautyLive", true)
         set(v) = sp.edit().putBoolean("beautyLive", v).apply()
+    /** Força do desfoque do modo Retrato (0..100). */
+    var portraitBlur: Int
+        get() = sp.getInt("pblur", 60)
+        set(v) = sp.edit().putInt("pblur", v).apply()
     var lastCameraId: String?
         get() = sp.getString("camId", null)
         set(v) = sp.edit().putString("camId", v).apply()

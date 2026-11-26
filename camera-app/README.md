@@ -8,6 +8,7 @@ App de câmera nativo (Camera2 API) com **fotografia computacional própria**, n
 |---|---|
 | **FOTO (HDR+)** | Burst de 2–15 quadros subexpostos → alinhamento por tiles → fusão robusta anti-fantasma → tone mapping local (sombras sobem, céu não estoura) → nitidez com limiar → JPEG |
 | **NOITE** | 4–30 quadros longos com ISO baixo. Com o celular apoiado/tripé (giroscópio), usa até 1 s por quadro. Ganho automático + redução de ruído de cor mais forte |
+| **RETRATO** | Burst HDR+ como o FOTO + fundo desfocado como lente: IA separa pessoa x fundo, borda refinada pela imagem (cabelo/cachos), desfoque em disco em luz linear sem halo, luzes viram bokeh. Barra ◐ ajusta a "abertura" (f/16 a f/1,4). Ao vivo no preview. |
 | **PRO** | ISO, obturador (até o limite do sensor, ex. 30 s), foco manual com *focus peaking*, balanço de branco, EV, histograma, **RAW DNG**, resolução máxima (50 MP se o fabricante liberar) |
 | **VÍDEO** | 4K/1440p/1080p, 30/60 fps, HEVC ou H.264 com bitrate alto, estabilização eletrônica + OIS, áudio estéreo 48 kHz |
 

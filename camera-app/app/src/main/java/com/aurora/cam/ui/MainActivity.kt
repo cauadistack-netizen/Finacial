@@ -33,6 +33,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ImageButton
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -142,6 +143,7 @@ class MainActivity : Activity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_main)
+        applySystemInsets()
         settings = Settings(this)
         bindViews()
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
@@ -311,11 +313,12 @@ class MainActivity : Activity(), SensorEventListener {
         btnTimer.visibility = if (mode == Mode.VIDEO) View.INVISIBLE else View.VISIBLE
         updateShutterIcon()
         setupEvRow()
+        setupBlurRow()
         btnLive.visibility = if (mode == Mode.PHOTO) View.VISIBLE else View.INVISIBLE
         updateLiveButton()
         val note = when {
             mode == Mode.VIDEO -> c.videoLabel()
-            (mode == Mode.PHOTO || mode == Mode.NIGHT) && !c.burstSupported -> "Multi-frame indisponível: usando JPEG"
+            mode.burst && !c.burstSupported -> "Multi-frame indisponível: usando JPEG"
             mode == Mode.PRO && settings.saveRaw && !c.rawActive -> "RAW não liberado nesta câmera"
             else -> null
         }
@@ -439,6 +442,7 @@ class MainActivity : Activity(), SensorEventListener {
             plan.frames, fp, settings.ghostRobustness / 100f, settings.jpegQuality, metaD, settings.saveOriginal,
             minSharpness = if (settings.stabilizer && !stable) 0.62f else 0f,
             beauty = settings.beauty.takeIf { it.enabled },
+            portrait = if (mode == Mode.PORTRAIT) settings.portraitBlur / 100f else null,
         )
 
         capturing = true
@@ -451,7 +455,7 @@ class MainActivity : Activity(), SensorEventListener {
             status(if (secs > 1.0) "Segure firme… %.1fs".format(secs) else "Segure firme…", 0)
         }
 
-        val processor = BurstProcessor(contentResolver, cacheDir, if (settings.beauty.enabled) faceMesh else null)
+        val processor = BurstProcessor(contentResolver, cacheDir, if (settings.beauty.enabled || mode == Mode.PORTRAIT) faceMesh else null)
         val work = scope.launch(Dispatchers.Default) {
             val uri = try {
                 processor.run(frames, job) { msg -> main.post { if (!capturing) status(msg, 0) } }
@@ -898,13 +902,79 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun currentEvTenths() = when (mode) {
         Mode.NIGHT -> settings.nightEvTenths
-        Mode.PHOTO -> settings.photoEvTenths
+        Mode.PHOTO, Mode.PORTRAIT -> settings.photoEvTenths
         else -> 0
+    }
+
+    // ------------------------------------------------------------------ barras do sistema
+
+    /**
+     * No Android 15 o app desenha atrás da barra de status/navegação: empurra os controles
+     * para baixo da barra de notificação (e do recorte da câmera) e para cima da navegação.
+     */
+    private fun applySystemInsets() {
+        val root = findViewById<View>(R.id.root)
+        val top = findViewById<View>(R.id.topBar)
+        val pc = findViewById<View>(R.id.previewContainer)
+        val bottom = findViewById<View>(R.id.bottomArea)
+        val beautyP = findViewById<View>(R.id.beautyPanel)
+        val settingsC = findViewById<View>(R.id.settingsContent)
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val b = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
+                androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            (top.layoutParams as FrameLayout.LayoutParams).topMargin = b.top
+            top.setPadding(dp(8) + b.left, 0, dp(8) + b.right, 0)
+            (pc.layoutParams as FrameLayout.LayoutParams).topMargin = dp(64) + b.top
+            bottom.setPadding(b.left, 0, b.right, dp(18) + b.bottom)
+            (beautyP.layoutParams as FrameLayout.LayoutParams).bottomMargin = dp(150) + b.bottom
+            settingsC.setPadding(dp(20), dp(20) + b.top, dp(20), dp(20) + b.bottom)
+            top.requestLayout(); pc.requestLayout(); beautyP.requestLayout()
+            insets
+        }
+        androidx.core.view.ViewCompat.requestApplyInsets(root)
+    }
+
+    // ------------------------------------------------------------------ desfoque (RETRATO)
+
+    private var blurRow: LinearLayout? = null
+
+    private fun setupBlurRow() {
+        val visible = mode == Mode.PORTRAIT
+        if (blurRow == null) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = getDrawable(R.drawable.panel); setPadding(dp(12), 0, dp(12), 0)
+            }
+            val icon = TextView(this).apply { text = "◐"; textSize = 18f; setTextColor(Color.rgb(255, 213, 79)) }
+            val value = TextView(this).apply { textSize = 13f; setTextColor(Color.WHITE); gravity = Gravity.END; typeface = android.graphics.Typeface.MONOSPACE }
+            val sb = SeekBar(this).apply {
+                max = 100; progress = settings.portraitBlur
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar, p: Int, f: Boolean) {
+                        value.text = "f/" + "%.1f".format(16f - 14.6f * p / 100f)   // como abertura de lente
+                        if (f) { settings.portraitBlur = p; controller?.livePreview?.portrait = p / 100f }
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar) {}
+                    override fun onStopTrackingTouch(s: SeekBar) {}
+                })
+            }
+            value.text = "f/" + "%.1f".format(16f - 14.6f * settings.portraitBlur / 100f)
+            row.addView(icon)
+            row.addView(sb, LinearLayout.LayoutParams(0, dp(40), 1f))
+            row.addView(value, LinearLayout.LayoutParams(dp(64), ViewGroup.LayoutParams.WRAP_CONTENT))
+            val parent = evRow.parent as LinearLayout
+            parent.addView(row, parent.indexOfChild(evRow) + 1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply {
+                marginStart = dp(24); marginEnd = dp(24); bottomMargin = dp(4)
+            })
+            blurRow = row
+        }
+        blurRow?.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible && !settings.beautyLive) status("Ative \"Ver ao vivo\" no ✨ para ver o desfoque no preview", 2500)
     }
 
     private fun setupEvRow() {
         val c = controller ?: return
-        val visible = (mode == Mode.PHOTO || mode == Mode.NIGHT) && c.info.evRange.upper > c.info.evRange.lower
+        val visible = mode.burst && c.info.evRange.upper > c.info.evRange.lower
         evRow.visibility = if (visible) View.VISIBLE else View.GONE
         if (!visible) { c.userEvSteps = 0; return }
         // faixa -2..+2 EV em décimos
@@ -930,7 +1000,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun applyEv(tenths: Int, refresh: Boolean) {
         val c = controller ?: return
-        if (mode == Mode.NIGHT) settings.nightEvTenths = tenths else if (mode == Mode.PHOTO) settings.photoEvTenths = tenths
+        if (mode == Mode.NIGHT) settings.nightEvTenths = tenths else if (mode == Mode.PHOTO || mode == Mode.PORTRAIT) settings.photoEvTenths = tenths
         c.userEvSteps = (tenths / 10f / c.info.evStep).roundToInt()
         evValue.text = if (tenths == 0) "0 EV" else "%+.1f".format(tenths / 10f)
         if (refresh) c.refresh()
@@ -1248,7 +1318,7 @@ class MainActivity : Activity(), SensorEventListener {
             val wasOn = settings.beauty.enabled
             settings.beauty = nb; updateBeautyButton()
             controller?.livePreview?.options = nb      // preview ao vivo acompanha os sliders
-            if (wasOn != nb.enabled && settings.beautyLive && (mode == Mode.PHOTO || mode == Mode.NIGHT)) reconfigure()
+            if (wasOn != nb.enabled && settings.beautyLive && mode.burst) reconfigure()
         }
         fun title(t: String) = beautyContent.addView(TextView(this).apply {
             text = t.uppercase(); textSize = 11f; setTextColor(Color.rgb(255, 213, 79)); letterSpacing = 0.08f
@@ -1314,7 +1384,7 @@ class MainActivity : Activity(), SensorEventListener {
         val liveSw = Switch(this).apply {
             text = "Ver ao vivo no preview (IA + GPU)"
             textSize = 14f; setTextColor(Color.WHITE); isChecked = settings.beautyLive
-            setOnCheckedChangeListener { _, v -> settings.beautyLive = v; if (mode == Mode.PHOTO || mode == Mode.NIGHT) reconfigure() }
+            setOnCheckedChangeListener { _, v -> settings.beautyLive = v; if (mode.burst) reconfigure() }
         }
         beautyContent.addView(liveSw)
         beautyContent.addView(TextView(this).apply {
