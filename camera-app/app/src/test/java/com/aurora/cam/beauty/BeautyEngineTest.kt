@@ -33,25 +33,14 @@ class BeautyEngineTest {
             val y = FloatArray(n) { lmTxt[it * 3 + 1] * bmp.height }
             val z = FloatArray(n) { lmTxt[it * 3 + 2] * bmp.width }
             val (facing, up) = FaceMesh.computeNormals(x, y, z, tris)
-            run {
-                val probe = IntArray(4); bmp.getPixels(probe, 0, 2, bmp.width / 2, bmp.height / 2, 2, 2)
-                println("$base pixels centro: " + probe.joinToString { "%08X".format(it) })
-                val b0 = bmp.copy(Bitmap.Config.ARGB_8888, true)
-                BeautyEngine.apply(b0, BeautyEngine.Face(x, y, facing, up), tris,
-                    BeautyOptions(true, smooth = 0f, underEye = 0f, shine = 0f, softLight = 0f))
-                val q = IntArray(4); b0.getPixels(q, 0, 2, bmp.width / 2, bmp.height / 2, 2, 2)
-                println("$base identidade centro: " + q.joinToString { "%08X".format(it) })
-                val zero = BeautyOptions(true, smooth = 0f, underEye = 0f, shine = 0f, softLight = 0f)
-                val single = linkedMapOf(
-                    "smooth" to zero.copy(smooth = 0.5f), "underEye" to zero.copy(underEye = 0.5f),
-                    "softLight" to zero.copy(softLight = 0.5f), "shine" to zero.copy(shine = 0.5f),
-                    "lip" to zero.copy(lip = 0.5f), "blush" to zero.copy(blush = 0.5f), "highlight" to zero.copy(highlight = 0.5f),
-                )
-                if (base == "13aeeaa8") for ((nm, op) in single) {
-                    val b1 = bmp.copy(Bitmap.Config.ARGB_8888, true)
-                    BeautyEngine.apply(b1, BeautyEngine.Face(x, y, facing, up), tris, op)
-                    val all = IntArray(b1.width * b1.height); b1.getPixels(all, 0, b1.width, 0, 0, b1.width, b1.height)
-                    println("$nm: pixels pretos = ${all.count { (it and 0xFFFFFF) == 0 }}")
+            if (base == "b552abcb") {
+                // ida e volta da cópia de make
+                for (look in listOf("Coreano", "Marcante")) {
+                    val p = BeautyOptions.PRESETS[look]!!.copy(smooth = 0f, spots = 0f, underEye = 0f, shine = 0f, softLight = 0f, glow = 0f, aegyo = 0f)
+                    val r = bmp.copy(Bitmap.Config.ARGB_8888, true)
+                    BeautyEngine.apply(r, BeautyEngine.Face(x, y, facing, up), tris, p)
+                    val (o, found) = BeautyEngine.extract(r, BeautyEngine.Face(x, y, facing, up), BeautyOptions())
+                    println("EXTRAI $look: $found lip=${o.custom?.lip} grad=${o.lipGradient} blush=${o.custom?.blush}")
                 }
             }
             for ((name, opt) in BeautyOptions.PRESETS) {

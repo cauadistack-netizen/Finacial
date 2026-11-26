@@ -14,6 +14,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cbrt
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -23,28 +24,52 @@ import kotlin.math.sqrt
 data class LabColor(val l: Float, val a: Float, val b: Float)
 
 /**
- * Opções de beleza. As cores foram escolhidas para pele morena média de subtom quente
- * (medida nas fotos de calibração): rosas frios e tons pastel acinzentam esse tom.
+ * Make copiada de uma foto de referência. Cores absolutas da foto + a pele de referência,
+ * para corrigir metade da diferença de luz/pele ao aplicar em você.
+ * Blush é guardado como deslocamento (ΔL, Δa, Δb) em relação à pele.
+ */
+data class CustomMakeup(
+    val refSkin: LabColor,
+    val lip: LabColor? = null,
+    val blush: LabColor? = null,
+    val shadow: LabColor? = null,
+)
+
+/**
+ * Opções de beleza. Cores escolhidas para pele morena média de subtom quente.
+ * Cor "foto" = usar a cor copiada de uma foto ([custom]).
  */
 data class BeautyOptions(
     val enabled: Boolean = false,
-    val smooth: Float = 0.5f,
-    val texture: Float = 0.75f,
-    val even: Float = 0.5f,
-    val underEye: Float = 0.4f,
-    val shine: Float = 0.4f,
-    val softLight: Float = 0.25f,
+    val smooth: Float = 0.6f,
+    val spots: Float = 0.85f,
+    val texture: Float = 0.8f,
+    val even: Float = 0.55f,
+    val underEye: Float = 0.5f,
+    val shine: Float = 0.5f,
+    val softLight: Float = 0.3f,
+    val glow: Float = 0.3f,
+    val aegyo: Float = 0f,
     val lip: Float = 0f,
     val lipColor: String = "natural",
+    val lipGradient: Float = 0f,
+    val gloss: Float = 0.3f,
     val blush: Float = 0f,
     val blushColor: String = "terracota",
+    val blushLift: Float = 0f,
     val highlight: Float = 0f,
     val highlightColor: String = "dourado",
+    val shadow: Float = 0f,
+    val shadowColor: String = "marrom",
+    val custom: CustomMakeup? = null,
 ) {
     companion object {
+        const val FROM_PHOTO = "foto"
         val LIP_COLORS = linkedMapOf(
-            "natural" to LabColor(40f, 30f, 14f),   // rosado-amarronzado
-            "berry" to LabColor(30f, 34f, 12f),     // vinho quente
+            "natural" to LabColor(40f, 30f, 14f),
+            "cereja" to LabColor(36f, 40f, 20f),
+            "rosa" to LabColor(50f, 42f, 14f),
+            "berry" to LabColor(30f, 34f, 12f),
             "coral" to LabColor(52f, 40f, 30f),
             "tijolo" to LabColor(38f, 42f, 28f),
             "cacau" to LabColor(42f, 20f, 18f),
@@ -60,22 +85,31 @@ data class BeautyOptions(
             "champagne" to LabColor(92f, 3f, 14f),
             "bronze" to LabColor(80f, 10f, 30f),
         )
+        val SHADOW_COLORS = linkedMapOf(
+            "marrom" to LabColor(36f, 12f, 18f),
+            "bronze" to LabColor(48f, 14f, 30f),
+            "pessego" to LabColor(58f, 20f, 26f),
+            "vinho" to LabColor(32f, 24f, 8f),
+        )
 
-        /** Looks prontos (testados nas fotos de calibração). */
+        /** Looks prontos (testados nas fotos de calibração). Padrões já fortes. */
         val PRESETS = linkedMapOf(
-            "Pele" to BeautyOptions(true, smooth = 0.5f, underEye = 0.4f, shine = 0.4f, softLight = 0.25f),
-            "Natural" to BeautyOptions(true, smooth = 0.5f, underEye = 0.45f, shine = 0.4f, softLight = 0.25f,
-                lip = 0.4f, lipColor = "natural", blush = 0.4f, blushColor = "terracota", highlight = 0.45f, highlightColor = "dourado"),
-            "Marcante" to BeautyOptions(true, smooth = 0.6f, underEye = 0.5f, shine = 0.5f, softLight = 0.3f,
-                lip = 0.7f, lipColor = "berry", blush = 0.6f, blushColor = "rosado", highlight = 0.7f, highlightColor = "bronze"),
+            "Pele" to BeautyOptions(true, smooth = 0.6f, underEye = 0.5f, shine = 0.5f, softLight = 0.3f, glow = 0.3f),
+            "Natural" to BeautyOptions(true, smooth = 0.6f, underEye = 0.55f, shine = 0.5f, softLight = 0.3f, glow = 0.35f,
+                lip = 0.55f, lipColor = "natural", blush = 0.5f, blushColor = "terracota", highlight = 0.8f, highlightColor = "dourado"),
+            "Coreano" to BeautyOptions(true, smooth = 0.7f, spots = 0.95f, texture = 0.75f, underEye = 0.6f, shine = 0.4f,
+                softLight = 0.35f, glow = 0.6f, aegyo = 0.5f, lip = 0.75f, lipColor = "cereja", lipGradient = 1f, gloss = 0.7f,
+                blush = 0.55f, blushColor = "rosado", blushLift = 0.7f, highlight = 0.75f, highlightColor = "champagne"),
+            "Marcante" to BeautyOptions(true, smooth = 0.6f, underEye = 0.6f, shine = 0.6f, softLight = 0.35f, glow = 0.3f,
+                lip = 0.8f, lipColor = "berry", gloss = 0.3f, blush = 0.6f, blushColor = "rosado",
+                highlight = 0.9f, highlightColor = "bronze", shadow = 0.55f, shadowColor = "bronze"),
         )
     }
 }
 
 /**
- * Motor de beleza: suavização com textura, olheiras, oleosidade, luz 3D, lip tint,
- * blush e iluminador — guiado pela malha 3D de 478 pontos do rosto.
- * Port do protótipo validado em Python (mesmas fórmulas).
+ * Motor de beleza guiado pela malha 3D de 478 pontos do rosto.
+ * Port do protótipo validado em Python (mesmas fórmulas, mesma ordem).
  */
 object BeautyEngine {
     val FACE_OVAL = intArrayOf(10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109)
@@ -90,12 +124,12 @@ object BeautyEngine {
     val CHEEK_R = intArrayOf(117,118,101,36,205,187,123,116)
     val CHEEK_L = intArrayOf(346,347,330,266,425,411,352,345)
     val FOREHEAD_PT = intArrayOf(151,108,69,9,337,299)
+    val LID_R = intArrayOf(33,246,161,160,159,158,157,173,133,55,65,52,53,46)
+    val LID_L = intArrayOf(263,466,388,387,386,385,384,398,362,285,295,282,283,276)
+    val LOWER_LID_R = intArrayOf(33,7,163,144,145,153,154,155,133)
+    val LOWER_LID_L = intArrayOf(263,249,390,373,374,380,381,382,362)
+    val NOSE_REF = intArrayOf(168,6,197,195,5)
 
-    /**
-     * Landmarks já no espaço do bitmap: x, y em pixels; z na mesma escala de x.
-     * [facing]/[up]: por vértice, quanto a superfície encara a câmera / aponta para cima
-     * (calculados no espaço "em pé" do rosto).
-     */
     class Face(val x: FloatArray, val y: FloatArray, val facing: FloatArray, val up: FloatArray)
 
     // ------------------------------------------------------------------ Lab
@@ -104,7 +138,6 @@ object BeautyEngine {
     private val toSrgbLut = FloatArray(4097) { val v = it / 4096f; if (v <= 0.0031308f) v * 12.92f else 1.055f * v.pow(1f / 2.4f) - 0.055f }
     private const val XN = 0.950456f
     private const val ZN = 1.088754f
-
     private fun f(t: Float) = if (t > 0.008856f) cbrt(t) else 7.787f * t + 16f / 116f
     private fun finv(t: Float): Float { val t3 = t * t * t; return if (t3 > 0.008856f) t3 else (t - 16f / 116f) / 7.787f }
 
@@ -139,7 +172,6 @@ object BeautyEngine {
 
     private fun gauss(src: FloatArray, w: Int, h: Int, sigma: Float): FloatArray {
         val out = src.copyOf()
-        // 3 passadas de caixa ~ gaussiana
         val r = max(1, (sqrt(12f * sigma * sigma / 3f + 1f) - 1f).toInt() / 2)
         repeat(3) { Finisher.boxBlur(out, w, h, r) }
         return out
@@ -150,8 +182,7 @@ object BeautyEngine {
     private fun guided(I: FloatArray, w: Int, h: Int, r: Int, eps: Float): FloatArray {
         val n = I.size
         val mI = box(I, w, h, r)
-        val ii = FloatArray(n) { I[it] * I[it] }
-        val mII = box(ii, w, h, r)
+        val mII = box(FloatArray(n) { I[it] * I[it] }, w, h, r)
         val a = FloatArray(n)
         val b = FloatArray(n)
         for (i in 0 until n) {
@@ -164,7 +195,44 @@ object BeautyEngine {
         return FloatArray(n) { ma[it] * I[it] + mb[it] }
     }
 
-    // ------------------------------------------------------------------ máscaras (desenhadas com Canvas)
+    /** Máximo/mínimo numa janela quadrada (2r+1), separável, O(n) por deque. */
+    private fun rankFilter(src: FloatArray, w: Int, h: Int, r: Int, isMax: Boolean): FloatArray {
+        val tmp = FloatArray(src.size)
+        val out = FloatArray(src.size)
+        fun better(a: Float, b: Float) = if (isMax) a >= b else a <= b
+        IntStream.range(0, h).parallel().forEach { y ->
+            val dq = IntArray(w); var head = 0; var tail = 0
+            val row = y * w
+            var nextIn = 0
+            for (x in 0 until w) {
+                val hi = min(w - 1, x + r)
+                while (nextIn <= hi) {
+                    val v = src[row + nextIn]
+                    while (tail > head && better(v, src[row + dq[tail - 1]])) tail--
+                    dq[tail++] = nextIn; nextIn++
+                }
+                while (dq[head] < x - r) head++
+                tmp[row + x] = src[row + dq[head]]
+            }
+        }
+        IntStream.range(0, w).parallel().forEach { x ->
+            val dq = IntArray(h); var head = 0; var tail = 0
+            var nextIn = 0
+            for (y in 0 until h) {
+                val hi = min(h - 1, y + r)
+                while (nextIn <= hi) {
+                    val v = tmp[nextIn * w + x]
+                    while (tail > head && better(v, tmp[dq[tail - 1] * w + x])) tail--
+                    dq[tail++] = nextIn; nextIn++
+                }
+                while (dq[head] < y - r) head++
+                out[y * w + x] = tmp[dq[head] * w + x]
+            }
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------ máscaras (Canvas)
 
     private class MaskCanvas(val w: Int, val h: Int) {
         val bmp: Bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8)
@@ -175,20 +243,9 @@ object BeautyEngine {
             val buf = ByteBuffer.allocate(bmp.rowBytes * h)
             bmp.copyPixelsToBuffer(buf)
             val arr = buf.array()
-            val out = FloatArray(w * h)
             val rb = bmp.rowBytes
-            for (y in 0 until h) for (x in 0 until w) out[y * w + x] = (arr[y * rb + x].toInt() and 0xFF) / 255f
-            return out
+            return FloatArray(w * h) { i -> (arr[(i / w) * rb + i % w].toInt() and 0xFF) / 255f }
         }
-    }
-
-    private fun hullPath(xs: FloatArray, ys: FloatArray, hull: Boolean): Path {
-        val idx = xs.indices.toMutableList()
-        val order = if (!hull) idx else convexHull(xs, ys)
-        val p = Path()
-        order.forEachIndexed { k, i -> if (k == 0) p.moveTo(xs[i], ys[i]) else p.lineTo(xs[i], ys[i]) }
-        p.close()
-        return p
     }
 
     private fun convexHull(xs: FloatArray, ys: FloatArray): List<Int> {
@@ -202,122 +259,198 @@ object BeautyEngine {
         return lower + upper
     }
 
-    // ------------------------------------------------------------------ principal
-
-    /**
-     * Aplica a beleza no [bmp] (mutável, ARGB_8888) para o rosto [face].
-     * [tris]: triângulos da malha (854 x 3 índices).
-     */
-    fun apply(bmp: Bitmap, face: Face, tris: IntArray, o: BeautyOptions) {
+    /** Contexto do rosto recortado (compartilhado por aplicar e extrair). */
+    private class Ctx(bmp: Bitmap, face: Face) {
         val W = bmp.width
         val H = bmp.height
         val fw = abs(face.x[454] - face.x[234]).coerceAtLeast(20f)
-        var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-        for (i in FACE_OVAL) { minX = min(minX, face.x[i]); maxX = max(maxX, face.x[i]); minY = min(minY, face.y[i]); maxY = max(maxY, face.y[i]) }
-        val x0 = max(0, (minX - fw * 0.25f).toInt())
-        val y0 = max(0, (minY - fw * 0.25f).toInt())
-        val x1 = min(W, (maxX + fw * 0.25f).toInt())
-        val y1 = min(H, (maxY + fw * 0.25f).toInt())
-        val cw = x1 - x0
-        val ch = y1 - y0
-        if (cw < 32 || ch < 32) return
-        val n = cw * ch
-        val px = IntArray(n)
-        bmp.getPixels(px, 0, cw, x0, y0, cw, ch)
-        val fx = FloatArray(face.x.size) { face.x[it] - x0 }
-        val fy = FloatArray(face.y.size) { face.y[it] - y0 }
+        val x0: Int; val y0: Int; val cw: Int; val ch: Int
+        val n: Int
+        val px: IntArray
+        val fx: FloatArray
+        val fy: FloatArray
+        val L: FloatArray; val A: FloatArray; val B: FloatArray
+        val mc: MaskCanvas
+
+        init {
+            var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+            for (i in FACE_OVAL) { minX = min(minX, face.x[i]); maxX = max(maxX, face.x[i]); minY = min(minY, face.y[i]); maxY = max(maxY, face.y[i]) }
+            x0 = max(0, (minX - fw * 0.25f).toInt())
+            y0 = max(0, (minY - fw * 0.25f).toInt())
+            val x1 = min(W, (maxX + fw * 0.25f).toInt())
+            val y1 = min(H, (maxY + fw * 0.25f).toInt())
+            cw = max(1, x1 - x0); ch = max(1, y1 - y0)
+            n = cw * ch
+            px = IntArray(n)
+            bmp.getPixels(px, 0, cw, x0, y0, cw, ch)
+            fx = FloatArray(face.x.size) { face.x[it] - x0 }
+            fy = FloatArray(face.y.size) { face.y[it] - y0 }
+            L = FloatArray(n); A = FloatArray(n); B = FloatArray(n)
+            toLab(px, L, A, B)
+            mc = MaskCanvas(cw, ch)
+        }
+
         fun xs(idx: IntArray) = FloatArray(idx.size) { fx[idx[it]] }
         fun ys(idx: IntArray) = FloatArray(idx.size) { fy[idx[it]] }
+        fun pt(i: Int) = floatArrayOf(fx[i], fy[i])
 
-        val L = FloatArray(n); val A = FloatArray(n); val B = FloatArray(n)
-        toLab(px, L, A, B)
+        fun path(idx: IntArray, hull: Boolean, close: Boolean = true): Path {
+            val xs = xs(idx); val ys = ys(idx)
+            val order = if (hull) convexHull(xs, ys) else idx.indices.toList()
+            val p = Path()
+            order.forEachIndexed { k, i -> if (k == 0) p.moveTo(xs[i], ys[i]) else p.lineTo(xs[i], ys[i]) }
+            if (close) p.close()
+            return p
+        }
 
-        val mc = MaskCanvas(cw, ch)
         fun polys(vararg sets: IntArray, hull: Boolean = true): FloatArray {
             mc.clear()
-            for (s in sets) mc.canvas.drawPath(hullPath(xs(s), ys(s), hull), mc.paint)
+            for (s in sets) mc.canvas.drawPath(path(s, hull), mc.paint)
             return mc.toFloat()
         }
 
-        // ---------------- máscara de pele ----------------
-        val faceM = polys(FACE_OVAL)
-        val holesRaw = polys(EYE_R, EYE_L, BROW_R, BROW_L, LIPS_OUT)
-        val holes = dilate(holesRaw, cw, ch, max(1, (fw * 0.012f).toInt()))
-        val cheeks = polys(CHEEK_R, CHEEK_L)
-        val cheekVals = ArrayList<Float>()
-        for (i in 0 until n) if (cheeks[i] > 0.5f) cheekVals += L[i]
-        if (cheekVals.size < 50) return
-        cheekVals.sort()
-        val p10 = cheekVals[cheekVals.size / 10]; val p90 = cheekVals[cheekVals.size * 9 / 10]
-        var sumL = 0.0; var sumL2 = 0.0; var sa = 0.0; var sb = 0.0; var saa = 0.0; var sbb = 0.0; var sab = 0.0; var cnt = 0
-        val refL = ArrayList<Float>()
-        for (i in 0 until n) if (cheeks[i] > 0.5f && L[i] > p10 && L[i] < p90) {
-            sumL += L[i]; sumL2 += L[i] * L[i]; refL += L[i]
-            sa += A[i]; sb += B[i]; saa += A[i] * A[i]; sbb += B[i] * B[i]; sab += A[i] * B[i]; cnt++
+        fun lines(width: Float, vararg sets: Pair<IntArray, Float>, closed: Boolean = false, dy: Float = 0f): FloatArray {
+            mc.clear()
+            val p = Paint(mc.paint).apply {
+                style = Paint.Style.STROKE; strokeWidth = width; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+            }
+            for ((idx, wgt) in sets) {
+                val path = Path()
+                idx.forEachIndexed { k, i -> if (k == 0) path.moveTo(fx[i], fy[i] + dy) else path.lineTo(fx[i], fy[i] + dy) }
+                if (closed) path.close()
+                p.alpha = (255 * wgt).toInt().coerceIn(0, 255)
+                mc.canvas.drawPath(path, p)
+            }
+            return mc.toFloat()
         }
-        refL.sort()
-        val mL = refL[refL.size / 2]
-        val sL = sqrt(max(sumL2 / cnt - (sumL / cnt) * (sumL / cnt), 1.0)).toFloat()
-        val muA = (sa / cnt).toFloat(); val muB = (sb / cnt).toFloat()
-        val cAA = (saa / cnt - muA * muA).toFloat() + 4f
-        val cBB = (sbb / cnt - muB * muB).toFloat() + 4f
-        val cAB = (sab / cnt - muA * muB).toFloat()
+
+        fun stats(mask: FloatArray): FloatArray {   // [medianaL, desvioL, médiaA, médiaB]
+            val vals = ArrayList<Float>()
+            for (i in 0 until n) if (mask[i] > 0.5f) vals += L[i]
+            if (vals.size < 20) return floatArrayOf(50f, 8f, 15f, 20f)
+            vals.sort()
+            val lo = vals[vals.size / 10]; val hi = vals[vals.size * 9 / 10]
+            val sel = ArrayList<Int>()
+            for (i in 0 until n) if (mask[i] > 0.5f && L[i] > lo && L[i] < hi) sel += i
+            if (sel.isEmpty()) return floatArrayOf(vals[vals.size / 2], 8f, 15f, 20f)
+            val ls = sel.map { L[it] }.sorted()
+            val mean = ls.average().toFloat()
+            val sd = sqrt(ls.map { (it - mean) * (it - mean) }.average()).toFloat() + 1e-3f
+            return floatArrayOf(ls[ls.size / 2], sd, sel.map { A[it] }.average().toFloat(), sel.map { B[it] }.average().toFloat())
+        }
+    }
+
+    private fun gaussOf(c: Ctx, a: FloatArray, sigma: Float) = gauss(a, c.cw, c.ch, sigma)
+    private fun median(vals: List<Float>) = vals.sorted()[vals.size / 2]
+
+    // ------------------------------------------------------------------ aplicar
+
+    fun apply(bmp: Bitmap, face: Face, tris: IntArray, o: BeautyOptions) {
+        val c = Ctx(bmp, face)
+        if (c.cw < 32 || c.ch < 32) return
+        val n = c.n; val cw = c.cw; val ch = c.ch; val fw = c.fw
+        val L = c.L; val A = c.A; val B = c.B
+        val fx = c.fx; val fy = c.fy
+
+        // ---------------- máscara de pele ----------------
+        val faceM = c.polys(FACE_OVAL)
+        val holesRaw = c.polys(EYE_R, EYE_L, BROW_R, BROW_L, LIPS_OUT)
+        val holes = box(holesRaw, cw, ch, max(1, (fw * 0.012f).toInt())).let { b -> FloatArray(n) { if (b[it] > 0.02f) 1f else 0f } }
+        val cheeks = c.polys(CHEEK_R, CHEEK_L)
+        val st = c.stats(cheeks)
+        val mL = st[0]; val sL = st[1]; val muA = st[2]; val muB = st[3]
+        var saa = 0.0; var sbb = 0.0; var sab = 0.0; var cnt = 0
+        run {
+            val vals = ArrayList<Float>(); for (i in 0 until n) if (cheeks[i] > 0.5f) vals += L[i]
+            vals.sort()
+            val lo = vals[vals.size / 10]; val hi = vals[vals.size * 9 / 10]
+            for (i in 0 until n) if (cheeks[i] > 0.5f && L[i] > lo && L[i] < hi) {
+                val da = A[i] - muA; val db = B[i] - muB
+                saa += da * da; sbb += db * db; sab += da * db; cnt++
+            }
+        }
+        val cAA = (saa / max(cnt - 1, 1)).toFloat() + 4f
+        val cBB = (sbb / max(cnt - 1, 1)).toFloat() + 4f
+        val cAB = (sab / max(cnt - 1, 1)).toFloat()
         val det = cAA * cBB - cAB * cAB
         val iAA = cBB / det; val iBB = cAA / det; val iAB = -cAB / det
 
-        val Lsmall = gauss(L, cw, ch, fw * 0.004f)
-        val faceHoles = FloatArray(n) { faceM[it] * (1f - holes[it]) }
-        val faceF = gauss(faceHoles, cw, ch, fw * 0.01f)
+        val Lsmall = gaussOf(c, L, fw * 0.004f)
+        val faceF = gaussOf(c, FloatArray(n) { faceM[it] * (1f - holes[it]) }, fw * 0.01f)
         val dark = FloatArray(n)
         val skin = FloatArray(n)
         for (i in 0 until n) {
             val da = A[i] - muA; val db = B[i] - muB
-            val maha = da * da * iAA + 2f * da * db * iAB + db * db * iBB
-            val pc = exp(-maha / 18f)
-            // pelos (barba, bigode) são bem mais escuros que a pele -> fora da máscara
+            val pc = exp(-(da * da * iAA + 2f * da * db * iAB + db * db * iBB) / 18f)
             dark[i] = ((mL - 2.6f * sL - Lsmall[i]) / (1.2f * sL)).coerceIn(0f, 1f)
             skin[i] = (faceF[i] * pc * (1f - dark[i])).coerceIn(0f, 1f)
         }
+        val cheeksWide = gaussOf(c, c.polys(CHEEK_R, CHEEK_L, FOREHEAD_PT), fw * 0.03f)
+        var oL = L.copyOf(); var oA = A.copyOf(); var oB = B.copyOf()
 
-        val oL = L.copyOf(); val oA = A.copyOf(); val oB = B.copyOf()
-        val cheeksWide = gauss(polys(CHEEK_R, CHEEK_L, FOREHEAD_PT), cw, ch, fw * 0.03f)
-
-        // ---------------- suavização com textura ----------------
+        // ---------------- suavização (base natural) ----------------
         val s = o.smooth
         if (s > 0f) {
             val r = max(2, (fw * 0.016f).toInt())
             val base = guided(L, cw, ch, r, (0.45f * sL) * (0.45f * sL))
-            val g1 = gauss(L, cw, ch, fw * 0.0018f)
-            val gA = gauss(A, cw, ch, fw * 0.03f)
-            val gB = gauss(B, cw, ch, fw * 0.03f)
+            val g1 = gaussOf(c, L, fw * 0.0018f)
+            val gA = gaussOf(c, A, fw * 0.03f); val gB = gaussOf(c, B, fw * 0.03f)
             val ev = o.even * s
             for (i in 0 until n) {
-                val fine = L[i] - g1[i]
-                val target = base[i] + fine * o.texture
+                val target = base[i] + (L[i] - g1[i]) * o.texture
                 oL[i] = L[i] + skin[i] * s * (target - L[i])
                 oA[i] = A[i] + skin[i] * ev * (gA[i] - A[i])
                 oB[i] = B[i] + skin[i] * ev * (gB[i] - B[i])
             }
         }
 
+        // ---------------- remoção pontual de imperfeições ----------------
+        if (o.spots > 0f) {
+            val k = max(3, (fw * 0.028f).toInt()) or 1
+            val r = k / 2
+            val healed = gaussOf(c, rankFilter(rankFilter(oL, cw, ch, r, true), cw, ch, r, false), fw * 0.006f)
+            val sm = gaussOf(c, oL, fw * 0.003f)
+            val bgA = gaussOf(c, oA, fw * 0.03f)
+            val bgB = gaussOf(c, oB, fw * 0.03f)
+            val smA = gaussOf(c, oA, fw * 0.004f)
+            val spot = FloatArray(n) { i ->
+                val ds = ((healed[i] - sm[i] - 0.2f * sL) / (0.5f * sL)).coerceIn(0f, 1f)
+                val red = ((smA[i] - bgA[i] - 1.5f) / 3f).coerceIn(0f, 1f)
+                max(ds, red)
+            }
+            val innerBin = rankFilter(FloatArray(n) { if (skin[it] > 0.6f) 1f else 0f }, cw, ch, r, false)
+            val inner = gaussOf(c, innerBin, fw * 0.01f)
+            val bm = gaussOf(c, spot, fw * 0.004f)
+            val g2 = gaussOf(c, oL, fw * 0.0018f)
+            for (i in 0 until n) {
+                val kk = (bm[i] * skin[i] * inner[i] * o.spots * 1.2f).coerceIn(0f, 1f)
+                if (kk <= 0f) continue
+                val fine = (oL[i] - g2[i]).coerceIn(-0.2f * sL, 0.35f * sL)
+                val tgt = (healed[i] + fine * o.texture).coerceIn(oL[i], oL[i] + 2f * sL)
+                oL[i] += kk * (tgt - oL[i])
+                oA[i] += kk * (bgA[i] - oA[i])
+                oB[i] += kk * (bgB[i] - oB[i])
+            }
+        }
+
         // ---------------- olheiras ----------------
         if (o.underEye > 0f) {
-            val bandRaw = polys(UNDER_R, UNDER_L)
-            val eyes = polys(EYE_R, EYE_L)
-            for (i in 0 until n) bandRaw[i] = (bandRaw[i] - eyes[i]).coerceIn(0f, 1f)
-            val band = gauss(bandRaw, cw, ch, fw * 0.02f)
-            val lb = gauss(oL, cw, ch, fw * 0.012f)
+            val bandRaw = c.polys(UNDER_R, UNDER_L)
+            val eyes = c.polys(EYE_R, EYE_L)
+            val band = gaussOf(c, FloatArray(n) { (bandRaw[it] - eyes[it]).coerceIn(0f, 1f) }, fw * 0.02f)
+            val lb = gaussOf(c, oL, fw * 0.012f)
             val k = o.underEye
             for (i in 0 until n) {
                 val bm = band[i] * (1f - dark[i])
                 if (bm <= 0.001f) continue
-                oL[i] += bm * k * max(0f, mL - lb[i]) * 0.8f
+                oL[i] += bm * k * max(0f, mL - lb[i]) * 0.85f
                 oA[i] += bm * k * (muA - oA[i]) * 0.5f
                 oB[i] += bm * k * (muB - oB[i]) * 0.5f
             }
         }
 
-        // ---------------- 3D: mapas de luz frontal / de cima a partir da malha ----------------
+        // ---------------- 3D: mapas a partir da malha ----------------
         val fmap: FloatArray
         val umap: FloatArray
         run {
@@ -328,12 +461,11 @@ object BeautyEngine {
             val path = Path()
             var t = 0
             while (t + 2 < tris.size) {
-                val a = tris[t]; val b = tris[t + 1]; val c = tris[t + 2]
-                path.reset()
-                path.moveTo(fx[a], fy[a]); path.lineTo(fx[b], fy[b]); path.lineTo(fx[c], fy[c]); path.close()
-                paint.alpha = (255 * (face.facing[a] + face.facing[b] + face.facing[c]) / 3f).toInt().coerceIn(0, 255)
+                val a = tris[t]; val b = tris[t + 1]; val cc = tris[t + 2]
+                path.reset(); path.moveTo(fx[a], fy[a]); path.lineTo(fx[b], fy[b]); path.lineTo(fx[cc], fy[cc]); path.close()
+                paint.alpha = (255 * (face.facing[a] + face.facing[b] + face.facing[cc]) / 3f).toInt().coerceIn(0, 255)
                 cF.drawPath(path, paint)
-                paint.alpha = (255 * (face.up[a] + face.up[b] + face.up[c]) / 3f).toInt().coerceIn(0, 255)
+                paint.alpha = (255 * (face.up[a] + face.up[b] + face.up[cc]) / 3f).toInt().coerceIn(0, 255)
                 cU.drawPath(path, paint)
                 t += 3
             }
@@ -342,22 +474,20 @@ object BeautyEngine {
                 val arr = buf.array(); val rb = b.rowBytes
                 return FloatArray(n) { i -> (arr[(i / cw) * rb + i % cw].toInt() and 0xFF) / 255f }
             }
-            fmap = gauss(read(bmpF), cw, ch, fw * 0.02f)
-            umap = gauss(read(bmpU), cw, ch, fw * 0.02f)
+            fmap = gaussOf(c, read(bmpF), fw * 0.02f).also { for (i in it.indices) it[i] = it[i].coerceIn(0f, 1f) }
+            umap = gaussOf(c, read(bmpU), fw * 0.02f).also { for (i in it.indices) it[i] = it[i].coerceIn(0f, 1f) }
             bmpF.recycle(); bmpU.recycle()
         }
         if (o.softLight > 0f) {
-            val lb = gauss(oL, cw, ch, fw * 0.05f)
+            val lb = gaussOf(c, oL, fw * 0.05f)
             for (i in 0 until n) {
                 val shade = (mL - 1.2f * sL - lb[i]).coerceIn(0f, 2.5f * sL)
-                oL[i] += skin[i] * o.softLight * fmap[i].coerceIn(0f, 1f).pow(1.5f) * shade * 0.5f
+                oL[i] += skin[i] * o.softLight * fmap[i].pow(1.5f) * shade * 0.5f
             }
         }
-
-        // ---------------- oleosidade ----------------
         if (o.shine > 0f) {
             val vals = ArrayList<Float>()
-            for (i in 0 until n step 3) if (skin[i] > 0.5f) vals += oL[i]
+            for (i in 0 until n) if (skin[i] > 0.5f) vals += oL[i]
             if (vals.size > 100) {
                 vals.sort()
                 val p85 = vals[(vals.size * 0.85).toInt()]
@@ -370,7 +500,7 @@ object BeautyEngine {
             }
         }
 
-        // ---------------- preservação do tom (média da pele = original) ----------------
+        // ---------------- preservação do tom ----------------
         run {
             var sw = 0.0; var dl = 0.0; var da = 0.0; var db = 0.0
             for (i in 0 until n) {
@@ -383,86 +513,223 @@ object BeautyEngine {
             }
         }
 
-        // ---------------- lip tint ----------------
+        val cust = o.custom
+        fun adapt(col: LabColor): LabColor {
+            val rs = cust?.refSkin ?: return col
+            return LabColor(col.l + 0.5f * (mL - rs.l), col.a + 0.5f * (muA - rs.a), col.b + 0.5f * (muB - rs.b))
+        }
+
+        // ---------------- glow ----------------
+        if (o.glow > 0f) {
+            c.mc.clear()
+            fun mix(a: Int, b: Int, t: Float) = floatArrayOf(fx[a] * t + fx[b] * (1 - t), fy[a] * t + fy[b] * (1 - t))
+            for ((pp, rr) in listOf(mix(117, 50, 0.5f) to 0.11f, mix(346, 280, 0.5f) to 0.11f, mix(151, 9, 0.6f) to 0.10f,
+                    c.pt(6) to 0.05f, c.pt(175) to 0.05f)) {
+                c.mc.canvas.drawCircle(pp[0], pp[1], fw * rr, c.mc.paint)
+            }
+            val gm0 = gaussOf(c, c.mc.toFloat(), fw * 0.06f)
+            val lb = gaussOf(c, oL, fw * 0.03f)
+            for (i in 0 until n) {
+                val gm = gm0[i] * skin[i] * (0.3f + 0.7f * fmap[i])
+                if (gm <= 0f) continue
+                oL[i] += o.glow * gm * max(0f, oL[i] - lb[i] + 0.25f * sL) * 0.9f
+            }
+        }
+
+        // ---------------- aegyo-sal ----------------
+        if (o.aegyo > 0f) {
+            val am0 = c.lines(max(2f, (fw * 0.02f).toInt().toFloat()), LOWER_LID_R to 1f, LOWER_LID_L to 1f, dy = fw * 0.022f)
+            val am = gaussOf(c, am0, fw * 0.012f)
+            for (i in 0 until n) {
+                val v = am[i] * (1f - dark[i])
+                if (v > 0f) oL[i] += o.aegyo * v * max(0f, mL + 6f - oL[i]) * 0.6f
+            }
+        }
+
+        // ---------------- sombra ----------------
+        if (o.shadow > 0f) {
+            val T = if (o.shadowColor == BeautyOptions.FROM_PHOTO && cust?.shadow != null) adapt(cust.shadow)
+            else BeautyOptions.SHADOW_COLORS[o.shadowColor] ?: BeautyOptions.SHADOW_COLORS.values.first()
+            val lidA = c.polys(LID_R, LID_L)
+            val lidH = c.polys(EYE_R, EYE_L, BROW_R, BROW_L)
+            val lid = FloatArray(n) { (lidA[it] - lidH[it]).coerceIn(0f, 1f) }
+            val lash = gaussOf(c, c.lines(max(2f, (fw * 0.03f).toInt().toFloat()), LID_R.copyOf(9) to 1f, LID_L.copyOf(9) to 1f), fw * 0.025f)
+            val lashMax = (lash.maxOrNull() ?: 1f) + 1e-6f
+            val lidF = gaussOf(c, lid, fw * 0.012f)
+            val lidVals = ArrayList<Float>(); for (i in 0 until n) if (lid[i] > 0.5f) lidVals += L[i]
+            val lidL = if (lidVals.isNotEmpty()) median(lidVals) else mL
+            for (i in 0 until n) {
+                val k = (lidF[i] * (0.4f + 0.6f * lash[i] / lashMax) * o.shadow * 1.3f).coerceIn(0f, 0.9f) * (1f - dark[i] * 0.7f)
+                if (k <= 0f) continue
+                oA[i] += k * (T.a - oA[i]) * 0.8f
+                oB[i] += k * (T.b - oB[i]) * 0.8f
+                oL[i] += k * (T.l - lidL) * 0.8f
+            }
+        }
+
+        // ---------------- lip tint (cheio ou degradê) + brilho ----------------
         if (o.lip > 0f) {
-            val T = BeautyOptions.LIP_COLORS[o.lipColor] ?: BeautyOptions.LIP_COLORS.values.first()
-            val outer = polys(LIPS_OUT, hull = false)
-            val inner = polys(LIPS_IN, hull = false)
-            for (i in 0 until n) outer[i] = (outer[i] - inner[i]).coerceIn(0f, 1f)
-            val lips = gauss(outer, cw, ch, fw * 0.005f)
-            val core = ArrayList<Int>()
-            for (i in 0 until n) if (lips[i] > 0.5f) core += i
+            val T = if (o.lipColor == BeautyOptions.FROM_PHOTO && cust?.lip != null) adapt(cust.lip)
+            else BeautyOptions.LIP_COLORS[o.lipColor] ?: BeautyOptions.LIP_COLORS.values.first()
+            val outer = c.polys(LIPS_OUT, hull = false)
+            val inner = c.polys(LIPS_IN, hull = false)
+            val lips = FloatArray(n) { (outer[it] - inner[it]).coerceIn(0f, 1f) }
+            var lipsF = gaussOf(c, lips, fw * 0.005f)
+            val core = ArrayList<Int>(); for (i in 0 until n) if (lipsF[i] > 0.5f) core += i
             if (core.size > 20) {
-                fun med(arr: FloatArray): Float { val v = core.map { arr[it] }.sorted(); return v[v.size / 2] }
-                val lipL = med(L); val lipA = med(A); val lipB = med(B)
+                val lipL = median(core.map { L[it] }); val lipA = median(core.map { A[it] }); val lipB = median(core.map { B[it] })
+                val gr = o.lipGradient
+                var wgt: FloatArray? = null
+                if (gr > 0f) {
+                    val line = gaussOf(c, c.lines(max(2f, (fw * 0.02f).toInt().toFloat()), LIPS_IN to 1f, closed = true), fw * 0.022f)
+                    val cv = core.map { line[it] }.sorted()
+                    val p95 = cv[min(cv.size - 1, (cv.size * 0.95).toInt())] + 1e-6f
+                    wgt = FloatArray(n) { i -> (1f - gr) + gr * (0.15f + 0.85f * (line[i] / p95).coerceIn(0f, 1f).pow(0.8f)) }
+                    lipsF = gaussOf(c, lips, fw * 0.012f)
+                }
+                val lm = if (o.gloss > 0f) gaussOf(c, oL, fw * 0.01f) else null
                 for (i in 0 until n) {
-                    val k = (lips[i] * o.lip).coerceIn(0f, 0.85f)
-                    if (k <= 0f) continue
+                    val lf = lipsF[i]
+                    if (lf <= 0f) continue
+                    val k = (lf * o.lip * (wgt?.get(i) ?: 1f) * 1.15f).coerceIn(0f, 0.95f)
                     oA[i] += k * (T.a - lipA)
                     oB[i] += k * (T.b - lipB)
                     oL[i] += k * (T.l - lipL) * (0.6f + 0.4f * (oL[i] / max(lipL, 1f)).coerceIn(0f, 1.5f))
+                    if (lm != null) oL[i] += o.gloss * lf * max(0f, oL[i] - lm[i]) * 1.6f
                 }
             }
         }
 
         // ---------------- blush ----------------
         if (o.blush > 0f) {
-            val T = BeautyOptions.BLUSH_COLORS[o.blushColor] ?: BeautyOptions.BLUSH_COLORS.values.first()
-            mc.clear()
-            for ((apple, ear, high) in listOf(Triple(50, 234, 117), Triple(280, 454, 346))) {
-                val cx = fx[apple] * 0.6f + fx[high] * 0.25f + fx[ear] * 0.15f
-                val cy = fy[apple] * 0.6f + fy[high] * 0.25f + fy[ear] * 0.15f
+            c.mc.clear()
+            val lift = o.blushLift
+            for (q in listOf(intArrayOf(50, 234, 117, 119), intArrayOf(280, 454, 346, 348))) {
+                val (apple, ear, high, under) = q.toList()
+                var cx = fx[apple] * 0.6f + fx[high] * 0.25f + fx[ear] * 0.15f
+                var cy = fy[apple] * 0.6f + fy[high] * 0.25f + fy[ear] * 0.15f
+                cx = cx * (1 - lift) + (fx[under] * 0.7f + fx[apple] * 0.3f) * lift
+                cy = cy * (1 - lift) + (fy[under] * 0.7f + fy[apple] * 0.3f) * lift
                 val ang = Math.toDegrees(atan2((fy[ear] - fy[apple]).toDouble(), (fx[ear] - fx[apple]).toDouble())).toFloat()
-                mc.canvas.save()
-                mc.canvas.rotate(ang - 15f, cx, cy)
-                mc.canvas.drawOval(RectF(cx - fw * 0.12f, cy - fw * 0.075f, cx + fw * 0.12f, cy + fw * 0.075f), mc.paint)
-                mc.canvas.restore()
+                val ax = fw * (0.12f - 0.02f * lift); val ay = fw * (0.075f + 0.02f * lift)
+                c.mc.canvas.save(); c.mc.canvas.rotate(ang - 15f, cx, cy)
+                c.mc.canvas.drawOval(RectF(cx - ax, cy - ay, cx + ax, cy + ay), c.mc.paint)
+                c.mc.canvas.restore()
             }
-            val bm = gauss(mc.toFloat(), cw, ch, fw * 0.05f)
+            val bm = gaussOf(c, c.mc.toFloat(), fw * (0.05f + 0.02f * lift))
+            val useCustom = o.blushColor == BeautyOptions.FROM_PHOTO && cust?.blush != null
+            val T = BeautyOptions.BLUSH_COLORS[o.blushColor] ?: BeautyOptions.BLUSH_COLORS.values.first()
             for (i in 0 until n) {
                 val k = (bm[i] * skin[i] * o.blush * 1.4f).coerceIn(0f, 0.7f)
                 if (k <= 0f) continue
-                oA[i] += k * (T.a - muA) * 0.8f
-                oB[i] += k * (T.b - muB) * 0.8f
-                oL[i] += k * (T.l - mL) * 0.3f
+                if (useCustom) {
+                    val d = cust!!.blush!!
+                    oA[i] += k * d.a / 0.7f; oB[i] += k * d.b / 0.7f; oL[i] += k * d.l / 0.7f
+                } else {
+                    oA[i] += k * (T.a - muA) * 0.8f
+                    oB[i] += k * (T.b - muB) * 0.8f
+                    oL[i] += k * min(0f, T.l - mL) * 0.3f
+                }
             }
         }
 
         // ---------------- iluminador ----------------
         if (o.highlight > 0f) {
             val T = BeautyOptions.HIGHLIGHT_COLORS[o.highlightColor] ?: BeautyOptions.HIGHLIGHT_COLORS.values.first()
-            mc.clear()
-            val stroke = Paint(mc.paint).apply { style = Paint.Style.STROKE; strokeWidth = max(2f, fw * 0.035f); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-            for (line in listOf(intArrayOf(116, 117, 118), intArrayOf(345, 346, 347), intArrayOf(168, 6, 197, 195), intArrayOf(151, 9))) {
-                val p = Path()
-                line.forEachIndexed { k, i -> if (k == 0) p.moveTo(fx[i], fy[i]) else p.lineTo(fx[i], fy[i]) }
-                mc.canvas.drawPath(p, stroke)
+            val lw = max(2f, (fw * 0.045f).toInt().toFloat())
+            val hm0 = c.lines(lw, intArrayOf(116, 117, 118) to 1f, intArrayOf(345, 346, 347) to 1f,
+                intArrayOf(6, 197, 195) to 0.55f, intArrayOf(151, 9) to 0.35f)
+            // círculos (arco do cupido, queixo): desenhados por cima na mesma máscara
+            run {
+                val tmp = MaskCanvas(cw, ch)
+                tmp.canvas.drawCircle(fx[0] * 0.7f + fx[164] * 0.3f, fy[0] * 0.7f + fy[164] * 0.3f, (fw * 0.022f).toInt().toFloat(), tmp.paint)
+                tmp.canvas.drawCircle(fx[175], fy[175], (fw * 0.028f).toInt().toFloat(), tmp.paint)
+                val cm = tmp.toFloat(); tmp.bmp.recycle()
+                for (i in 0 until n) if (cm[i] > hm0[i]) hm0[i] = cm[i]
             }
-            mc.canvas.drawCircle(fx[0] * 0.7f + fx[164] * 0.3f, fy[0] * 0.7f + fy[164] * 0.3f, fw * 0.02f, mc.paint)
-            mc.canvas.drawCircle(fx[175], fy[175], fw * 0.025f, mc.paint)
-            val hm = gauss(mc.toFloat(), cw, ch, fw * 0.025f)
+            val hm = gaussOf(c, hm0, fw * 0.035f)
             for (i in 0 until n) {
-                val sheen = (0.35f + 0.65f * (0.6f * fmap[i] + 0.4f * umap[i])).coerceIn(0f, 1f)
-                val k = (hm[i] * skin[i] * o.highlight * sheen * 1.2f).coerceIn(0f, 0.9f)
+                val sheen = (0.3f + 0.7f * (0.6f * fmap[i] + 0.4f * umap[i])).coerceIn(0f, 1f)
+                val k = (hm[i] * skin[i] * o.highlight * sheen * 1.6f).coerceIn(0f, 0.95f)
                 if (k <= 0f) continue
-                oL[i] += k * (T.l - oL[i]) * 0.45f
-                oA[i] += k * (T.a - oA[i]) * 0.35f
+                oL[i] += k * oL[i].coerceIn(0f, 100f) * 0.28f * (T.l / 88f)
                 oB[i] += k * (T.b - oB[i]) * 0.35f
+                oA[i] += k * (T.a - oA[i]) * 0.08f
             }
         }
 
-        // proteção: qualquer valor inválido volta ao pixel original (nunca sai preto)
         for (i in 0 until n) {
             if (oL[i].isNaN() || oA[i].isNaN() || oB[i].isNaN()) { oL[i] = L[i]; oA[i] = A[i]; oB[i] = B[i] }
         }
-        fromLab(oL, oA, oB, px)
-        bmp.setPixels(px, 0, cw, x0, y0, cw, ch)
-        mc.bmp.recycle()
+        fromLab(oL, oA, oB, c.px)
+        bmp.setPixels(c.px, 0, cw, c.x0, c.y0, cw, ch)
+        c.mc.bmp.recycle()
     }
 
-    private fun dilate(m: FloatArray, w: Int, h: Int, r: Int): FloatArray {
-        // dilatação aproximada: caixa + limiar
-        val b = box(m, w, h, r)
-        return FloatArray(m.size) { if (b[it] > 0.02f) 1f else 0f }
+    // ------------------------------------------------------------------ copiar make de uma foto
+
+    /**
+     * Mede a make de uma foto de referência. Batom sempre; blush só se bem marcado;
+     * sombra só se colorida; iluminador não (o brilho natural da pele confunde).
+     * Devolve as opções atuais [base] com a make da foto aplicada.
+     */
+    fun extract(bmp: Bitmap, face: Face, base: BeautyOptions): Pair<BeautyOptions, String> {
+        val c = Ctx(bmp, face)
+        val n = c.n; val fw = c.fw
+        val L = c.L; val A = c.A; val B = c.B
+        val ref = c.stats(c.polys(FOREHEAD_PT, NOSE_REF))
+        val mL = ref[0]; val muA = ref[2]; val muB = ref[3]
+        var o = base.copy(enabled = true)
+        val found = ArrayList<String>()
+        var lipC: LabColor? = null; var blushC: LabColor? = null; var shadowC: LabColor? = null
+
+        // batom
+        val outer = c.polys(LIPS_OUT, hull = false)
+        val inner = c.polys(LIPS_IN, hull = false)
+        val lipsBin = FloatArray(n) { if (outer[it] - inner[it] > 0.5f) 1f else 0f }
+        val lips = rankFilter(lipsBin, c.cw, c.ch, max(1, (fw * 0.006f).toInt()), false)
+        val li = (0 until n).filter { lips[it] > 0.5f }
+        if (li.size > 30) {
+            val lab = floatArrayOf(median(li.map { L[it] }), median(li.map { A[it] }), median(li.map { B[it] }))
+            val dE = sqrt((lab[0] - (mL - 14)).pow(2) + (lab[1] - (muA + 8)).pow(2) + (lab[2] - (muB - 4)).pow(2))
+            lipC = LabColor(lab[0], lab[1], lab[2])
+            o = o.copy(lip = (0.4f + (dE - 8f) / 25f).coerceIn(0.4f, 0.95f), lipColor = BeautyOptions.FROM_PHOTO)
+            val line = c.lines(max(2f, (fw * 0.02f).toInt().toFloat()), LIPS_IN to 1f, closed = true)
+            val lineF = gaussOf(c, line, fw * 0.01f)
+            val inn = li.filter { lineF[it] > 0.3f }
+            val out = li.filter { lineF[it] <= 0.3f }
+            var grad = 0f
+            if (inn.size > 10 && out.size > 10) {
+                val cin = hypot(inn.map { A[it] }.average(), inn.map { B[it] }.average())
+                val cout = hypot(out.map { A[it] }.average(), out.map { B[it] }.average())
+                grad = ((cin - cout) / 8.0).toFloat().coerceIn(0f, 1f)
+            }
+            o = o.copy(lipGradient = grad)
+            found += if (grad > 0.4f) "batom (degradê)" else "batom"
+        }
+        // blush
+        val ck = c.stats(c.polys(CHEEK_R, CHEEK_L))
+        val da = ck[2] - muA; val db = ck[3] - muB; val dL = ck[0] - mL
+        if (da > 6f) {
+            blushC = LabColor(min(dL, 0f) * 0.5f, da, db * 0.6f)
+            o = o.copy(blush = (da / 10f).coerceIn(0.4f, 0.9f), blushColor = BeautyOptions.FROM_PHOTO)
+            found += "blush"
+        }
+        // sombra
+        val lidA = c.polys(LID_R, LID_L)
+        val lidH = c.polys(EYE_R, EYE_L, BROW_R, BROW_L)
+        val lid = (0 until n).filter { lidA[it] - lidH[it] > 0.5f }
+        if (lid.size > 30) {
+            val lab = floatArrayOf(median(lid.map { L[it] }), median(lid.map { A[it] }), median(lid.map { B[it] }))
+            val chroma = hypot(lab[1] - muA, lab[2] - muB)
+            if (chroma > 12f) {
+                shadowC = LabColor(lab[0], lab[1], lab[2])
+                o = o.copy(shadow = (chroma / 20f).coerceIn(0.4f, 0.9f), shadowColor = BeautyOptions.FROM_PHOTO)
+                found += "sombra"
+            }
+        }
+        c.mc.bmp.recycle()
+        o = o.copy(custom = CustomMakeup(LabColor(mL, muA, muB), lipC, blushC, shadowC))
+        return o to (if (found.isEmpty()) "nenhuma make clara encontrada" else found.joinToString(", "))
     }
 }

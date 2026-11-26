@@ -1242,18 +1242,24 @@ class MainActivity : Activity(), SensorEventListener {
         beautyPanel.visibility = View.VISIBLE
         beautyContent.removeAllViews()
         val b = settings.beauty
+        val BO = com.aurora.cam.beauty.BeautyOptions
         fun save(nb: com.aurora.cam.beauty.BeautyOptions) { settings.beauty = nb; updateBeautyButton() }
         fun title(t: String) = beautyContent.addView(TextView(this).apply {
             text = t.uppercase(); textSize = 11f; setTextColor(Color.rgb(255, 213, 79)); letterSpacing = 0.08f
             setPadding(0, dp(12), 0, dp(4))
         })
+        fun hint(t: String) = beautyContent.addView(TextView(this).apply {
+            text = t; textSize = 11f; setTextColor(Color.rgb(160, 160, 160)); setPadding(0, dp(4), 0, dp(2))
+        })
         fun chipRow(items: List<Pair<String, Int?>>, selected: String?, onPick: (String) -> Unit) {
             val sv = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for ((name, color) in items) {
-                val tv = chip(name, name == selected) { onPick(name) }
+                val tv = chip(if (name == BO.FROM_PHOTO) "📷 da foto" else name, name == selected) { onPick(name) }
                 if (color != null) {
-                    val dot = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(color); setSize(dp(14), dp(14)) }
+                    val dot = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(color); setSize(dp(14), dp(14))
+                    }
                     tv.setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null)
                     tv.compoundDrawablePadding = dp(6)
                 }
@@ -1273,54 +1279,131 @@ class MainActivity : Activity(), SensorEventListener {
                     override fun onStopTrackingTouch(s: SeekBar) {}
                 })
             }
-            row.addView(t, LinearLayout.LayoutParams(dp(130), ViewGroup.LayoutParams.WRAP_CONTENT))
+            row.addView(t, LinearLayout.LayoutParams(dp(140), ViewGroup.LayoutParams.WRAP_CONTENT))
             row.addView(sb, LinearLayout.LayoutParams(0, dp(40), 1f))
             beautyContent.addView(row)
         }
+        fun colors(map: Map<String, com.aurora.cam.beauty.LabColor>, photo: com.aurora.cam.beauty.LabColor?): List<Pair<String, Int?>> {
+            val list = map.map { it.key to labToColor(it.value) as Int? }.toMutableList()
+            if (photo != null) list.add(0, BO.FROM_PHOTO to labToColor(photo))
+            return list
+        }
+        fun cur() = settings.beauty
 
+        // ---- look + copiar de foto
         title("Look")
-        val presetNames = listOf("Desligado") + com.aurora.cam.beauty.BeautyOptions.PRESETS.keys
-        val current = if (!b.enabled) "Desligado" else com.aurora.cam.beauty.BeautyOptions.PRESETS.entries.firstOrNull { it.value == b }?.key
+        val presetNames = listOf("Desligado") + BO.PRESETS.keys
+        val current = if (!b.enabled) "Desligado" else BO.PRESETS.entries.firstOrNull { it.value == b }?.key
         chipRow(presetNames.map { it to null }, current) { name ->
-            save(if (name == "Desligado") b.copy(enabled = false) else com.aurora.cam.beauty.BeautyOptions.PRESETS[name]!!)
+            save(if (name == "Desligado") b.copy(enabled = false) else BO.PRESETS[name]!!.copy(custom = b.custom))
             showBeauty()
         }
+        beautyContent.addView(TextView(this).apply {
+            text = "📷  Copiar make de uma foto"
+            textSize = 14f; setTextColor(Color.BLACK); gravity = Gravity.CENTER
+            background = getDrawable(R.drawable.chip); isSelected = true
+            setOnClickListener { pickMakeupPhoto() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { topMargin = dp(8) })
         if (!b.enabled) {
-            beautyContent.addView(TextView(this).apply {
-                text = "Escolha um look ou toque em \"Pele\" e ajuste do seu jeito. As cores foram calibradas para o seu tom (morena média, subtom quente). Barba e bigode são preservados."
-                textSize = 12f; setTextColor(Color.rgb(170, 170, 170)); setPadding(0, dp(8), 0, 0)
-            })
+            hint("Escolha um look ou copie a make de uma foto (print, foto de maquiadora, etc.). Cores calibradas para o seu tom. Barba e bigode são preservados.")
             return
         }
+        val cust = b.custom
+
         title("Pele")
-        bar("Suavização", b.smooth) { save(settings.beauty.copy(smooth = it)) }
-        bar("Textura", b.texture) { save(settings.beauty.copy(texture = it)) }
-        bar("Olheiras", b.underEye) { save(settings.beauty.copy(underEye = it)) }
-        bar("Oleosidade", b.shine) { save(settings.beauty.copy(shine = it)) }
-        bar("Luz suave 3D", b.softLight) { save(settings.beauty.copy(softLight = it)) }
+        bar("Suavização", b.smooth) { save(cur().copy(smooth = it)) }
+        bar("Manchas/espinhas", b.spots) { save(cur().copy(spots = it)) }
+        bar("Textura (poros)", b.texture) { save(cur().copy(texture = it)) }
+        bar("Olheiras", b.underEye) { save(cur().copy(underEye = it)) }
+        bar("Oleosidade", b.shine) { save(cur().copy(shine = it)) }
+        bar("Luz suave 3D", b.softLight) { save(cur().copy(softLight = it)) }
+        bar("Glow", b.glow) { save(cur().copy(glow = it)) }
+        bar("Aegyo-sal", b.aegyo) { save(cur().copy(aegyo = it)) }
 
         title("Lip tint")
-        chipRow(com.aurora.cam.beauty.BeautyOptions.LIP_COLORS.map { it.key to labToColor(it.value) }, b.lipColor) {
-            save(settings.beauty.copy(lipColor = it, lip = if (settings.beauty.lip == 0f) 0.45f else settings.beauty.lip)); showBeauty()
+        chipRow(colors(BO.LIP_COLORS, cust?.lip), b.lipColor) {
+            save(cur().copy(lipColor = it, lip = if (cur().lip == 0f) 0.6f else cur().lip)); showBeauty()
         }
-        bar("Intensidade", b.lip) { save(settings.beauty.copy(lip = it)) }
+        bar("Intensidade", b.lip) { save(cur().copy(lip = it)) }
+        bar("Degradê (coreano)", b.lipGradient) { save(cur().copy(lipGradient = it)) }
+        bar("Brilho labial", b.gloss) { save(cur().copy(gloss = it)) }
 
         title("Blush")
-        chipRow(com.aurora.cam.beauty.BeautyOptions.BLUSH_COLORS.map { it.key to labToColor(it.value) }, b.blushColor) {
-            save(settings.beauty.copy(blushColor = it, blush = if (settings.beauty.blush == 0f) 0.45f else settings.beauty.blush)); showBeauty()
+        chipRow(colors(BO.BLUSH_COLORS, null) + (if (cust?.blush != null) listOf(BO.FROM_PHOTO to null) else emptyList()), b.blushColor) {
+            save(cur().copy(blushColor = it, blush = if (cur().blush == 0f) 0.5f else cur().blush)); showBeauty()
         }
-        bar("Intensidade", b.blush) { save(settings.beauty.copy(blush = it)) }
+        bar("Intensidade", b.blush) { save(cur().copy(blush = it)) }
+        bar("Mais alto (coreano)", b.blushLift) { save(cur().copy(blushLift = it)) }
 
         title("Iluminador")
-        chipRow(com.aurora.cam.beauty.BeautyOptions.HIGHLIGHT_COLORS.map { it.key to labToColor(it.value) }, b.highlightColor) {
-            save(settings.beauty.copy(highlightColor = it, highlight = if (settings.beauty.highlight == 0f) 0.5f else settings.beauty.highlight)); showBeauty()
+        chipRow(colors(BO.HIGHLIGHT_COLORS, null), b.highlightColor) {
+            save(cur().copy(highlightColor = it, highlight = if (cur().highlight == 0f) 0.8f else cur().highlight)); showBeauty()
         }
-        bar("Intensidade", b.highlight) { save(settings.beauty.copy(highlight = it)) }
+        bar("Intensidade", b.highlight) { save(cur().copy(highlight = it)) }
 
-        beautyContent.addView(TextView(this).apply {
-            text = "Aplicado nas fotos dos modos FOTO e NOITE (o preview ainda mostra sem efeito). Tudo roda no celular, sem internet."
-            textSize = 11f; setTextColor(Color.rgb(150, 150, 150)); setPadding(0, dp(12), 0, 0)
-        })
+        title("Sombra")
+        chipRow(colors(BO.SHADOW_COLORS, cust?.shadow), b.shadowColor) {
+            save(cur().copy(shadowColor = it, shadow = if (cur().shadow == 0f) 0.5f else cur().shadow)); showBeauty()
+        }
+        bar("Intensidade", b.shadow) { save(cur().copy(shadow = it)) }
+
+        hint("Aplicado nas fotos dos modos FOTO e NOITE (o preview ainda mostra sem efeito). Tudo roda no celular, sem internet.")
+    }
+
+    // ---- copiar make de uma foto
+    private val PICK_MAKEUP = 42
+
+    private fun pickMakeupPhoto() {
+        val i = if (android.os.Build.VERSION.SDK_INT >= 33) Intent(android.provider.MediaStore.ACTION_PICK_IMAGES)
+        else Intent(Intent.ACTION_GET_CONTENT).setType("image/*")
+        @Suppress("DEPRECATION")
+        try { startActivityForResult(i, PICK_MAKEUP) } catch (_: Exception) {
+            @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), PICK_MAKEUP)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_MAKEUP || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        status("Lendo a make da foto…", 0)
+        scope.launch {
+            val result = withContext(Dispatchers.Default) {
+                try {
+                    // decodifica com no máximo ~2000 px e respeita a orientação EXIF
+                    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+                    var sample = 1
+                    while (max(o.outWidth, o.outHeight) / sample > 2000) sample *= 2
+                    val bmp = contentResolver.openInputStream(uri)?.use {
+                        android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply {
+                            inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888; inMutable = true
+                        })
+                    } ?: return@withContext null
+                    val rot = try {
+                        contentResolver.openInputStream(uri)?.use { ExifInterface(it).rotationDegrees } ?: 0
+                    } catch (_: Exception) { 0 }
+                    val face = faceMesh.detect(bmp, rot) ?: return@withContext "sem rosto" to null
+                    val (opts, found) = com.aurora.cam.beauty.BeautyEngine.extract(bmp, face, settings.beauty)
+                    bmp.recycle()
+                    found to opts
+                } catch (e: Throwable) {
+                    android.util.Log.e("AuroraBeauty", "copiar make", e)
+                    "erro" to null
+                }
+            }
+            when {
+                result == null -> status("Não consegui abrir a foto", 2500)
+                result.second == null -> status(if (result.first == "sem rosto") "Não encontrei um rosto nessa foto" else "Falha ao ler a make", 2500)
+                else -> {
+                    settings.beauty = result.second!!
+                    updateBeautyButton()
+                    status("Make copiada: ${result.first}", 3000)
+                    showBeauty()
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------ teclas / voltar

@@ -104,34 +104,53 @@ class Settings(ctx: Context) {
         set(v) = sp.edit().putInt("vden", v).apply()
     /** Beleza/maquiagem (salva como JSON). */
     var beauty: com.aurora.cam.beauty.BeautyOptions
-        get() = try {
-            val j = org.json.JSONObject(sp.getString("beauty", "{}")!!)
-            val d = com.aurora.cam.beauty.BeautyOptions()
-            com.aurora.cam.beauty.BeautyOptions(
-                enabled = j.optBoolean("enabled", d.enabled),
-                smooth = j.optDouble("smooth", d.smooth.toDouble()).toFloat(),
-                texture = j.optDouble("texture", d.texture.toDouble()).toFloat(),
-                even = j.optDouble("even", d.even.toDouble()).toFloat(),
-                underEye = j.optDouble("underEye", d.underEye.toDouble()).toFloat(),
-                shine = j.optDouble("shine", d.shine.toDouble()).toFloat(),
-                softLight = j.optDouble("softLight", d.softLight.toDouble()).toFloat(),
-                lip = j.optDouble("lip", d.lip.toDouble()).toFloat(),
-                lipColor = j.optString("lipColor", d.lipColor),
-                blush = j.optDouble("blush", d.blush.toDouble()).toFloat(),
-                blushColor = j.optString("blushColor", d.blushColor),
-                highlight = j.optDouble("highlight", d.highlight.toDouble()).toFloat(),
-                highlightColor = j.optString("highlightColor", d.highlightColor),
-            )
-        } catch (_: Exception) { com.aurora.cam.beauty.BeautyOptions() }
-        set(v) {
-            val j = org.json.JSONObject()
-                .put("enabled", v.enabled).put("smooth", v.smooth.toDouble()).put("texture", v.texture.toDouble())
-                .put("even", v.even.toDouble()).put("underEye", v.underEye.toDouble()).put("shine", v.shine.toDouble())
-                .put("softLight", v.softLight.toDouble()).put("lip", v.lip.toDouble()).put("lipColor", v.lipColor)
-                .put("blush", v.blush.toDouble()).put("blushColor", v.blushColor)
-                .put("highlight", v.highlight.toDouble()).put("highlightColor", v.highlightColor)
-            sp.edit().putString("beauty", j.toString()).apply()
+        get() = try { beautyFromJson(org.json.JSONObject(sp.getString("beauty", "{}")!!)) }
+            catch (_: Exception) { com.aurora.cam.beauty.BeautyOptions() }
+        set(v) { sp.edit().putString("beauty", beautyToJson(v).toString()).apply() }
+
+    private fun labJ(c: com.aurora.cam.beauty.LabColor?) =
+        c?.let { org.json.JSONArray(listOf(it.l.toDouble(), it.a.toDouble(), it.b.toDouble())) }
+    private fun jLab(a: org.json.JSONArray?) =
+        a?.let { com.aurora.cam.beauty.LabColor(it.getDouble(0).toFloat(), it.getDouble(1).toFloat(), it.getDouble(2).toFloat()) }
+
+    private fun beautyToJson(v: com.aurora.cam.beauty.BeautyOptions): org.json.JSONObject {
+        val j = org.json.JSONObject()
+        j.put("enabled", v.enabled)
+        for ((k, x) in listOf("smooth" to v.smooth, "spots" to v.spots, "texture" to v.texture, "even" to v.even,
+            "underEye" to v.underEye, "shine" to v.shine, "softLight" to v.softLight, "glow" to v.glow, "aegyo" to v.aegyo,
+            "lip" to v.lip, "lipGradient" to v.lipGradient, "gloss" to v.gloss, "blush" to v.blush, "blushLift" to v.blushLift,
+            "highlight" to v.highlight, "shadow" to v.shadow)) j.put(k, x.toDouble())
+        j.put("lipColor", v.lipColor); j.put("blushColor", v.blushColor)
+        j.put("highlightColor", v.highlightColor); j.put("shadowColor", v.shadowColor)
+        v.custom?.let { c ->
+            j.put("custom", org.json.JSONObject().apply {
+                put("refSkin", labJ(c.refSkin)); labJ(c.lip)?.let { put("lip", it) }
+                labJ(c.blush)?.let { put("blush", it) }; labJ(c.shadow)?.let { put("shadow", it) }
+            })
         }
+        return j
+    }
+
+    private fun beautyFromJson(j: org.json.JSONObject): com.aurora.cam.beauty.BeautyOptions {
+        val d = com.aurora.cam.beauty.BeautyOptions()
+        fun f(k: String, def: Float) = j.optDouble(k, def.toDouble()).toFloat()
+        val cj = j.optJSONObject("custom")
+        val custom = cj?.let {
+            com.aurora.cam.beauty.CustomMakeup(jLab(it.getJSONArray("refSkin"))!!, jLab(it.optJSONArray("lip")),
+                jLab(it.optJSONArray("blush")), jLab(it.optJSONArray("shadow")))
+        }
+        return com.aurora.cam.beauty.BeautyOptions(
+            enabled = j.optBoolean("enabled", d.enabled), smooth = f("smooth", d.smooth), spots = f("spots", d.spots),
+            texture = f("texture", d.texture), even = f("even", d.even), underEye = f("underEye", d.underEye),
+            shine = f("shine", d.shine), softLight = f("softLight", d.softLight), glow = f("glow", d.glow), aegyo = f("aegyo", d.aegyo),
+            lip = f("lip", d.lip), lipColor = j.optString("lipColor", d.lipColor), lipGradient = f("lipGradient", d.lipGradient),
+            gloss = f("gloss", d.gloss), blush = f("blush", d.blush), blushColor = j.optString("blushColor", d.blushColor),
+            blushLift = f("blushLift", d.blushLift), highlight = f("highlight", d.highlight),
+            highlightColor = j.optString("highlightColor", d.highlightColor), shadow = f("shadow", d.shadow),
+            shadowColor = j.optString("shadowColor", d.shadowColor), custom = custom,
+        )
+    }
+
     var lastCameraId: String?
         get() = sp.getString("camId", null)
         set(v) = sp.edit().putString("camId", v).apply()
