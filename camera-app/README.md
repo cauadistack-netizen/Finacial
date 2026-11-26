@@ -42,6 +42,15 @@ Lentes que falham ao abrir (ou abrem sem imagem) são ocultadas automaticamente;
 5. Estabilizador digital próprio (com o Estabilizador forte ligado): trajetória suavizada + corte de ~16%; no teste, tremor de 3,25 px/quadro caiu para 0,21 px. Panorâmicas são seguidas.
 O mesmo processamento aparece no preview. Se a GPU falhar, o app volta sozinho para a gravação direta (ou desligue em ⚙ → Vídeo).
 
+**Beleza e maquiagem ✨** (FOTO/NOITE), guiadas pela malha 3D de 478 pontos do rosto (MediaPipe Face Landmarker, roda no aparelho, sem internet):
+- Pele: suavização por separação de frequências (manchas somem, poros ficam), uniformização de cor, olheiras, oleosidade e "luz suave 3D" (normais da malha).
+- Preservação do tom: a cor média da pele depois do efeito é forçada a ser igual à original (não clareia).
+- Barba/bigode/sobrancelhas detectados e excluídos automaticamente.
+- Lip tint (natural, berry, coral, tijolo, cacau), blush (terracota, pêssego, rosado, bronze) e iluminador (dourado, champagne, bronze), com intensidade; o iluminador fica mais forte onde a superfície encara a luz.
+- Looks prontos: Pele, Natural, Marcante. Cores calibradas para pele morena média de subtom quente.
+- Versão Kotlin validada contra o protótipo (diferença média < 0,2/255).
+O modelo `face_landmarker.task` é do Google MediaPipe (Apache 2.0).
+
 Extras: zoom por pinça e botões (0.6x/1x/2x…), troca para lentes com ID próprio (ultra-wide/macro quando expostas), toque para focar/medir (toque longo cancela),
 timer 3/10 s, grade 3x3 / 4x4, nível eletrônico, flash/lanterna, 4:3 ou 16:9, volume = disparador,
 opção de salvar a foto original junto para comparar, e uma tela com tudo que cada câmera do aparelho expõe.

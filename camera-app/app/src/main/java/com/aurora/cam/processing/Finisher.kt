@@ -41,9 +41,10 @@ object Finisher {
     private fun lin(v: Float): Float = toLin[(v.coerceIn(0f, 1f) * LUT).toInt()]
     private fun gam(v: Float): Float = toGamma[(v.coerceIn(0f, 1f) * LUT).toInt()]
 
-    fun finish(img: MergedImage, p: FinishParams, out: OutputStream, quality: Int) {
+    fun finish(img: MergedImage, p: FinishParams, out: OutputStream, quality: Int, post: ((Bitmap) -> Unit)? = null) {
         val bmp = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888)
         render(img, p) { y0, rows, px -> synchronized(bmp) { bmp.setPixels(px, 0, img.width, 0, y0, img.width, rows) } }
+        post?.let { try { it(bmp) } catch (e: Throwable) { android.util.Log.e("AuroraCam", "pós-processamento", e) } }
         bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
         bmp.recycle()
     }

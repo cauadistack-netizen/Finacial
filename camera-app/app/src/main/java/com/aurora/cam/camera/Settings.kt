@@ -102,6 +102,36 @@ class Settings(ctx: Context) {
     var videoDenoise: Int     // 0..90
         get() = sp.getInt("vden", 65)
         set(v) = sp.edit().putInt("vden", v).apply()
+    /** Beleza/maquiagem (salva como JSON). */
+    var beauty: com.aurora.cam.beauty.BeautyOptions
+        get() = try {
+            val j = org.json.JSONObject(sp.getString("beauty", "{}")!!)
+            val d = com.aurora.cam.beauty.BeautyOptions()
+            com.aurora.cam.beauty.BeautyOptions(
+                enabled = j.optBoolean("enabled", d.enabled),
+                smooth = j.optDouble("smooth", d.smooth.toDouble()).toFloat(),
+                texture = j.optDouble("texture", d.texture.toDouble()).toFloat(),
+                even = j.optDouble("even", d.even.toDouble()).toFloat(),
+                underEye = j.optDouble("underEye", d.underEye.toDouble()).toFloat(),
+                shine = j.optDouble("shine", d.shine.toDouble()).toFloat(),
+                softLight = j.optDouble("softLight", d.softLight.toDouble()).toFloat(),
+                lip = j.optDouble("lip", d.lip.toDouble()).toFloat(),
+                lipColor = j.optString("lipColor", d.lipColor),
+                blush = j.optDouble("blush", d.blush.toDouble()).toFloat(),
+                blushColor = j.optString("blushColor", d.blushColor),
+                highlight = j.optDouble("highlight", d.highlight.toDouble()).toFloat(),
+                highlightColor = j.optString("highlightColor", d.highlightColor),
+            )
+        } catch (_: Exception) { com.aurora.cam.beauty.BeautyOptions() }
+        set(v) {
+            val j = org.json.JSONObject()
+                .put("enabled", v.enabled).put("smooth", v.smooth.toDouble()).put("texture", v.texture.toDouble())
+                .put("even", v.even.toDouble()).put("underEye", v.underEye.toDouble()).put("shine", v.shine.toDouble())
+                .put("softLight", v.softLight.toDouble()).put("lip", v.lip.toDouble()).put("lipColor", v.lipColor)
+                .put("blush", v.blush.toDouble()).put("blushColor", v.blushColor)
+                .put("highlight", v.highlight.toDouble()).put("highlightColor", v.highlightColor)
+            sp.edit().putString("beauty", j.toString()).apply()
+        }
     var lastCameraId: String?
         get() = sp.getString("camId", null)
         set(v) = sp.edit().putString("camId", v).apply()

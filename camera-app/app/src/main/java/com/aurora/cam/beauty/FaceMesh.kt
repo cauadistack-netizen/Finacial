@@ -1,0 +1,111 @@
+package com.aurora.cam.beauty
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.util.Log
+import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
+import kotlin.math.max
+import kotlin.math.sqrt
+
+/**
+ * Malha 3D do rosto (478 pontos) com o MediaPipe Face Landmarker, 100% no aparelho.
+ */
+class FaceMesh(private val ctx: Context) {
+    private var landmarker: FaceLandmarker? = null
+
+    val tris: IntArray by lazy {
+        ctx.assets.open("face_tris.txt").bufferedReader().readText().trim().split(" ").map { it.toInt() }.toIntArray()
+    }
+
+    @Synchronized
+    private fun get(): FaceLandmarker {
+        landmarker?.let { return it }
+        val opts = FaceLandmarker.FaceLandmarkerOptions.builder()
+            .setBaseOptions(BaseOptions.builder().setModelAssetPath("face_landmarker.task").build())
+            .setRunningMode(RunningMode.IMAGE)
+            .setNumFaces(1)
+            .setMinFaceDetectionConfidence(0.5f)
+            .build()
+        return FaceLandmarker.createFromOptions(ctx, opts).also { landmarker = it }
+    }
+
+    /**
+     * Detecta o rosto em [bmp]. [rotationDeg] é quanto a imagem precisa girar (horário)
+     * para ficar em pé (a orientação EXIF): o detector funciona com o rosto em pé.
+     * Devolve os pontos já nas coordenadas (pixels) de [bmp].
+     */
+    fun detect(bmp: Bitmap, rotationDeg: Int): BeautyEngine.Face? = try {
+        val s = 640f / max(bmp.width, bmp.height)
+        val m = Matrix().apply { postScale(s, s); postRotate(rotationDeg.toFloat()) }
+        val small = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        val res = get().detect(BitmapImageBuilder(small).build())
+        val sw = small.width.toFloat()
+        val sh = small.height.toFloat()
+        small.recycle()
+        val lms = res.faceLandmarks().firstOrNull()
+        if (lms == null || lms.size < 468) null else {
+            val n = lms.size
+            // espaço "em pé" (pixels da imagem pequena)
+            val ux = FloatArray(n) { lms[it].x() }
+            val uy = FloatArray(n) { lms[it].y() }
+            val px = FloatArray(n) { ux[it] * sw }
+            val py = FloatArray(n) { uy[it] * sh }
+            val pz = FloatArray(n) { lms[it].z() * sw }
+            val (facing, up) = computeNormals(px, py, pz, tris)
+            // volta para as coordenadas do bitmap original
+            val W = bmp.width.toFloat()
+            val H = bmp.height.toFloat()
+            val x = FloatArray(n)
+            val y = FloatArray(n)
+            for (i in 0 until n) {
+                val u = ux[i]; val v = uy[i]
+                val (nx, ny) = when (((rotationDeg % 360) + 360) % 360) {
+                    90 -> v to (1f - u)
+                    180 -> (1f - u) to (1f - v)
+                    270 -> (1f - v) to u
+                    else -> u to v
+                }
+                x[i] = nx * W; y[i] = ny * H
+            }
+            BeautyEngine.Face(x, y, facing, up)
+        }
+    } catch (e: Throwable) {
+        Log.e("AuroraBeauty", "detecção de rosto", e)
+        null
+    }
+
+    fun close() { try { landmarker?.close() } catch (_: Exception) {}; landmarker = null }
+
+    companion object {
+    /** Normais por vértice: quanto cada ponto encara a câmera e quanto aponta para cima. */
+    fun computeNormals(x: FloatArray, y: FloatArray, z: FloatArray, t: IntArray): Pair<FloatArray, FloatArray> {
+        val n = x.size
+        val nx = FloatArray(n); val ny = FloatArray(n); val nz = FloatArray(n)
+        var k = 0
+        while (k + 2 < t.size) {
+            val a = t[k]; val b = t[k + 1]; val c = t[k + 2]
+            k += 3
+            if (a >= n || b >= n || c >= n) continue
+            val e1x = x[b] - x[a]; val e1y = y[b] - y[a]; val e1z = z[b] - z[a]
+            val e2x = x[c] - x[a]; val e2y = y[c] - y[a]; val e2z = z[c] - z[a]
+            var cx = e1y * e2z - e1z * e2y
+            var cy = e1z * e2x - e1x * e2z
+            var cz = e1x * e2y - e1y * e2x
+            if (cz > 0) { cx = -cx; cy = -cy; cz = -cz }   // normal apontando para a câmera
+            for (v in intArrayOf(a, b, c)) { nx[v] += cx; ny[v] += cy; nz[v] += cz }
+        }
+        val facing = FloatArray(n)
+        val up = FloatArray(n)
+        for (i in 0 until n) {
+            val len = sqrt(nx[i] * nx[i] + ny[i] * ny[i] + nz[i] * nz[i]) + 1e-6f
+            facing[i] = (-nz[i] / len).coerceIn(0f, 1f)
+            up[i] = (-ny[i] / len).coerceIn(0f, 1f)
+        }
+        return facing to up
+    }
+    }
+}

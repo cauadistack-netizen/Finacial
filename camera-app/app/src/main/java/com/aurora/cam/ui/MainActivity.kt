@@ -33,6 +33,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ImageButton
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -111,6 +112,10 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var btnRatio: TextView
     private lateinit var btnSwitch: TextView
     private lateinit var btnLive: TextView
+    private lateinit var btnBeauty: TextView
+    private lateinit var beautyPanel: ScrollView
+    private lateinit var beautyContent: LinearLayout
+    private val faceMesh by lazy { com.aurora.cam.beauty.FaceMesh(applicationContext) }
     private val liveRing = LiveRing()
     private lateinit var evRow: LinearLayout
     private lateinit var evSeek: SeekBar
@@ -209,7 +214,7 @@ class MainActivity : Activity(), SensorEventListener {
                 deviceDeg = o
                 val snapped = ((o + 45) / 90 * 90) % 360
                 val rot = -snapped.toFloat()
-                for (v in listOf(btnFlash, btnLive, btnTimer, btnGrid, btnRatio, btnSwitch, thumb)) {
+                for (v in listOf(btnFlash, btnLive, btnBeauty, btnTimer, btnGrid, btnRatio, btnSwitch, thumb)) {
                     if (v.rotation != rot) v.animate().rotation(if (rot < -180) rot + 360 else rot).setDuration(200).start()
                 }
             }
@@ -432,6 +437,7 @@ class MainActivity : Activity(), SensorEventListener {
         val job = BurstJob(
             plan.frames, fp, settings.ghostRobustness / 100f, settings.jpegQuality, metaD, settings.saveOriginal,
             minSharpness = if (settings.stabilizer && !stable) 0.62f else 0f,
+            beauty = settings.beauty.takeIf { it.enabled },
         )
 
         capturing = true
@@ -444,7 +450,7 @@ class MainActivity : Activity(), SensorEventListener {
             status(if (secs > 1.0) "Segure firme… %.1fs".format(secs) else "Segure firme…", 0)
         }
 
-        val processor = BurstProcessor(contentResolver, cacheDir)
+        val processor = BurstProcessor(contentResolver, cacheDir, if (settings.beauty.enabled) faceMesh else null)
         val work = scope.launch(Dispatchers.Default) {
             val uri = try {
                 processor.run(frames, job) { msg -> main.post { if (!capturing) status(msg, 0) } }
@@ -709,6 +715,9 @@ class MainActivity : Activity(), SensorEventListener {
         btnRatio = findViewById(R.id.btnRatio)
         btnSwitch = findViewById(R.id.btnSwitch)
         btnLive = findViewById(R.id.btnLive)
+        btnBeauty = findViewById(R.id.btnBeauty)
+        beautyPanel = findViewById(R.id.beautyPanel)
+        beautyContent = findViewById(R.id.beautyContent)
         evRow = findViewById(R.id.evRow)
         evSeek = findViewById(R.id.evSeek)
         evValue = findViewById(R.id.evValue)
@@ -734,6 +743,10 @@ class MainActivity : Activity(), SensorEventListener {
             btnFlash.text = c.flash.label
             c.refresh()
         }
+        btnBeauty.setOnClickListener {
+            if (beautyPanel.visibility == View.VISIBLE) beautyPanel.visibility = View.GONE else showBeauty()
+        }
+        updateBeautyButton()
         btnLive.setOnClickListener {
             if (capturing) return@setOnClickListener
             settings.livePhoto = !settings.livePhoto
@@ -1210,6 +1223,106 @@ class MainActivity : Activity(), SensorEventListener {
         settingsContent.addView(row)
     }
 
+    // ------------------------------------------------------------------ beleza / maquiagem
+
+    private fun updateBeautyButton() {
+        val on = settings.beauty.enabled
+        btnBeauty.setTextColor(if (on) Color.rgb(255, 213, 79) else Color.WHITE)
+        btnBeauty.alpha = if (on) 1f else 0.7f
+    }
+
+    private fun labToColor(c: com.aurora.cam.beauty.LabColor): Int {
+        val out = IntArray(1)
+        com.aurora.cam.beauty.BeautyEngine.fromLab(floatArrayOf(c.l), floatArrayOf(c.a), floatArrayOf(c.b), out)
+        return out[0]
+    }
+
+    private fun showBeauty() {
+        settingsPanel.visibility = View.GONE
+        beautyPanel.visibility = View.VISIBLE
+        beautyContent.removeAllViews()
+        val b = settings.beauty
+        fun save(nb: com.aurora.cam.beauty.BeautyOptions) { settings.beauty = nb; updateBeautyButton() }
+        fun title(t: String) = beautyContent.addView(TextView(this).apply {
+            text = t.uppercase(); textSize = 11f; setTextColor(Color.rgb(255, 213, 79)); letterSpacing = 0.08f
+            setPadding(0, dp(12), 0, dp(4))
+        })
+        fun chipRow(items: List<Pair<String, Int?>>, selected: String?, onPick: (String) -> Unit) {
+            val sv = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((name, color) in items) {
+                val tv = chip(name, name == selected) { onPick(name) }
+                if (color != null) {
+                    val dot = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(color); setSize(dp(14), dp(14)) }
+                    tv.setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null)
+                    tv.compoundDrawablePadding = dp(6)
+                }
+                row.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginEnd = dp(6) })
+            }
+            sv.addView(row)
+            beautyContent.addView(sv)
+        }
+        fun bar(label: String, value: Float, onChange: (Float) -> Unit) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val t = TextView(this).apply { text = "$label ${(value * 100).roundToInt()}%"; textSize = 13f; setTextColor(Color.WHITE) }
+            val sb = SeekBar(this).apply {
+                max = 100; progress = (value * 100).roundToInt()
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar, p: Int, f: Boolean) { if (f) { t.text = "$label $p%"; onChange(p / 100f) } }
+                    override fun onStartTrackingTouch(s: SeekBar) {}
+                    override fun onStopTrackingTouch(s: SeekBar) {}
+                })
+            }
+            row.addView(t, LinearLayout.LayoutParams(dp(130), ViewGroup.LayoutParams.WRAP_CONTENT))
+            row.addView(sb, LinearLayout.LayoutParams(0, dp(40), 1f))
+            beautyContent.addView(row)
+        }
+
+        title("Look")
+        val presetNames = listOf("Desligado") + com.aurora.cam.beauty.BeautyOptions.PRESETS.keys
+        val current = if (!b.enabled) "Desligado" else com.aurora.cam.beauty.BeautyOptions.PRESETS.entries.firstOrNull { it.value == b }?.key
+        chipRow(presetNames.map { it to null }, current) { name ->
+            save(if (name == "Desligado") b.copy(enabled = false) else com.aurora.cam.beauty.BeautyOptions.PRESETS[name]!!)
+            showBeauty()
+        }
+        if (!b.enabled) {
+            beautyContent.addView(TextView(this).apply {
+                text = "Escolha um look ou toque em \"Pele\" e ajuste do seu jeito. As cores foram calibradas para o seu tom (morena média, subtom quente). Barba e bigode são preservados."
+                textSize = 12f; setTextColor(Color.rgb(170, 170, 170)); setPadding(0, dp(8), 0, 0)
+            })
+            return
+        }
+        title("Pele")
+        bar("Suavização", b.smooth) { save(settings.beauty.copy(smooth = it)) }
+        bar("Textura", b.texture) { save(settings.beauty.copy(texture = it)) }
+        bar("Olheiras", b.underEye) { save(settings.beauty.copy(underEye = it)) }
+        bar("Oleosidade", b.shine) { save(settings.beauty.copy(shine = it)) }
+        bar("Luz suave 3D", b.softLight) { save(settings.beauty.copy(softLight = it)) }
+
+        title("Lip tint")
+        chipRow(com.aurora.cam.beauty.BeautyOptions.LIP_COLORS.map { it.key to labToColor(it.value) }, b.lipColor) {
+            save(settings.beauty.copy(lipColor = it, lip = if (settings.beauty.lip == 0f) 0.45f else settings.beauty.lip)); showBeauty()
+        }
+        bar("Intensidade", b.lip) { save(settings.beauty.copy(lip = it)) }
+
+        title("Blush")
+        chipRow(com.aurora.cam.beauty.BeautyOptions.BLUSH_COLORS.map { it.key to labToColor(it.value) }, b.blushColor) {
+            save(settings.beauty.copy(blushColor = it, blush = if (settings.beauty.blush == 0f) 0.45f else settings.beauty.blush)); showBeauty()
+        }
+        bar("Intensidade", b.blush) { save(settings.beauty.copy(blush = it)) }
+
+        title("Iluminador")
+        chipRow(com.aurora.cam.beauty.BeautyOptions.HIGHLIGHT_COLORS.map { it.key to labToColor(it.value) }, b.highlightColor) {
+            save(settings.beauty.copy(highlightColor = it, highlight = if (settings.beauty.highlight == 0f) 0.5f else settings.beauty.highlight)); showBeauty()
+        }
+        bar("Intensidade", b.highlight) { save(settings.beauty.copy(highlight = it)) }
+
+        beautyContent.addView(TextView(this).apply {
+            text = "Aplicado nas fotos dos modos FOTO e NOITE (o preview ainda mostra sem efeito). Tudo roda no celular, sem internet."
+            textSize = 11f; setTextColor(Color.rgb(150, 150, 150)); setPadding(0, dp(12), 0, 0)
+        })
+    }
+
     // ------------------------------------------------------------------ teclas / voltar
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -1225,6 +1338,7 @@ class MainActivity : Activity(), SensorEventListener {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (settingsPanel.visibility == View.VISIBLE) { settingsPanel.visibility = View.GONE; return }
+        if (beautyPanel.visibility == View.VISIBLE) { beautyPanel.visibility = View.GONE; return }
         @Suppress("DEPRECATION") super.onBackPressed()
     }
 

@@ -31,6 +31,8 @@ data class BurstJob(
     val saveOriginal: Boolean,
     /** Quadros com nitidez abaixo desta fração da referência são descartados (0 = nunca). */
     val minSharpness: Float = 0f,
+    /** Beleza/maquiagem (null = desligada). */
+    val beauty: com.aurora.cam.beauty.BeautyOptions? = null,
 )
 
 /**
@@ -38,7 +40,11 @@ data class BurstJob(
  * os primeiros como referência, alinha e funde os demais, faz o acabamento e salva.
  * Só a referência + acumuladores ficam na memória, então dá para fundir 15+ quadros.
  */
-class BurstProcessor(private val cr: ContentResolver, private val cacheDir: File) {
+class BurstProcessor(
+    private val cr: ContentResolver,
+    private val cacheDir: File,
+    private val faceMesh: com.aurora.cam.beauty.FaceMesh? = null,
+) {
 
     suspend fun run(
         frames: ReceiveChannel<YuvFrame>,
@@ -78,7 +84,19 @@ class BurstProcessor(private val cr: ContentResolver, private val cacheDir: File
         // JPEG + EXIF num arquivo temporário (assim dá para anexar o vídeo da Live depois)
         val tmpJpg = File(cacheDir, "aur_${System.nanoTime()}.jpg")
         try {
-            tmpJpg.outputStream().buffered().use { Finisher.finish(merged, job.finish, it, job.jpegQuality) }
+            val beauty = job.beauty?.takeIf { it.enabled && faceMesh != null }
+            val rotDeg = when (meta.exifOrientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                else -> 0
+            }
+            val post: ((android.graphics.Bitmap) -> Unit)? = if (beauty == null) null else { bmp ->
+                progress("Beleza…")
+                val face = faceMesh!!.detect(bmp, rotDeg)
+                if (face != null) com.aurora.cam.beauty.BeautyEngine.apply(bmp, face, faceMesh.tris, beauty)
+            }
+            tmpJpg.outputStream().buffered().use { Finisher.finish(merged, job.finish, it, job.jpegQuality, post) }
             ExifInterface(tmpJpg.absolutePath).apply { writeExifTags(this, meta, merged.frames); saveAttributes() }
         } catch (e: Exception) {
             Log.e("AuroraCam", "Falha ao gerar JPEG", e)
