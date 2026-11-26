@@ -92,6 +92,16 @@ class Settings(ctx: Context) {
     var livePhoto: Boolean
         get() = sp.getBoolean("live", true)
         set(v) = sp.edit().putBoolean("live", v).apply()
+    /** Vídeo processado pela GPU com o acabamento da foto. */
+    var videoProcessing: Boolean
+        get() = sp.getBoolean("vproc", true)
+        set(v) = sp.edit().putBoolean("vproc", v).apply()
+    var videoHdr: Boolean
+        get() = sp.getBoolean("vhdr", true)
+        set(v) = sp.edit().putBoolean("vhdr", v).apply()
+    var videoDenoise: Int     // 0..90
+        get() = sp.getInt("vden", 65)
+        set(v) = sp.edit().putInt("vden", v).apply()
     var lastCameraId: String?
         get() = sp.getString("camId", null)
         set(v) = sp.edit().putString("camId", v).apply()

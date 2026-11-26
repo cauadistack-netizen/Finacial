@@ -1105,6 +1105,16 @@ class MainActivity : Activity(), SensorEventListener {
         choice("Quadros por segundo", listOf("30", "60"), if (settings.videoFps == 60) 1 else 0) {
             settings.videoFps = if (it == 1) 60 else 30; if (mode == Mode.VIDEO) reconfigure()
         }
+        toggle("Processamento Aurora (GPU): qualidade de foto no vídeo", settings.videoProcessing) {
+            settings.videoProcessing = it; if (mode == Mode.VIDEO) reconfigure()
+        }
+        note("Cada quadro passa por redução de ruído temporal (quadros anteriores alinhados, sem fantasma), HDR local, cor, contraste e nitidez iguais aos da foto, e pelo estabilizador digital (se o Estabilizador forte estiver ligado; corte de ~16%). Se a GPU não aguentar no seu aparelho, desligue para gravar no modo direto.")
+        toggle("HDR de vídeo (protege céu e luzes)", settings.videoHdr) {
+            settings.videoHdr = it; controller?.applyVideoParams(); if (mode == Mode.VIDEO) controller?.refresh()
+        }
+        slider("Redução de ruído do vídeo", 0, 90, settings.videoDenoise, { "$it%" }) {
+            settings.videoDenoise = it; controller?.applyVideoParams()
+        }
         toggle("HEVC (H.265) — arquivos menores", settings.videoHevc) { settings.videoHevc = it }
         toggle("Estabilização eletrônica", settings.videoStab) { settings.videoStab = it; if (mode == Mode.VIDEO) reconfigure() }
 
@@ -1131,7 +1141,7 @@ class MainActivity : Activity(), SensorEventListener {
             setTextColor(Color.BLACK)
             background = getDrawable(R.drawable.chip)
             isSelected = true
-            setOnClickListener { settingsPanel.visibility = View.GONE }
+            setOnClickListener { settingsPanel.visibility = View.GONE; controller?.applyVideoParams() }
         }
         settingsContent.addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(24) })
         settingsPanel.visibility = View.VISIBLE

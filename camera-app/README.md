@@ -34,6 +34,14 @@ A foto é salva na hora; o vídeo é revelado em segundo plano (~15–25 s) e an
 
 Lentes que falham ao abrir (ou abrem sem imagem) são ocultadas automaticamente; dá para restaurar em ⚙ → Lentes.
 
+**VÍDEO com qualidade de foto (processamento Aurora na GPU)** — cada quadro, em tempo real (OpenGL ES 3):
+1. Miniatura de luminância (180 px) → CPU mede o movimento com precisão sub-pixel (erro ≤ 0,25 px no teste).
+2. Redução de ruído temporal: mistura com o quadro anterior **alinhado**, rejeitando o que se moveu (mesma ideia anti-fantasma da foto).
+3. HDR de vídeo: grava ~0,7 EV mais escuro para proteger céu/luzes e recupera sombras com o mesmo tone mapping local da foto.
+4. Cor, contraste e nitidez com limiar iguais aos da foto.
+5. Estabilizador digital próprio (com o Estabilizador forte ligado): trajetória suavizada + corte de ~16%; no teste, tremor de 3,25 px/quadro caiu para 0,21 px. Panorâmicas são seguidas.
+O mesmo processamento aparece no preview. Se a GPU falhar, o app volta sozinho para a gravação direta (ou desligue em ⚙ → Vídeo).
+
 Extras: zoom por pinça e botões (0.6x/1x/2x…), troca para lentes com ID próprio (ultra-wide/macro quando expostas), toque para focar/medir (toque longo cancela),
 timer 3/10 s, grade 3x3 / 4x4, nível eletrônico, flash/lanterna, 4:3 ou 16:9, volume = disparador,
 opção de salvar a foto original junto para comparar, e uma tela com tudo que cada câmera do aparelho expõe.

@@ -33,6 +33,11 @@ import com.aurora.cam.processing.BurstProcessor
 import com.aurora.cam.processing.CaptureMeta
 import com.aurora.cam.processing.MediaSaver
 import com.aurora.cam.processing.YuvFrame
+import com.aurora.cam.video.VideoParams
+import com.aurora.cam.video.VideoPipeline
+import android.media.MediaCodecList
+import android.media.MediaFormat
+import android.util.Range
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -101,6 +106,13 @@ class CameraController(
     var recording = false
         private set
 
+    // ---- vídeo processado na GPU (mesmo acabamento da foto)
+    private var pipeline: VideoPipeline? = null
+    val videoParams = VideoParams()
+    /** true quando o modo VÍDEO está passando pelo pipeline da GPU. */
+    var glVideo = false
+        private set
+
     var mode: Mode = Mode.PHOTO
         private set
     var burstSupported = false
@@ -133,6 +145,7 @@ class CameraController(
     private val repeatingCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
             lastResult = result
+            if (glVideo) result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { videoParams.iso = it }
             if (result.get(CaptureResult.CONTROL_AE_MODE) != CameraMetadata.CONTROL_AE_MODE_OFF) {
                 result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { lastAeExposure = it }
                 result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { lastAeIso = it }
@@ -172,10 +185,17 @@ class CameraController(
         session = null
         try { device?.close() } catch (_: Exception) {}
         device = null
+        releasePipeline()
         releaseOutputs()
         camThread.quitSafely()
         imgThread.quitSafely()
         liveThread.quitSafely()
+    }
+
+    private fun releasePipeline() {
+        pipeline?.release()
+        pipeline = null
+        glVideo = false
     }
 
     private fun releaseOutputs() {
@@ -219,11 +239,20 @@ class CameraController(
         session = null
         releaseOutputs()
 
+        releasePipeline()   // solta a TextureView antes que a câmera volte a usá-la
+
         val r169 = newMode == Mode.VIDEO || settings.ratio169
         previewSize = info.previewSize(r169)
-        texture.setDefaultBufferSize(previewSize.width, previewSize.height)
         onPreviewSize(previewSize)
         previewSurface?.release()
+        previewSurface = null
+
+        if (newMode == Mode.VIDEO && settings.videoProcessing && configureGlVideo(texture)) {
+            startPreview()
+            return
+        }
+
+        texture.setDefaultBufferSize(previewSize.width, previewSize.height)
         val prev = Surface(texture)
         previewSurface = prev
 
@@ -269,6 +298,58 @@ class CameraController(
         }
         if (session == null) throw RuntimeException("Não foi possível configurar a câmera")
         startPreview()
+    }
+
+    /**
+     * Vídeo pela GPU: câmera -> textura -> redução de ruído temporal + HDR local + cor +
+     * nitidez + estabilizador -> preview e gravador. Se algo falhar, volta ao modo direto.
+     */
+    private suspend fun configureGlVideo(texture: SurfaceTexture): Boolean {
+        val vs = videoSize()
+        val stSizes = info.map.getOutputSizes(SurfaceTexture::class.java)?.toList() ?: emptyList()
+        val inSize = if (vs in stSizes) vs else stSizes
+            .filter { kotlin.math.abs(it.width.toFloat() / it.height - vs.width.toFloat() / vs.height) < 0.02f && it.width <= vs.width }
+            .maxByOrNull { it.width.toLong() * it.height } ?: return false
+        applyVideoParams()
+        val p = VideoPipeline(texture, inSize.width, inSize.height, videoParams)
+        p.onError = { msg -> onError?.invoke("Vídeo (GPU): $msg") }
+        val input = try {
+            withTimeoutOrNull(4000) { p.start().await() }
+        } catch (e: Exception) { Log.e(TAG, "GPU", e); null }
+        if (input == null) { p.release(); return false }
+        val s = createSession(listOf(input))
+        if (s == null) { p.release(); return false }
+        pipeline = p
+        session = s
+        glVideo = true
+        glInSize = inSize
+        return true
+    }
+
+    private var glInSize: Size? = null
+
+    /** Copia as preferências para o processamento de vídeo (chamado também ao mudar ajustes). */
+    fun applyVideoParams() {
+        videoParams.shadowLift = settings.shadowLift / 100f * 0.85f
+        videoParams.sharpen = settings.sharpen / 100f * 0.8f
+        videoParams.saturation = settings.saturation / 100f
+        videoParams.denoise = settings.videoDenoise / 100f
+        videoParams.eis = settings.stabilizer
+        videoParams.exposureGain = if (settings.videoHdr) 2f.pow(videoHdrSteps() * info.evStep) else 1f
+    }
+
+    /** Passos de subexposição do HDR de vídeo (protege as altas luzes; a GPU recupera as sombras). */
+    private fun videoHdrSteps(): Int =
+        if (!settings.videoHdr) 0 else CameraInfo.clampInt((0.7f / info.evStep).roundToInt(), Range(0, -info.evRange.lower))
+
+    private fun encoderSupports(w: Int, h: Int): Boolean {
+        val mime = if (settings.videoHevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
+        return try {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { ci ->
+                ci.isEncoder && ci.supportedTypes.any { it.equals(mime, true) } &&
+                    ci.getCapabilitiesForType(mime).videoCapabilities?.isSizeSupported(w, h) == true
+            }
+        } catch (_: Exception) { false }
     }
 
     private suspend fun configureJpeg(prev: Surface, r169: Boolean, wantRaw: Boolean) {
@@ -372,8 +453,9 @@ class CameraController(
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, CameraInfo.clampInt(pro.evSteps, info.evRange))
         } else {
             b.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
-            if (mode != Mode.VIDEO || userEvSteps != 0)
-                b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, CameraInfo.clampInt(userEvSteps, info.evRange))
+            val hdrSteps = if (mode == Mode.VIDEO && glVideo) videoHdrSteps() else 0
+            if (mode != Mode.VIDEO || userEvSteps != 0 || hdrSteps != 0)
+                b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, CameraInfo.clampInt(userEvSteps - hdrSteps, info.evRange))
         }
         b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
         if (flash == FlashMode.TORCH) b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
@@ -386,10 +468,13 @@ class CameraController(
         val b = dev.createCaptureRequest(tmpl)
         previewSurface?.let { b.addTarget(it) }
         liveReader?.let { b.addTarget(it.surface) }
+        if (glVideo) pipeline?.inputSurface?.let { b.addTarget(it) }
         if (mode == Mode.VIDEO) {
-            if (recording) videoSurface?.let { b.addTarget(it) }
+            if (recording && !glVideo) videoSurface?.let { b.addTarget(it) }
             info.bestFpsRange(effectiveFps(), true)?.let { b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
-            if (settings.videoStab) {
+            // com o estabilizador próprio da GPU ativo, o do fabricante fica desligado (OIS continua)
+            val ownEis = glVideo && settings.stabilizer
+            if (settings.videoStab && !ownEis) {
                 // PREVIEW_STABILIZATION (Android 13+) é o modo mais forte que o fabricante expõe
                 val strong = Build.VERSION.SDK_INT >= 33 &&
                     CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION in info.videoStabModes
@@ -831,7 +916,7 @@ class CameraController(
         return sizes.firstOrNull { it.height <= settings.videoRes } ?: sizes.lastOrNull() ?: Size(1920, 1080)
     }
 
-    private fun buildRecorder(surface: Surface, path: String?, fd: java.io.FileDescriptor?, size: Size, audio: Boolean): MediaRecorder {
+    private fun buildRecorder(surface: Surface?, path: String?, fd: java.io.FileDescriptor?, size: Size, audio: Boolean): MediaRecorder {
         val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else @Suppress("DEPRECATION") MediaRecorder()
         val fps = effectiveFps()
         if (audio) r.setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
@@ -855,11 +940,12 @@ class CameraController(
             r.setAudioSamplingRate(48_000)
             r.setAudioChannels(2)
         }
-        r.setInputSurface(surface)
+        if (surface != null) r.setInputSurface(surface)
         return r
     }
 
     fun startRecording(deviceDeg: Int, audio: Boolean): Boolean {
+        if (glVideo) return startGlRecording(deviceDeg, audio)
         val surf = videoSurface ?: return false
         val cr = ctx.contentResolver
         val uri = MediaSaver.createVideo(cr, MediaSaver.newName("AUR_VID_", ".mp4")) ?: return false
@@ -885,10 +971,58 @@ class CameraController(
         }
     }
 
+    /** Gravação com o vídeo processado pela GPU (o gravador recebe os quadros já revelados). */
+    private fun startGlRecording(deviceDeg: Int, audio: Boolean): Boolean {
+        val p = pipeline ?: return false
+        val inS = glInSize ?: return false
+        val cr = ctx.contentResolver
+        val uri = MediaSaver.createVideo(cr, MediaSaver.newName("AUR_VID_", ".mp4")) ?: return false
+        // quadros saem "em pé"; se o codificador não aceitar retrato, gira para paisagem
+        val upW = min(inS.width, inS.height)
+        val upH = max(inS.width, inS.height)
+        val portraitOk = encoderSupports(upW, upH)
+        val encSize = if (portraitOk) Size(upW, upH) else Size(upH, upW)
+        val base = (jpegOrientation(deviceDeg) - jpegOrientation(0) + 360) % 360
+        val hint = if (portraitOk) base else (base + 270) % 360
+        return try {
+            val pfd = cr.openFileDescriptor(uri, "rw")!!
+            val r = buildRecorder(null, null, pfd.fileDescriptor, encSize, audio)
+            r.setOrientationHint(hint)
+            r.prepare()
+            pfd.close()
+            p.setEncoder(r.surface, encSize.width, encSize.height, !portraitOk)
+            if (!p.encoderAttached) throw IllegalStateException("GPU não conectou ao gravador")
+            r.start()
+            recorder = r
+            videoUri = uri
+            recording = true
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "gravar (GPU)", e)
+            p.setEncoder(null, 0, 0, false)
+            recording = false
+            recorder?.release(); recorder = null
+            MediaSaver.discard(cr, uri)
+            false
+        }
+    }
+
     fun stopRecording(): Uri? {
         val r = recorder ?: return null
         val uri = videoUri
         recording = false
+        if (glVideo) {
+            pipeline?.setEncoder(null, 0, 0, false)
+            var ok = true
+            try { r.stop() } catch (e: Exception) { ok = false }
+            r.release()
+            recorder = null
+            videoUri = null
+            if (uri != null) {
+                if (ok) MediaSaver.publish(ctx.contentResolver, uri) else MediaSaver.discard(ctx.contentResolver, uri)
+            }
+            return if (ok) uri else null
+        }
         try { session?.stopRepeating() } catch (_: Exception) {}
         var ok = true
         try { r.stop() } catch (e: Exception) { ok = false }
@@ -905,7 +1039,8 @@ class CameraController(
     fun videoLabel(): String {
         val s = videoSize()
         val p = when { s.height >= 2160 -> "4K"; s.height >= 1440 -> "1440p"; s.height >= 1080 -> "1080p"; else -> "${s.height}p" }
-        return "$p ${effectiveFps()} · ${if (settings.videoHevc) "HEVC" else "H.264"}"
+        val extra = if (glVideo) " · Aurora" + (if (settings.videoHdr) " HDR" else "") + (if (settings.stabilizer) " · EIS" else "") else ""
+        return "$p ${effectiveFps()} · ${if (settings.videoHevc) "HEVC" else "H.264"}$extra"
     }
 
     companion object {
