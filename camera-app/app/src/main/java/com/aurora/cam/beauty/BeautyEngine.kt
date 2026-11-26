@@ -41,9 +41,11 @@ data class CustomMakeup(
  */
 data class BeautyOptions(
     val enabled: Boolean = false,
-    val smooth: Float = 0.6f,
-    val spots: Float = 0.9f,
-    val texture: Float = 0.8f,
+    val smooth: Float = 0.35f,
+    val spots: Float = 0.95f,
+    val texture: Float = 1f,
+    /** Tamanho do "poro" preservado (fração da largura do rosto). */
+    val poreScale: Float = 0.0035f,
     val even: Float = 0.55f,
     val underEye: Float = 0.5f,
     val shine: Float = 0.5f,
@@ -104,14 +106,14 @@ data class BeautyOptions(
             "vinho" to LabColor(32f, 24f, 8f),
         )
 
-        private val SKIN = BeautyOptions(true, smooth = 0.6f, underEye = 0.55f, shine = 0.5f, softLight = 0.2f, glow = 0.35f)
+        private val SKIN = BeautyOptions(true, smooth = 0.35f, underEye = 0.55f, shine = 0.5f, softLight = 0.2f, glow = 0.35f)
 
         /** Looks prontos — cores pela orientação para pele morena de subtom quente. */
         val PRESETS = linkedMapOf(
             "Pele" to SKIN,
             "Natural" to SKIN.copy(lip = 0.55f, lipColor = "caramelo", gloss = 0.4f, blush = 0.5f, blushColor = "pessego", highlight = 0.8f),
             "Rubor" to SKIN.copy(lip = 0.5f, lipColor = "natural", gloss = 0.6f, blush = 0.6f, blushColor = RUBOR, blushStyle = RUBOR, highlight = 0.8f),
-            "Coreano" to SKIN.copy(smooth = 0.7f, spots = 0.95f, glow = 0.6f, aegyo = 0.5f, lip = 0.75f, lipColor = "cereja",
+            "Coreano" to SKIN.copy(smooth = 0.55f, texture = 0.9f, glow = 0.6f, aegyo = 0.5f, lip = 0.75f, lipColor = "cereja",
                 lipGradient = 1f, gloss = 0.7f, blush = 0.55f, blushColor = "coral", blushLift = 0.7f, highlight = 0.75f),
             "Glow dourado" to SKIN.copy(glow = 0.7f, lip = 0.5f, lipColor = "caramelo", gloss = 0.8f, blush = 0.4f, blushColor = "bronze",
                 highlight = 1f, highlightColor = "dourado"),
@@ -453,7 +455,7 @@ object BeautyEngine {
         if (s > 0f) {
             val r = max(2, (fw * 0.016f).toInt())
             val base = guided(L, cw, ch, r, (0.45f * sL) * (0.45f * sL))
-            val g1 = gaussOf(c, L, fw * 0.0018f)
+            val g1 = gaussOf(c, L, fw * o.poreScale)   // poros (até ~3-4 px numa foto de 12 MP) voltam
             val gA = gaussOf(c, A, fw * 0.03f); val gB = gaussOf(c, B, fw * 0.03f)
             val ev = o.even * s
             for (i in 0 until n) {

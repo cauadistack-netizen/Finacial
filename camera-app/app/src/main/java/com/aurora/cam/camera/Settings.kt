@@ -1,6 +1,7 @@
 package com.aurora.cam.camera
 
 import android.content.Context
+import kotlin.math.min
 
 enum class Mode(val label: String) { NIGHT("NOITE"), PHOTO("FOTO"), PRO("PRO"), VIDEO("VÍDEO") }
 
@@ -115,6 +116,7 @@ class Settings(ctx: Context) {
 
     private fun beautyToJson(v: com.aurora.cam.beauty.BeautyOptions): org.json.JSONObject {
         val j = org.json.JSONObject()
+        j.put("v", 2)
         j.put("enabled", v.enabled)
         for ((k, x) in listOf("smooth" to v.smooth, "spots" to v.spots, "texture" to v.texture, "even" to v.even,
             "underEye" to v.underEye, "shine" to v.shine, "softLight" to v.softLight, "glow" to v.glow, "aegyo" to v.aegyo,
@@ -139,9 +141,13 @@ class Settings(ctx: Context) {
             com.aurora.cam.beauty.CustomMakeup(jLab(it.getJSONArray("refSkin"))!!, jLab(it.optJSONArray("lip")),
                 jLab(it.optJSONArray("blush")), jLab(it.optJSONArray("shadow")))
         }
+        // v1 -> v2: padrão passou a preservar poros (suavização leve, só manchas); atualiza uma vez
+        val old = j.optInt("v", 1) < 2
         return com.aurora.cam.beauty.BeautyOptions(
-            enabled = j.optBoolean("enabled", d.enabled), smooth = f("smooth", d.smooth), spots = f("spots", d.spots),
-            texture = f("texture", d.texture), even = f("even", d.even), underEye = f("underEye", d.underEye),
+            enabled = j.optBoolean("enabled", d.enabled),
+            smooth = if (old) min(f("smooth", d.smooth), d.smooth) else f("smooth", d.smooth),
+            spots = if (old) d.spots else f("spots", d.spots),
+            texture = if (old) d.texture else f("texture", d.texture), even = f("even", d.even), underEye = f("underEye", d.underEye),
             shine = f("shine", d.shine), softLight = f("softLight", d.softLight), glow = f("glow", d.glow), aegyo = f("aegyo", d.aegyo),
             lip = f("lip", d.lip), lipColor = j.optString("lipColor", d.lipColor), lipGradient = f("lipGradient", d.lipGradient),
             gloss = f("gloss", d.gloss), blush = f("blush", d.blush), blushColor = j.optString("blushColor", d.blushColor),
