@@ -339,6 +339,8 @@ class CameraController(
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, CameraInfo.clampInt(pro.evSteps, info.evRange))
         } else {
             b.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
+            if (mode != Mode.VIDEO || userEvSteps != 0)
+                b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, CameraInfo.clampInt(userEvSteps, info.evRange))
         }
         b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
         if (flash == FlashMode.TORCH) b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
@@ -353,8 +355,16 @@ class CameraController(
         if (mode == Mode.VIDEO) {
             if (recording) videoSurface?.let { b.addTarget(it) }
             info.bestFpsRange(effectiveFps(), true)?.let { b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
-            if (settings.videoStab && CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON in info.videoStabModes)
-                b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+            if (settings.videoStab) {
+                // PREVIEW_STABILIZATION (Android 13+) é o modo mais forte que o fabricante expõe
+                val strong = Build.VERSION.SDK_INT >= 33 &&
+                    CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION in info.videoStabModes
+                when {
+                    strong -> b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION)
+                    CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON in info.videoStabModes ->
+                        b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+                }
+            }
         } else if (mode == Mode.NIGHT) {
             // preview mais claro no escuro (permite quadros mais longos)
             info.fpsRanges.filter { it.upper == 30 }.minByOrNull { it.lower }?.let {
@@ -448,36 +458,76 @@ class CameraController(
 
     // ------------------------------------------------------------------ burst (FOTO / NOITE)
 
+    /** Compensação de brilho escolhida pelo usuário nos modos FOTO/NOITE (em passos do AE). */
+    var userEvSteps = 0
+
+    /** Distância focal em pixels do quadro do burst (para converter tremor em borrão). */
+    private fun focalPx(): Double {
+        val f = info.focalLengths.firstOrNull()?.toDouble() ?: return 3000.0
+        val ps = info.physicalSize ?: return 3000.0
+        val wPx = burstSize?.let { max(it.width, it.height) } ?: 4000
+        val wMm = max(ps.width, ps.height).toDouble()
+        return if (f > 0 && wMm > 0) f * wPx / wMm else 3000.0
+    }
+
+    /**
+     * Tempo máximo por quadro para que o tremor medido pelo giroscópio cause no máximo
+     * ~1.5 px de borrão. Com tremor forte isso dá exposições bem curtas, compensadas com
+     * ISO maior + mais quadros na fusão (que limpa o ruído extra).
+     */
+    fun maxSharpExposureNs(shakeRadS: Float): Long {
+        val w = max(shakeRadS.toDouble(), 0.008)
+        val t = 1.5 / (w * focalPx())
+        return (t * 1e9).toLong().coerceIn(1_000_000L, 1_000_000_000L)
+    }
+
     /**
      * Calcula a exposição do burst.
      * FOTO (HDR): subexpõe para proteger as altas luzes; a fusão limpa o ruído das sombras
      *             e o tone mapping levanta as sombras depois.
      * NOITE: quadros mais longos e ISO mais baixo (menos ruído de leitura); se o celular
      *        estiver apoiado/tripé (giroscópio parado), usa exposições ainda mais longas.
+     * Estabilizador: limita o tempo de cada quadro pelo tremor real e aumenta o nº de quadros.
      */
-    fun planBurst(stable: Boolean): BurstPlan {
+    fun planBurst(stable: Boolean, shakeRadS: Float, stabilize: Boolean): BurstPlan {
         val aeExp = lastAeExposure
         val aeIso = lastAeIso
         val bytesPerFrame = (burstSize?.let { it.width.toLong() * it.height * 3 / 2 } ?: 18_000_000L)
         val budget = (Runtime.getRuntime().maxMemory() * 0.45).toLong() - bytesPerFrame * 6
         val maxFramesMem = max(1L, budget / bytesPerFrame).toInt()
+        val sharpCap = if (stabilize && !stable) maxSharpExposureNs(shakeRadS) else Long.MAX_VALUE
 
         if (flash == FlashMode.ON && info.flash) {
             return BurstPlan(1, false, aeExp, aeIso, 0, 1f, true)
         }
-        if (mode == Mode.NIGHT) {
-            val n = min(settings.nightFrames, maxFramesMem)
-            if (info.manualSensor) {
-                val maxExp = if (stable) 1_000_000_000L else 166_000_000L
-                val product = aeExp.toDouble() * aeIso * 1.25           // +1/3 EV em relação ao AE
-                var exp = min(maxExp.toDouble(), product / max(info.isoRange.lower, 50)).toLong()
-                exp = CameraInfo.clampLong(max(exp, aeExp), info.expRange)
-                val iso = CameraInfo.clampInt((product / exp).roundToInt(), info.isoRange)
-                return BurstPlan(n, true, exp, iso, 0, 1f, false)
-            }
-            return BurstPlan(n, false, aeExp, aeIso, 0, 1f, false)
+
+        /** Encurta a exposição até [cap] trocando por ISO; devolve (exp, iso, fator de redução). */
+        fun limit(exp0: Long, iso0: Int, cap: Long): Triple<Long, Int, Double> {
+            if (exp0 <= cap) return Triple(exp0, iso0, 1.0)
+            val product = exp0.toDouble() * iso0
+            val isoMax = info.isoRange.upper
+            var exp = max(cap, info.expRange.lower)
+            var iso = (product / exp).roundToInt()
+            if (iso > isoMax) { iso = isoMax; exp = (product / isoMax).toLong() }
+            return Triple(exp, CameraInfo.clampInt(iso, info.isoRange), exp0.toDouble() / exp)
         }
-        val n = min(settings.hdrFrames, maxFramesMem)
+
+        if (mode == Mode.NIGHT) {
+            var n = settings.nightFrames
+            if (info.manualSensor) {
+                val handheldMax = if (stabilize) min(166_000_000L, max(sharpCap, 16_000_000L)) else 166_000_000L
+                val maxExp = if (stable) 1_000_000_000L else handheldMax
+                val product = aeExp.toDouble() * aeIso
+                var exp = min(maxExp.toDouble(), product / max(info.isoRange.lower, 50)).toLong()
+                exp = CameraInfo.clampLong(max(exp, min(aeExp, maxExp)), info.expRange)
+                val iso = CameraInfo.clampInt((product / exp).roundToInt(), info.isoRange)
+                val reduction = aeExp.toDouble() / exp
+                if (reduction > 1.2) n = (n * min(reduction, 2.0)).roundToInt()
+                return BurstPlan(min(n, min(30, maxFramesMem)), true, exp, iso, 0, 1f, false)
+            }
+            return BurstPlan(min(n, maxFramesMem), false, aeExp, aeIso, CameraInfo.clampInt(userEvSteps, info.evRange), 1f, false)
+        }
+        var n = settings.hdrFrames
         val under = settings.hdrUnderTenths / 10f
         if (info.manualSensor) {
             var exp = (aeExp / 2.0.pow(under.toDouble())).toLong()
@@ -487,16 +537,16 @@ class CameraController(
                 exp = info.expRange.lower
             }
             // limita o tempo por quadro para não tremer: troca tempo por ISO
-            if (exp > 50_000_000L) {
-                iso = CameraInfo.clampInt((iso * exp / 50_000_000.0).toInt(), info.isoRange)
-                exp = 50_000_000L
-            }
+            val (e2, i2, red) = limit(exp, iso, min(50_000_000L, sharpCap))
+            exp = e2; iso = i2
+            if (red > 1.2) n = (n * min(red, 2.0)).roundToInt()
             val realGain = (aeExp.toDouble() * aeIso / (exp.toDouble() * iso)).toFloat().coerceIn(1f, 8f)
-            return BurstPlan(n, true, exp, iso, 0, realGain, false)
+            return BurstPlan(min(n, min(15, maxFramesMem)), true, exp, iso, 0, realGain, false)
         }
-        val steps = CameraInfo.clampInt(-(under / info.evStep).roundToInt(), info.evRange)
-        val gain = 2f.pow(-steps * info.evStep)
-        return BurstPlan(n, false, aeExp, aeIso, steps, gain, false)
+        val underSteps = (under / info.evStep).roundToInt()
+        val steps = CameraInfo.clampInt(userEvSteps - underSteps, info.evRange)
+        val gain = 2f.pow((userEvSteps - steps) * info.evStep).coerceAtLeast(1f)
+        return BurstPlan(min(n, maxFramesMem), false, aeExp, aeIso, steps, gain, false)
     }
 
     /**
@@ -603,7 +653,7 @@ class CameraController(
         val b = previewRequest() ?: return
         b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
         try { s.setRepeatingRequest(b.build(), repeatingCallback, handler) } catch (_: Exception) { return }
-        if (evSteps != 0) {
+        if (evSteps != userEvSteps) {
             awaitResult(700) { false } // deixa o AE convergir com a compensação
         }
         awaitResult(800) {

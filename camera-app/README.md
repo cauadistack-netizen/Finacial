@@ -11,6 +11,18 @@ App de câmera nativo (Camera2 API) com **fotografia computacional própria**, n
 | **PRO** | ISO, obturador (até o limite do sensor, ex. 30 s), foco manual com *focus peaking*, balanço de branco, EV, histograma, **RAW DNG**, resolução máxima (50 MP se o fabricante liberar) |
 | **VÍDEO** | 4K/1440p/1080p, 30/60 fps, HEVC ou H.264 com bitrate alto, estabilização eletrônica + OIS, áudio estéreo 48 kHz |
 
+**Brilho na tela**: barra ☀ nos modos FOTO e NOITE (-2 a +2 EV), lembrada separadamente para cada modo. Toque no valor para voltar ao padrão.
+O modo Noite agora vem mais natural (um pouco mais escuro, -0.7 EV); escurecer desliga o clareamento automático.
+
+**Estabilizador forte** (ligado por padrão, para quem treme muito):
+1. Ao tocar, o app espera o momento mais firme (giroscópio, máx. ~1,2 s) antes de disparar.
+2. O tempo de cada quadro é limitado pelo tremor medido (≈1,5 px de borrão no máximo), compensado com ISO maior e mais quadros.
+3. Quadros tremidos (nitidez < 62% da referência) são descartados antes da fusão.
+4. Alinhamento aguenta deslocamentos de até ~190 px entre quadros.
+5. No vídeo, usa o modo de estabilização mais forte que o aparelho expõe (*preview stabilization*, Android 13+) + OIS.
+
+Lentes que falham ao abrir (ou abrem sem imagem) são ocultadas automaticamente; dá para restaurar em ⚙ → Lentes.
+
 Extras: zoom por pinça e botões (0.6x/1x/2x…), troca para lentes com ID próprio (ultra-wide/macro quando expostas), toque para focar/medir (toque longo cancela),
 timer 3/10 s, grade 3x3 / 4x4, nível eletrônico, flash/lanterna, 4:3 ou 16:9, volume = disparador,
 opção de salvar a foto original junto para comparar, e uma tela com tudo que cada câmera do aparelho expõe.

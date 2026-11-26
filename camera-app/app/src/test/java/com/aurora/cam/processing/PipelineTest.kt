@@ -125,4 +125,33 @@ class PipelineTest {
         }
         f.outputStream().use { it.write("P6\n${img.width} ${img.height}\n255\n".toByteArray()); it.write(rgb) }
     }
+
+    /** borra o quadro na horizontal (simula a mão tremendo durante a exposição) */
+    private fun motionBlur(f: YuvFrame, len: Int): YuvFrame {
+        val y = ByteArray(f.y.size)
+        for (yy in 0 until H) for (xx in 0 until W) {
+            var s = 0; var n = 0
+            for (k in 0 until len) { val x = (xx + k).coerceAtMost(W - 1); s += f.y[yy * W + x].toInt() and 0xFF; n++ }
+            y[yy * W + xx] = (s / n).toByte()
+        }
+        return YuvFrame(W, H, y, f.u, f.v, f.timestampNs)
+    }
+
+    @Test
+    fun strongTremorAlignmentAndBlurRejection() {
+        val rnd = Random(7)
+        val ref = makeFrame(0, 0, 0, rnd, 10f)
+        val far = makeFrame(1, 150, -120, rnd, 10f)
+        val al = Aligner.align(ref, far)
+        val ok = al.dx.indices.count { al.dx[it] == -150 && al.dy[it] == 120 }
+        println("global=${al.globalX},${al.globalY} coarse16=${al.coarseX},${al.coarseY}")
+        println("Tremor forte (150,-120): $ok de ${al.dx.size} tiles exatos")
+        assertTrue("alinhamento com tremor forte", ok > al.dx.size / 2)
+
+        val sharp = makeFrame(2, 4, 3, rnd, 10f).sharpness()
+        val blurred = motionBlur(makeFrame(3, -5, 2, rnd, 10f), 12).sharpness()
+        val ratio = blurred.toDouble() / sharp
+        println("Nitidez quadro tremido / firme: ${"%.2f".format(ratio)} (descarta abaixo de 0.62)")
+        assertTrue("quadro tremido deve ser descartado", ratio < 0.62)
+    }
 }

@@ -74,6 +74,21 @@ class Settings(ctx: Context) {
     var ratio169: Boolean
         get() = sp.getBoolean("r169", false)
         set(v) = sp.edit().putBoolean("r169", v).apply()
+    /** Brilho escolhido na tela (décimos de EV). Noite começa um pouco mais escura/natural. */
+    var photoEvTenths: Int
+        get() = sp.getInt("evPhoto", 0)
+        set(v) = sp.edit().putInt("evPhoto", v).apply()
+    var nightEvTenths: Int
+        get() = sp.getInt("evNight", -7)
+        set(v) = sp.edit().putInt("evNight", v).apply()
+    /** Estabilizador forte: espera o momento mais firme, encurta exposição pelo giroscópio e descarta quadros tremidos. */
+    var stabilizer: Boolean
+        get() = sp.getBoolean("stab", true)
+        set(v) = sp.edit().putBoolean("stab", v).apply()
+    /** Lentes que falharam ao abrir (escondidas da barra de lentes). */
+    var brokenIds: Set<String>
+        get() = sp.getStringSet("broken", emptySet()) ?: emptySet()
+        set(v) = sp.edit().putStringSet("broken", v).apply()
     var lastCameraId: String?
         get() = sp.getString("camId", null)
         set(v) = sp.edit().putString("camId", v).apply()

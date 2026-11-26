@@ -28,6 +28,8 @@ data class BurstJob(
     /** Metadados chegam quando o burst termina (o processamento começa antes). */
     val meta: CompletableDeferred<CaptureMeta>,
     val saveOriginal: Boolean,
+    /** Quadros com nitidez abaixo desta fração da referência são descartados (0 = nunca). */
+    val minSharpness: Float = 0f,
 )
 
 /**
@@ -44,22 +46,29 @@ class BurstProcessor(private val cr: ContentResolver) {
     ): Uri? {
         val t0 = System.currentTimeMillis()
         val first = ArrayList<YuvFrame>()
-        val nFirst = minOf(3, job.frameCount)
+        val nFirst = minOf(4, job.frameCount)
         for (i in 0 until nFirst) first += frames.receiveCatching().getOrNull() ?: break
-        val ref = first.maxByOrNull { it.sharpness() } ?: return null
+        // referência = o quadro mais nítido (menos tremido) entre os primeiros
+        val scored = first.map { it to it.sharpness() }
+        val (ref, refSharp) = scored.maxByOrNull { it.second } ?: return null
         val merger = Merger(ref, job.robustness)
         var done = 1
-        progress("Fundindo $done/${job.frameCount}")
-        for (f in first) if (f !== ref) {
-            merger.add(f); done++
-            progress("Fundindo $done/${job.frameCount}")
+        var rejected = 0
+        val minSharp = (refSharp * job.minSharpness).toLong()
+        fun consider(f: YuvFrame, sharp: Long) {
+            done++
+            // quadro borrado pelo tremor: descartar é melhor do que misturar borrão
+            if (sharp < minSharp) { rejected++ } else merger.add(f)
+            progress("Fundindo $done/${job.frameCount}" + if (rejected > 0) " · $rejected tremido(s) descartado(s)" else "")
         }
+        progress("Fundindo $done/${job.frameCount}")
+        for ((f, sh) in scored) if (f !== ref) consider(f, sh)
         first.clear()
         for (i in nFirst until job.frameCount) {
             val f = frames.receiveCatching().getOrNull() ?: break
-            merger.add(f); done++
-            progress("Fundindo $done/${job.frameCount}")
+            consider(f, f.sharpness())
         }
+        if (rejected > 0) Log.i("AuroraCam", "Estabilizador: $rejected quadros tremidos descartados")
         progress("Revelando…")
         val merged = merger.result()
         val tMerge = System.currentTimeMillis() - t0

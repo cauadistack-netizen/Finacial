@@ -101,6 +101,9 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var btnGrid: TextView
     private lateinit var btnRatio: TextView
     private lateinit var btnSwitch: TextView
+    private lateinit var evRow: LinearLayout
+    private lateinit var evSeek: SeekBar
+    private lateinit var evValue: TextView
 
     private var deviceDeg = 0
     private var timerSec = 0
@@ -114,6 +117,7 @@ class MainActivity : Activity(), SensorEventListener {
     // giroscópio: detecta celular apoiado (permite exposições longas no modo Noite)
     private lateinit var sensorManager: SensorManager
     private var gyroEnergy = 1f
+    private var gyroFast = 1f
     private var lastInfoUpdate = 0L
 
     // ------------------------------------------------------------------ ciclo de vida
@@ -209,16 +213,40 @@ class MainActivity : Activity(), SensorEventListener {
         if (controller != null) return
         val c = CameraController(this, info, settings)
         controller = c
-        c.onError = { msg -> main.post { status(msg, 3000) } }
+        c.onError = { msg -> main.post { if (controller === c) lensFailed(id, msg) } }
         c.onResult = { r -> onCaptureResult(r) }
         openJob = scope.launch {
             try {
                 c.open()
                 c.configure(mode, preview.surfaceTexture!!) { size -> main.post { applyPreviewSize(size) } }
                 onCameraReady()
+                // vigia: lente que abre mas não entrega imagem (comum em IDs escondidos)
+                main.postDelayed({
+                    if (controller === c && c.lastResult == null) lensFailed(id, "sem imagem")
+                }, 3500)
             } catch (e: Exception) {
-                status("Erro: ${e.message}", 4000)
+                if (controller === c) lensFailed(id, e.message ?: "erro")
             }
+        }
+    }
+
+    private fun defaultBackId() = cameras.firstOrNull { !it.isFront }?.id ?: cameras.firstOrNull()?.id
+
+    /**
+     * Uma lente falhou: se não for a principal, esconde ela da barra (a Xiaomi bloqueia
+     * algumas para apps de terceiros) e volta para a câmera principal.
+     */
+    private fun lensFailed(id: String, why: String) {
+        val main0 = defaultBackId()
+        val front0 = cameras.firstOrNull { it.isFront }?.id
+        if (id != main0 && id != front0) {
+            settings.brokenIds = settings.brokenIds + id
+            status("Essa lente não é liberada para apps ($why). Ocultei ela.", 3500)
+            currentId = main0
+            settings.lastCameraId = main0
+            reopen()
+        } else {
+            status("Erro na câmera: $why", 4000)
         }
     }
 
@@ -262,6 +290,7 @@ class MainActivity : Activity(), SensorEventListener {
         btnRatio.visibility = if (mode == Mode.VIDEO) View.INVISIBLE else View.VISIBLE
         btnTimer.visibility = if (mode == Mode.VIDEO) View.INVISIBLE else View.VISIBLE
         updateShutterIcon()
+        setupEvRow()
         val note = when {
             mode == Mode.VIDEO -> c.videoLabel()
             (mode == Mode.PHOTO || mode == Mode.NIGHT) && !c.burstSupported -> "Multi-frame indisponível: usando JPEG"
@@ -333,13 +362,46 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun shootBurst(c: CameraController) {
-        val stable = gyroEnergy < 0.0025f
-        val plan = c.planBurst(stable)
+        if (!settings.stabilizer) { startBurst(c); return }
+        capturing = true
+        shutter.isEnabled = false
+        scope.launch {
+            waitSteady()
+            capturing = false
+            if (controller === c) startBurst(c) else shutter.isEnabled = true
+        }
+    }
+
+    /**
+     * Estabilizador: em vez de disparar na hora do toque (quando a mão ainda balança),
+     * observa o giroscópio e dispara no momento mais firme (máx. ~1,2 s).
+     */
+    private suspend fun waitSteady() {
+        val t0 = SystemClock.uptimeMillis()
+        var minSeen = Float.MAX_VALUE
+        status("Estabilizando…", 0)
+        while (true) {
+            val g = gyroFast
+            val dt = SystemClock.uptimeMillis() - t0
+            if (g < 0.0006f) break                         // já está firme
+            if (dt > 350 && g <= minSeen * 1.15f) break     // momento mais calmo até agora
+            if (dt > 1200) break
+            minSeen = min(minSeen, g)
+            delay(15)
+        }
+    }
+
+    private fun startBurst(c: CameraController) {
+        val stable = gyroEnergy < 0.0004f
+        val plan = c.planBurst(stable, sqrt(gyroEnergy), settings.stabilizer)
         val frames = Channel<YuvFrame>(Channel.UNLIMITED)
         val metaD = CompletableDeferred<CaptureMeta>()
         val nightish = mode == Mode.NIGHT
-        val fp = finishParams(plan.exposureGain, plan.frames, nightish, plan.flash)
-        val job = BurstJob(plan.frames, fp, settings.ghostRobustness / 100f, settings.jpegQuality, metaD, settings.saveOriginal)
+        val fp = finishParams(plan.exposureGain, plan.frames, nightish, plan.flash, currentEvTenths() / 10f)
+        val job = BurstJob(
+            plan.frames, fp, settings.ghostRobustness / 100f, settings.jpegQuality, metaD, settings.saveOriginal,
+            minSharpness = if (settings.stabilizer && !stable) 0.62f else 0f,
+        )
 
         capturing = true
         processing = true
@@ -383,16 +445,27 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun finishParams(gain: Float, frames: Int, night: Boolean, flash: Boolean): FinishParams {
-        val lift = settings.shadowLift / 100f
+    private fun finishParams(gain: Float, frames: Int, night: Boolean, flash: Boolean, userEv: Float): FinishParams {
+        // brilho escolhido pelo usuário: escurecer desliga o clareamento automático
+        val darker = userEv < 0f
+        val evScale = 2f.pow(userEv.coerceAtMost(0f))
+        val lift = settings.shadowLift / 100f * evScale
         val sharp = settings.sharpen / 100f
         val sat = settings.saturation / 100f
         // com menos quadros sobra mais ruído: levanta menos as sombras
         val noiseFactor = min(1f, sqrt(frames / 8f))
         return when {
             flash -> FinishParams(1f, lift * 0.4f, 1.8f, 0.03f, 1.2f, sharp * 0.7f, 1, sat, 1.03f)
-            night -> FinishParams(gain, (lift * 1.45f).coerceAtMost(0.65f), 6f, 0.11f, 4f, sharp * 0.75f, 2, sat * 1.06f, 1.05f)
-            else -> FinishParams(gain, lift * (0.6f + 0.4f * noiseFactor), 3.2f, 0.05f, 1.6f, sharp, 1, sat, 1.04f)
+            // Noite natural: preserva o clima escuro, só limpa o ruído e recupera um pouco as sombras
+            night -> FinishParams(
+                gain, (lift * 1.1f).coerceAtMost(0.5f), 4f,
+                if (darker) 0f else 0.06f * 2f.pow(userEv), if (darker) 1f else 2.5f,
+                sharp * 0.75f, 2, sat * 1.04f, 1.06f,
+            )
+            else -> FinishParams(
+                gain, lift * (0.6f + 0.4f * noiseFactor), 3.2f,
+                if (darker) 0f else 0.05f, if (darker) 1f else 1.6f, sharp, 1, sat, 1.04f,
+            )
         }
     }
 
@@ -501,6 +574,7 @@ class MainActivity : Activity(), SensorEventListener {
             Sensor.TYPE_GYROSCOPE -> {
                 val m = e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]
                 gyroEnergy = gyroEnergy * 0.95f + m * 0.05f
+                gyroFast = gyroFast * 0.6f + m * 0.4f
             }
             Sensor.TYPE_ACCELEROMETER -> {
                 // nível: ângulo de rolagem em relação à orientação atual
@@ -542,6 +616,9 @@ class MainActivity : Activity(), SensorEventListener {
         btnGrid = findViewById(R.id.btnGrid)
         btnRatio = findViewById(R.id.btnRatio)
         btnSwitch = findViewById(R.id.btnSwitch)
+        evRow = findViewById(R.id.evRow)
+        evSeek = findViewById(R.id.evSeek)
+        evValue = findViewById(R.id.evValue)
     }
 
     private fun setupControls() {
@@ -670,7 +747,8 @@ class MainActivity : Activity(), SensorEventListener {
         }
         // lentes físicas separadas (ultra-wide, macro…) com o mesmo lado
         val cur = c.info
-        val others = cameras.filter { it.isFront == cur.isFront }
+        val broken = settings.brokenIds
+        val others = cameras.filter { it.isFront == cur.isFront && it.id !in broken }
         if (others.size > 1) {
             val mainFov = others.first().fovDeg
             for (o in others) {
@@ -694,6 +772,48 @@ class MainActivity : Activity(), SensorEventListener {
             tv.isSelected = sel
             tv.setTextColor(if (sel) Color.BLACK else Color.WHITE)
         }
+    }
+
+    // ------------------------------------------------------------------ brilho (FOTO / NOITE)
+
+    private fun currentEvTenths() = when (mode) {
+        Mode.NIGHT -> settings.nightEvTenths
+        Mode.PHOTO -> settings.photoEvTenths
+        else -> 0
+    }
+
+    private fun setupEvRow() {
+        val c = controller ?: return
+        val visible = (mode == Mode.PHOTO || mode == Mode.NIGHT) && c.info.evRange.upper > c.info.evRange.lower
+        evRow.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!visible) { c.userEvSteps = 0; return }
+        // faixa -2..+2 EV em décimos
+        evSeek.setOnSeekBarChangeListener(null)
+        evSeek.max = 40
+        evSeek.progress = currentEvTenths() + 20
+        applyEv(currentEvTenths(), refresh = true)
+        evSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar, v: Int, fromUser: Boolean) {
+                if (fromUser) applyEv(v - 20, refresh = true)
+            }
+            override fun onStartTrackingTouch(sb: SeekBar) {}
+            override fun onStopTrackingTouch(sb: SeekBar) {}
+        })
+        val reset = View.OnClickListener {
+            val def = if (mode == Mode.NIGHT) -7 else 0
+            evSeek.progress = def + 20
+            applyEv(def, refresh = true)
+        }
+        evValue.setOnClickListener(reset)
+        findViewById<TextView>(R.id.evIcon).setOnClickListener(reset)
+    }
+
+    private fun applyEv(tenths: Int, refresh: Boolean) {
+        val c = controller ?: return
+        if (mode == Mode.NIGHT) settings.nightEvTenths = tenths else if (mode == Mode.PHOTO) settings.photoEvTenths = tenths
+        c.userEvSteps = (tenths / 10f / c.info.evStep).roundToInt()
+        evValue.text = if (tenths == 0) "0 EV" else "%+.1f".format(tenths / 10f)
+        if (refresh) c.refresh()
     }
 
     // ------------------------------------------------------------------ PRO
@@ -852,6 +972,10 @@ class MainActivity : Activity(), SensorEventListener {
         toggle("Usar redução de ruído do ISP também", settings.ispNoiseReduction) { settings.ispNoiseReduction = it }
         toggle("Salvar também a foto original (comparação)", settings.saveOriginal) { settings.saveOriginal = it }
 
+        section("Estabilizador")
+        toggle("Estabilizador forte (para mãos que tremem)", settings.stabilizer) { settings.stabilizer = it }
+        note("Dispara no momento em que o celular está mais firme, encurta o tempo de cada quadro conforme o tremor medido pelo giroscópio (compensando com mais quadros) e descarta os quadros tremidos antes da fusão. No vídeo, usa a estabilização mais forte que o aparelho oferece.")
+
         section("Noite")
         slider("Quadros no modo Noite", 4, 30, settings.nightFrames, { "$it" }) { settings.nightFrames = it }
         note("Com o celular apoiado ou em tripé, o app detecta pelo giroscópio e usa exposições de até 1 s por quadro.")
@@ -878,6 +1002,13 @@ class MainActivity : Activity(), SensorEventListener {
         slider("Qualidade JPEG", 80, 100, settings.jpegQuality, { "$it" }) { settings.jpegQuality = it }
         toggle("Som do obturador", settings.shutterSound) { settings.shutterSound = it }
         note("Botões de volume também disparam a foto. Toque longo no preview remove o foco por toque.")
+
+        section("Lentes")
+        val hidden = settings.brokenIds
+        note(if (hidden.isEmpty()) "Nenhuma lente oculta." else "Lentes ocultas por falharem: ${hidden.joinToString()}")
+        if (hidden.isNotEmpty()) choice("Mostrar de novo as lentes ocultas?", listOf("Restaurar"), -1) {
+            settings.brokenIds = emptySet(); buildZoomRow(); status("Lentes restauradas", 1500)
+        }
 
         section("Câmeras deste aparelho")
         for (ci in cameras) note(ci.describe())

@@ -11,13 +11,17 @@ import kotlin.math.abs
  * Isso compensa tanto o tremor da mão quanto pequenos movimentos locais.
  */
 class Alignment(val tilesX: Int, val tilesY: Int, val dx: IntArray, val dy: IntArray) {
+    var globalX = 0
+    var globalY = 0
+    var coarseX = 0
+    var coarseY = 0
     fun index(tx: Int, ty: Int) = ty * tilesX + tx
 }
 
 object Aligner {
     const val TILE = 64          // tile em resolução cheia
     private const val TILE4 = TILE / 4
-    private const val GLOBAL_R = 8   // ±8 px na escala 1/16 => ±128 px reais
+    private const val GLOBAL_R = 12  // ±12 px na escala 1/16 => ±192 px reais (tremor forte)
     private const val TILE_R4 = 2
     private const val FULL_R = 2
 
@@ -70,33 +74,41 @@ object Aligner {
                     val rr = y * w4
                     val ar = (y + oy) * w4 + ox
                     var x = mm
-                    while (x < w4 - mm) { s += abs(rl4[rr + x] - al4[ar + x]); x += 2 }
-                    y += 2
+                    while (x < w4 - mm) { s += abs(rl4[rr + x] - al4[ar + x]); x += 1 }
+                    y += 1
                 }
                 if (s < best) { best = s; g4x = ox; g4y = oy }
             }
         }
-        // ---------- 1c) Global exato em resolução cheia ----------
+        // ---------- 1c) Global exato em resolução cheia (paralelo por candidato) ----------
         var gfx = g4x * 4
         var gfy = g4y * 4
         run {
             val cx = gfx; val cy = gfy
-            var best = Long.MAX_VALUE
             val mm = 16 * GLOBAL_R + 24
-            for (oy in cy - 3..cy + 3) for (ox in cx - 3..cx + 3) {
+            val R = 4
+            val side = 2 * R + 1
+            val costs = LongArray(side * side)
+            IntStream.range(0, side * side).parallel().forEach { k ->
+                val ox = cx + k % side - R
+                val oy = cy + k / side - R
                 var s = 0L
                 var y = mm
                 while (y < h - mm) {
                     val rr = y * w
                     val ar = (y + oy) * w + ox
-                    var x = mm
+                    var x = mm + (y and 1)
                     while (x < w - mm) {
-                        s += abs((ry[rr + x].toInt() and 0xFF) - (ay[ar + x].toInt() and 0xFF)); x += 3
+                        s += abs((ry[rr + x].toInt() and 0xFF) - (ay[ar + x].toInt() and 0xFF)); x += 2
                     }
-                    y += 3
+                    y += 2
                 }
-                if (s < best) { best = s; gfx = ox; gfy = oy }
+                costs[k] = s
             }
+            var bk = costs.size / 2
+            for (k in costs.indices) if (costs[k] < costs[bk]) bk = k
+            gfx = cx + bk % side - R
+            gfy = cy + bk / side - R
         }
         val gx4 = Math.floorDiv(gfx + 2, 4)
         val gy4 = Math.floorDiv(gfy + 2, 4)
@@ -198,13 +210,13 @@ object Aligner {
                 }
                 if (ng >= 64) {
                     val costG = sg * 1024 / ng
-                    if (costG * 100 <= bestF * 104 + 2048) { rx = gfx; ryy = gfy }
+                    if (costG * 100 <= bestF * 102 + 25600) { rx = gfx; ryy = gfy }
                 }
                 val i = ty * tilesX + tx
                 dx[i] = rx
                 dy[i] = ryy
             }
         }
-        return Alignment(tilesX, tilesY, dx, dy)
+        return Alignment(tilesX, tilesY, dx, dy).also { it.globalX = gfx; it.globalY = gfy; it.coarseX = gx; it.coarseY = gy }
     }
 }
