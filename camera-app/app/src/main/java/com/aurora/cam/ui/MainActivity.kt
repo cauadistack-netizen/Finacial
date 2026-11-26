@@ -1,0 +1,982 @@
+package com.aurora.cam.ui
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.SurfaceTexture
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
+import android.media.MediaActionSound
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Size
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.OrientationEventListener
+import android.view.ScaleGestureDetector
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import com.aurora.cam.R
+import com.aurora.cam.camera.CameraController
+import com.aurora.cam.camera.CameraInfo
+import com.aurora.cam.camera.FlashMode
+import com.aurora.cam.camera.Mode
+import com.aurora.cam.camera.Settings
+import com.aurora.cam.processing.BurstJob
+import com.aurora.cam.processing.BurstProcessor
+import com.aurora.cam.processing.CaptureMeta
+import com.aurora.cam.processing.FinishParams
+import com.aurora.cam.processing.YuvFrame
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+class MainActivity : Activity(), SensorEventListener {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var settings: Settings
+    private lateinit var cameras: List<CameraInfo>
+    private var controller: CameraController? = null
+    private var currentId: String? = null
+    private var mode = Mode.PHOTO
+    private var openJob: Job? = null
+
+    private lateinit var preview: AutoFitTextureView
+    private lateinit var overlay: OverlayView
+    private lateinit var histogram: HistogramView
+    private lateinit var infoText: TextView
+    private lateinit var statusText: TextView
+    private lateinit var shutter: ImageButton
+    private lateinit var thumb: ImageView
+    private lateinit var zoomRow: LinearLayout
+    private lateinit var modeRow: LinearLayout
+    private lateinit var proPanel: LinearLayout
+    private lateinit var proParams: LinearLayout
+    private lateinit var proSeek: SeekBar
+    private lateinit var proValue: TextView
+    private lateinit var proAuto: TextView
+    private lateinit var settingsPanel: ScrollView
+    private lateinit var settingsContent: LinearLayout
+    private lateinit var btnFlash: TextView
+    private lateinit var btnTimer: TextView
+    private lateinit var btnGrid: TextView
+    private lateinit var btnRatio: TextView
+    private lateinit var btnSwitch: TextView
+
+    private var deviceDeg = 0
+    private var timerSec = 0
+    private var capturing = false
+    private var processing = false
+    private var lastUri: Uri? = null
+    private val sound = MediaActionSound()
+    private val main = Handler(Looper.getMainLooper())
+    private var recStart = 0L
+
+    // giroscópio: detecta celular apoiado (permite exposições longas no modo Noite)
+    private lateinit var sensorManager: SensorManager
+    private var gyroEnergy = 1f
+    private var lastInfoUpdate = 0L
+
+    // ------------------------------------------------------------------ ciclo de vida
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        setContentView(R.layout.activity_main)
+        settings = Settings(this)
+        bindViews()
+        sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        sound.load(MediaActionSound.SHUTTER_CLICK)
+        sound.load(MediaActionSound.START_VIDEO_RECORDING)
+        sound.load(MediaActionSound.STOP_VIDEO_RECORDING)
+
+        val cm = getSystemService(CAMERA_SERVICE) as CameraManager
+        cameras = CameraInfo.enumerate(cm)
+        currentId = settings.lastCameraId?.takeIf { id -> cameras.any { it.id == id } }
+            ?: cameras.firstOrNull { !it.isFront }?.id ?: cameras.firstOrNull()?.id
+        if (intent?.action == android.provider.MediaStore.INTENT_ACTION_VIDEO_CAMERA) mode = Mode.VIDEO
+
+        buildModeRow()
+        setupControls()
+        orientationListener.enable()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        }
+        sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+        }
+        if (!hasPermissions()) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO), 1)
+            return
+        }
+        if (preview.isAvailable) openCamera() else preview.surfaceTextureListener = textureListener
+        main.post(analysisLoop)
+    }
+
+    override fun onPause() {
+        sensorManager.unregisterListener(this)
+        main.removeCallbacks(analysisLoop)
+        closeCamera()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        orientationListener.disable()
+        sound.release()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun hasPermissions() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (hasPermissions()) {
+            if (preview.isAvailable) openCamera() else preview.surfaceTextureListener = textureListener
+        } else {
+            Toast.makeText(this, "O app precisa da permissão de câmera.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val textureListener = object : TextureView.SurfaceTextureListener {
+        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { if (hasPermissions()) openCamera() }
+        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+        override fun onSurfaceTextureDestroyed(st: SurfaceTexture) = true
+        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+    }
+
+    private val orientationListener by lazy {
+        object : OrientationEventListener(this) {
+            override fun onOrientationChanged(o: Int) {
+                if (o == ORIENTATION_UNKNOWN) return
+                deviceDeg = o
+                val snapped = ((o + 45) / 90 * 90) % 360
+                val rot = -snapped.toFloat()
+                for (v in listOf(btnFlash, btnTimer, btnGrid, btnRatio, btnSwitch, thumb)) {
+                    if (v.rotation != rot) v.animate().rotation(if (rot < -180) rot + 360 else rot).setDuration(200).start()
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ câmera
+
+    private fun openCamera() {
+        val id = currentId ?: run { status("Nenhuma câmera encontrada", 4000); return }
+        val info = cameras.firstOrNull { it.id == id } ?: return
+        if (controller != null) return
+        val c = CameraController(this, info, settings)
+        controller = c
+        c.onError = { msg -> main.post { status(msg, 3000) } }
+        c.onResult = { r -> onCaptureResult(r) }
+        openJob = scope.launch {
+            try {
+                c.open()
+                c.configure(mode, preview.surfaceTexture!!) { size -> main.post { applyPreviewSize(size) } }
+                onCameraReady()
+            } catch (e: Exception) {
+                status("Erro: ${e.message}", 4000)
+            }
+        }
+    }
+
+    private fun closeCamera() {
+        openJob?.cancel()
+        controller?.let {
+            if (it.recording) { it.stopRecording(); onRecordingStopped() }
+            it.close()
+        }
+        controller = null
+    }
+
+    private fun reopen() {
+        closeCamera()
+        if (preview.isAvailable) openCamera()
+    }
+
+    private fun reconfigure() {
+        val c = controller ?: return
+        scope.launch {
+            try {
+                c.configure(mode, preview.surfaceTexture!!) { size -> main.post { applyPreviewSize(size) } }
+                onCameraReady()
+            } catch (e: Exception) { status("Erro: ${e.message}", 4000) }
+        }
+    }
+
+    private fun applyPreviewSize(s: Size) {
+        // buffers vêm em paisagem; em retrato a altura do view = largura * (w/h)
+        preview.setAspect(max(s.width, s.height).toFloat() / min(s.width, s.height))
+    }
+
+    private fun onCameraReady() {
+        val c = controller ?: return
+        buildZoomRow()
+        proPanel.visibility = if (mode == Mode.PRO) View.VISIBLE else View.GONE
+        if (mode == Mode.PRO) buildProParams()
+        histogram.visibility = if (settings.showHistogram && mode == Mode.PRO) View.VISIBLE else View.GONE
+        btnFlash.visibility = if (c.info.flash) View.VISIBLE else View.INVISIBLE
+        btnRatio.text = if (settings.ratio169) "16:9" else "4:3"
+        btnRatio.visibility = if (mode == Mode.VIDEO) View.INVISIBLE else View.VISIBLE
+        btnTimer.visibility = if (mode == Mode.VIDEO) View.INVISIBLE else View.VISIBLE
+        updateShutterIcon()
+        val note = when {
+            mode == Mode.VIDEO -> c.videoLabel()
+            (mode == Mode.PHOTO || mode == Mode.NIGHT) && !c.burstSupported -> "Multi-frame indisponível: usando JPEG"
+            mode == Mode.PRO && settings.saveRaw && !c.rawActive -> "RAW não liberado nesta câmera"
+            else -> null
+        }
+        note?.let { status(it, 2500) }
+    }
+
+    private fun onCaptureResult(r: TotalCaptureResult) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastInfoUpdate < 250) return
+        lastInfoUpdate = now
+        val iso = r.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0
+        val exp = r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
+        val fd = r.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: 0f
+        main.post {
+            val c = controller ?: return@post
+            val z = "%.1fx".format(c.zoom)
+            val focus = if (fd > 0.01f) "%.2fm".format(1f / fd) else "∞"
+            val rec = if (c.recording) {
+                val s = (SystemClock.elapsedRealtime() - recStart) / 1000
+                "● %02d:%02d  ".format(s / 60, s % 60)
+            } else ""
+            infoText.text = "${rec}ISO $iso  ${CameraInfo.fmtExposure(max(exp, 1L))}  $focus  $z"
+            infoText.setTextColor(if (c.recording) Color.rgb(255, 120, 120) else Color.WHITE)
+        }
+    }
+
+    // ------------------------------------------------------------------ captura
+
+    private fun onShutter() {
+        val c = controller ?: return
+        if (mode == Mode.VIDEO) { toggleRecording(); return }
+        if (capturing || processing) return
+        if (timerSec > 0) {
+            capturing = true
+            shutter.isEnabled = false
+            scope.launch {
+                for (i in timerSec downTo 1) { statusText.text = "$i"; statusText.visibility = View.VISIBLE; delay(1000) }
+                statusText.visibility = View.GONE
+                capturing = false
+                doCapture(c)
+            }
+        } else doCapture(c)
+    }
+
+    private fun doCapture(c: CameraController) {
+        when {
+            mode == Mode.PRO || !c.burstSupported -> shootStill(c)
+            else -> shootBurst(c)
+        }
+    }
+
+    private fun shootStill(c: CameraController) {
+        capturing = true
+        shutter.isEnabled = false
+        flashScreen()
+        if (settings.shutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
+        val longExp = (c.pro.exposureNs ?: 0L) > 500_000_000L
+        if (longExp) status("Expondo ${CameraInfo.fmtExposure(c.pro.exposureNs!!)}…", 0)
+        scope.launch {
+            val uri = try { c.captureStill(deviceDeg) } catch (e: Exception) { null }
+            capturing = false
+            shutter.isEnabled = true
+            statusText.visibility = View.GONE
+            if (uri != null) onSaved(uri) else status("Falha na captura", 2000)
+        }
+    }
+
+    private fun shootBurst(c: CameraController) {
+        val stable = gyroEnergy < 0.0025f
+        val plan = c.planBurst(stable)
+        val frames = Channel<YuvFrame>(Channel.UNLIMITED)
+        val metaD = CompletableDeferred<CaptureMeta>()
+        val nightish = mode == Mode.NIGHT
+        val fp = finishParams(plan.exposureGain, plan.frames, nightish, plan.flash)
+        val job = BurstJob(plan.frames, fp, settings.ghostRobustness / 100f, settings.jpegQuality, metaD, settings.saveOriginal)
+
+        capturing = true
+        processing = true
+        shutter.isEnabled = false
+        if (settings.shutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
+        flashScreen()
+        if (plan.frames > 1) {
+            val secs = if (plan.manual) plan.exposureNs * plan.frames / 1e9 else 0.0
+            status(if (secs > 1.0) "Segure firme… %.1fs".format(secs) else "Segure firme…", 0)
+        }
+
+        val processor = BurstProcessor(contentResolver)
+        val work = scope.launch(Dispatchers.Default) {
+            val uri = try {
+                processor.run(frames, job) { msg -> main.post { if (!capturing) status(msg, 0) } }
+            } catch (e: OutOfMemoryError) {
+                main.post { status("Memória insuficiente: reduza os quadros nas configurações", 4000) }
+                null
+            } catch (e: Exception) {
+                null
+            }
+            withContext(Dispatchers.Main) {
+                processing = false
+                shutter.isEnabled = !capturing
+                if (uri != null) { statusText.visibility = View.GONE; onSaved(uri) }
+                else status("Falha ao processar", 2500)
+            }
+        }
+        scope.launch {
+            try {
+                val meta = c.captureBurst(plan, frames, deviceDeg)
+                metaD.complete(meta)
+            } catch (e: Exception) {
+                frames.close()
+                metaD.complete(CaptureMeta(1, plan.iso, plan.exposureNs, 0f, 0f, "HDR+"))
+                status("Falha na captura: ${e.message}", 2500)
+            }
+            capturing = false
+            if (processing) status("Processando…", 0)
+            if (!work.isActive) shutter.isEnabled = true
+        }
+    }
+
+    private fun finishParams(gain: Float, frames: Int, night: Boolean, flash: Boolean): FinishParams {
+        val lift = settings.shadowLift / 100f
+        val sharp = settings.sharpen / 100f
+        val sat = settings.saturation / 100f
+        // com menos quadros sobra mais ruído: levanta menos as sombras
+        val noiseFactor = min(1f, sqrt(frames / 8f))
+        return when {
+            flash -> FinishParams(1f, lift * 0.4f, 1.8f, 0.03f, 1.2f, sharp * 0.7f, 1, sat, 1.03f)
+            night -> FinishParams(gain, (lift * 1.45f).coerceAtMost(0.65f), 6f, 0.11f, 4f, sharp * 0.75f, 2, sat * 1.06f, 1.05f)
+            else -> FinishParams(gain, lift * (0.6f + 0.4f * noiseFactor), 3.2f, 0.05f, 1.6f, sharp, 1, sat, 1.04f)
+        }
+    }
+
+    private fun toggleRecording() {
+        val c = controller ?: return
+        if (c.recording) {
+            val uri = c.stopRecording()
+            if (settings.shutterSound) sound.play(MediaActionSound.STOP_VIDEO_RECORDING)
+            onRecordingStopped()
+            if (uri != null) onSaved(uri) else status("Vídeo não salvo", 2000)
+        } else {
+            val audio = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            if (settings.shutterSound) sound.play(MediaActionSound.START_VIDEO_RECORDING)
+            if (c.startRecording(deviceDeg, audio)) {
+                recStart = SystemClock.elapsedRealtime()
+                modeRow.visibility = View.INVISIBLE
+                btnSwitch.visibility = View.INVISIBLE
+                updateShutterIcon()
+            } else status("Não foi possível gravar", 2500)
+        }
+    }
+
+    private fun onRecordingStopped() {
+        modeRow.visibility = View.VISIBLE
+        btnSwitch.visibility = View.VISIBLE
+        updateShutterIcon()
+    }
+
+    private fun updateShutterIcon() {
+        val c = controller
+        shutter.setBackgroundResource(
+            when {
+                mode != Mode.VIDEO -> R.drawable.shutter
+                c?.recording == true -> R.drawable.shutter_stop
+                else -> R.drawable.shutter_rec
+            }
+        )
+    }
+
+    private fun onSaved(uri: Uri) {
+        lastUri = uri
+        scope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                try { contentResolver.loadThumbnail(uri, Size(200, 200), null) } catch (_: Exception) { null }
+            }
+            bmp?.let { thumb.setImageBitmap(it) }
+        }
+    }
+
+    private fun flashScreen() {
+        preview.animate().alpha(0.3f).setDuration(60).withEndAction {
+            preview.animate().alpha(1f).setDuration(140).start()
+        }.start()
+    }
+
+    private fun status(msg: String, ms: Long) {
+        main.post {
+            statusText.text = msg
+            statusText.visibility = View.VISIBLE
+            if (ms > 0) {
+                statusText.tag = msg
+                main.postDelayed({ if (statusText.tag == msg) statusText.visibility = View.GONE }, ms)
+            } else statusText.tag = null
+        }
+    }
+
+    // ------------------------------------------------------------------ análise do preview (histograma / peaking)
+
+    private val analysisLoop = object : Runnable {
+        override fun run() {
+            main.postDelayed(this, 200)
+            val showHisto = settings.showHistogram && mode == Mode.PRO
+            val showPeak = settings.focusPeaking && mode == Mode.PRO && controller?.pro?.focusDiopters != null
+            if (!showHisto && !showPeak) { overlay.setPeaking(null); return }
+            if (!preview.isAvailable) return
+            val bmp = preview.getBitmap(180, (180 * preview.height / max(preview.width, 1))) ?: return
+            val w = bmp.width
+            val h = bmp.height
+            val px = IntArray(w * h)
+            bmp.getPixels(px, 0, w, 0, 0, w, h)
+            bmp.recycle()
+            val lum = IntArray(w * h)
+            val bins = IntArray(64)
+            for (i in px.indices) {
+                val p = px[i]
+                val l = (((p shr 16) and 255) * 77 + ((p shr 8) and 255) * 150 + (p and 255) * 29) shr 8
+                lum[i] = l
+                bins[l shr 2]++
+            }
+            if (showHisto) histogram.update(bins)
+            if (showPeak) {
+                val out = IntArray(w * h)
+                for (y in 1 until h - 1) for (x in 1 until w - 1) {
+                    val i = y * w + x
+                    val gx = lum[i + 1] - lum[i - 1]
+                    val gy = lum[i + w] - lum[i - w]
+                    if (gx * gx + gy * gy > 1600) out[i] = Color.argb(220, 255, 40, 200)
+                }
+                overlay.setPeaking(Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888))
+            } else overlay.setPeaking(null)
+        }
+    }
+
+    override fun onSensorChanged(e: SensorEvent) {
+        when (e.sensor.type) {
+            Sensor.TYPE_GYROSCOPE -> {
+                val m = e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]
+                gyroEnergy = gyroEnergy * 0.95f + m * 0.05f
+            }
+            Sensor.TYPE_ACCELEROMETER -> {
+                // nível: ângulo de rolagem em relação à orientação atual
+                val ax = e.values[0]
+                val ay = e.values[1]
+                val roll = Math.toDegrees(atan2(ax.toDouble(), ay.toDouble())).toFloat()
+                val snapped = ((deviceDeg + 45) / 90 * 90) % 360
+                var t = roll + if (snapped == 90) -90f else if (snapped == 270) 90f else if (snapped == 180) 180f else 0f
+                while (t > 180) t -= 360f
+                while (t < -180) t += 360f
+                overlay.tilt = if (abs(t) < 20f) t else Float.NaN
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+
+    // ------------------------------------------------------------------ UI: controles
+
+    private fun bindViews() {
+        preview = findViewById(R.id.preview)
+        overlay = findViewById(R.id.overlay)
+        histogram = findViewById(R.id.histogram)
+        infoText = findViewById(R.id.infoText)
+        statusText = findViewById(R.id.statusText)
+        shutter = findViewById(R.id.shutter)
+        thumb = findViewById(R.id.thumb)
+        zoomRow = findViewById(R.id.zoomRow)
+        modeRow = findViewById(R.id.modeRow)
+        proPanel = findViewById(R.id.proPanel)
+        proParams = findViewById(R.id.proParams)
+        proSeek = findViewById(R.id.proSeek)
+        proValue = findViewById(R.id.proValue)
+        proAuto = findViewById(R.id.proAuto)
+        settingsPanel = findViewById(R.id.settingsPanel)
+        settingsContent = findViewById(R.id.settingsContent)
+        btnFlash = findViewById(R.id.btnFlash)
+        btnTimer = findViewById(R.id.btnTimer)
+        btnGrid = findViewById(R.id.btnGrid)
+        btnRatio = findViewById(R.id.btnRatio)
+        btnSwitch = findViewById(R.id.btnSwitch)
+    }
+
+    private fun setupControls() {
+        shutter.setOnClickListener { onShutter() }
+        thumb.setOnClickListener {
+            lastUri?.let { uri ->
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                } catch (_: Exception) {}
+            }
+        }
+        btnSwitch.setOnClickListener {
+            val cur = cameras.firstOrNull { it.id == currentId } ?: return@setOnClickListener
+            val target = cameras.firstOrNull { it.isFront != cur.isFront } ?: return@setOnClickListener
+            switchTo(target.id)
+        }
+        btnFlash.setOnClickListener {
+            val c = controller ?: return@setOnClickListener
+            c.flash = FlashMode.entries[(c.flash.ordinal + 1) % FlashMode.entries.size]
+            btnFlash.text = c.flash.label
+            c.refresh()
+        }
+        btnTimer.setOnClickListener {
+            timerSec = when (timerSec) { 0 -> 3; 3 -> 10; else -> 0 }
+            btnTimer.text = if (timerSec == 0) "⏱ Off" else "⏱ ${timerSec}s"
+        }
+        overlay.gridMode = settings.grid
+        btnGrid.text = gridLabel()
+        btnGrid.setOnClickListener {
+            settings.grid = (settings.grid + 1) % 3
+            overlay.gridMode = settings.grid
+            btnGrid.text = gridLabel()
+        }
+        btnRatio.setOnClickListener {
+            settings.ratio169 = !settings.ratio169
+            reconfigure()
+        }
+        findViewById<TextView>(R.id.btnSettings).setOnClickListener { showSettings() }
+
+        val scale = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(d: ScaleGestureDetector): Boolean {
+                val c = controller ?: return false
+                c.zoom = (c.zoom * d.scaleFactor).coerceIn(c.info.zoomRange.lower, min(c.info.zoomRange.upper, 10f))
+                c.refresh()
+                highlightZoom()
+                return true
+            }
+        })
+        preview.setOnTouchListener { v, ev ->
+            scale.onTouchEvent(ev)
+            if (ev.actionMasked == MotionEvent.ACTION_UP && !scale.isInProgress && ev.eventTime - ev.downTime < 300) {
+                overlay.showFocus(ev.x, ev.y)
+                controller?.tapToFocus(ev.x / v.width, ev.y / v.height)
+            }
+            true
+        }
+        preview.setOnLongClickListener { controller?.resetTapFocus(); true }
+    }
+
+    private fun gridLabel() = when (settings.grid) { 0 -> "▦ Off"; 1 -> "▦ 3x3"; else -> "▦ 4x4" }
+
+    private fun switchTo(id: String) {
+        if (id == currentId) return
+        currentId = id
+        settings.lastCameraId = id
+        reopen()
+    }
+
+    private fun buildModeRow() {
+        modeRow.removeAllViews()
+        for (m in Mode.entries) {
+            val tv = TextView(this).apply {
+                text = m.label
+                setTextColor(if (m == mode) Color.rgb(255, 213, 79) else Color.WHITE)
+                textSize = 14f
+                setTypeface(typeface, if (m == mode) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                setPadding(dp(16), 0, dp(16), 0)
+                gravity = Gravity.CENTER
+                setOnClickListener { selectMode(m) }
+            }
+            modeRow.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+    }
+
+    private fun selectMode(m: Mode) {
+        if (m == mode || capturing || controller?.recording == true) return
+        mode = m
+        buildModeRow()
+        overlay.setPeaking(null)
+        reconfigure()
+    }
+
+    private fun chip(label: String, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {
+        text = label
+        textSize = 12f
+        setTextColor(if (selected) Color.BLACK else Color.WHITE)
+        background = getDrawable(R.drawable.chip)
+        isSelected = selected
+        gravity = Gravity.CENTER
+        setPadding(dp(12), 0, dp(12), 0)
+        minWidth = dp(44)
+        setOnClickListener { onClick() }
+    }
+
+    private val zoomStops = ArrayList<Pair<Float, TextView>>()
+
+    /** Botões de zoom (0.6x/1x/2x…) + lentes extras que o fabricante expõe com ID próprio. */
+    private fun buildZoomRow() {
+        val c = controller ?: return
+        zoomRow.removeAllViews()
+        zoomStops.clear()
+        val r = c.info.zoomRange
+        val stops = ArrayList<Float>()
+        if (r.lower < 0.95f) stops += r.lower
+        stops += 1f
+        if (r.upper >= 2f) stops += 2f
+        if (r.upper >= 5f) stops += 5f
+        if (r.upper >= 10f) stops += 10f
+        for (z in stops) {
+            val label = if (z < 1f) "%.1f".format(z) else "${z.toInt()}x"
+            val tv = chip(label, abs(c.zoom - z) < 0.05f) {
+                c.zoom = z; c.refresh(); highlightZoom()
+            }
+            zoomRow.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginEnd = dp(6) })
+            zoomStops += z to tv
+        }
+        // lentes físicas separadas (ultra-wide, macro…) com o mesmo lado
+        val cur = c.info
+        val others = cameras.filter { it.isFront == cur.isFront }
+        if (others.size > 1) {
+            val mainFov = others.first().fovDeg
+            for (o in others) {
+                val name = when {
+                    o === others.first() -> "Principal"
+                    o.fovDeg > mainFov + 15 -> "UW"
+                    o.fovDeg in 1f..(mainFov - 10) -> "Tele"
+                    o.minFocusDist > 15f -> "Macro"
+                    else -> "Lente ${o.id}"
+                }
+                val tv = chip(name, o.id == cur.id) { switchTo(o.id) }
+                zoomRow.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginEnd = dp(6) })
+            }
+        }
+    }
+
+    private fun highlightZoom() {
+        val c = controller ?: return
+        for ((z, tv) in zoomStops) {
+            val sel = abs(c.zoom - z) < 0.05f
+            tv.isSelected = sel
+            tv.setTextColor(if (sel) Color.BLACK else Color.WHITE)
+        }
+    }
+
+    // ------------------------------------------------------------------ PRO
+
+    private enum class ProParam(val label: String) { ISO("ISO"), SHUTTER("S"), FOCUS("F"), WB("WB"), EV("EV") }
+    private var proSel = ProParam.ISO
+    private val shutterStops = listOf(
+        1_000_000_000L / 8000, 1_000_000_000L / 4000, 1_000_000_000L / 2000, 1_000_000_000L / 1000,
+        1_000_000_000L / 500, 1_000_000_000L / 250, 1_000_000_000L / 125, 1_000_000_000L / 60,
+        1_000_000_000L / 30, 1_000_000_000L / 15, 1_000_000_000L / 8, 1_000_000_000L / 4,
+        500_000_000L, 1_000_000_000L, 2_000_000_000L, 4_000_000_000L, 8_000_000_000L,
+        15_000_000_000L, 30_000_000_000L,
+    )
+    private val wbModes = listOf(
+        CameraMetadata.CONTROL_AWB_MODE_AUTO to "Auto",
+        CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT to "Sol",
+        CameraMetadata.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT to "Nublado",
+        CameraMetadata.CONTROL_AWB_MODE_SHADE to "Sombra",
+        CameraMetadata.CONTROL_AWB_MODE_FLUORESCENT to "Fluoresc.",
+        CameraMetadata.CONTROL_AWB_MODE_WARM_FLUORESCENT to "Fluor. quente",
+        CameraMetadata.CONTROL_AWB_MODE_INCANDESCENT to "Incand.",
+        CameraMetadata.CONTROL_AWB_MODE_TWILIGHT to "Crepúsculo",
+    )
+
+    private fun buildProParams() {
+        val c = controller ?: return
+        proParams.removeAllViews()
+        for (p in ProParam.entries) {
+            val enabled = when (p) {
+                ProParam.ISO, ProParam.SHUTTER -> c.info.manualSensor
+                ProParam.FOCUS -> c.info.minFocusDist > 0f
+                ProParam.EV -> c.info.evRange.upper > c.info.evRange.lower
+                ProParam.WB -> true
+            }
+            val tv = TextView(this).apply {
+                text = "${p.label}\n${proValueLabel(p)}"
+                gravity = Gravity.CENTER
+                textSize = 11f
+                setTextColor(if (!enabled) Color.GRAY else if (p == proSel) Color.rgb(255, 213, 79) else Color.WHITE)
+                setOnClickListener { if (enabled) { proSel = p; buildProParams() } }
+            }
+            proParams.addView(tv, LinearLayout.LayoutParams(0, dp(40), 1f))
+        }
+        val selEnabled = when (proSel) {
+            ProParam.ISO, ProParam.SHUTTER -> c.info.manualSensor
+            else -> true
+        }
+        proSeek.isEnabled = selEnabled
+        proSeek.setOnSeekBarChangeListener(null)
+        when (proSel) {
+            ProParam.ISO -> {
+                proSeek.max = 100
+                val iso = c.pro.iso
+                proSeek.progress = if (iso == null) 0 else
+                    (100 * ln(iso.toFloat() / c.info.isoRange.lower) / ln(c.info.isoRange.upper.toFloat() / c.info.isoRange.lower)).roundToInt()
+            }
+            ProParam.SHUTTER -> {
+                val stops = validShutterStops(c)
+                proSeek.max = max(0, stops.size - 1)
+                val e = c.pro.exposureNs
+                proSeek.progress = if (e == null) stops.size / 2 else stops.indexOfFirst { it >= e }.coerceAtLeast(0)
+            }
+            ProParam.FOCUS -> {
+                proSeek.max = 100
+                proSeek.progress = c.pro.focusDiopters?.let { (100 * it / c.info.minFocusDist).roundToInt() } ?: 0
+            }
+            ProParam.WB -> {
+                val avail = wbModes.filter { it.first in c.info.awbModes }
+                proSeek.max = max(0, avail.size - 1)
+                proSeek.progress = avail.indexOfFirst { it.first == c.pro.awbMode }.coerceAtLeast(0)
+            }
+            ProParam.EV -> {
+                proSeek.max = c.info.evRange.upper - c.info.evRange.lower
+                proSeek.progress = c.pro.evSteps - c.info.evRange.lower
+            }
+        }
+        proValue.text = proValueLabel(proSel)
+        proAuto.isSelected = isAuto(proSel)
+        proAuto.setTextColor(if (proAuto.isSelected) Color.BLACK else Color.WHITE)
+        proAuto.setOnClickListener {
+            when (proSel) {
+                ProParam.ISO -> c.pro.iso = null
+                ProParam.SHUTTER -> c.pro.exposureNs = null
+                ProParam.FOCUS -> c.pro.focusDiopters = null
+                ProParam.WB -> c.pro.awbMode = CameraMetadata.CONTROL_AWB_MODE_AUTO
+                ProParam.EV -> c.pro.evSteps = 0
+            }
+            c.refresh()
+            buildProParams()
+        }
+        proSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar, v: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                when (proSel) {
+                    ProParam.ISO -> {
+                        val r = c.info.isoRange
+                        c.pro.iso = (r.lower * (r.upper.toFloat() / r.lower).pow(v / 100f)).roundToInt()
+                    }
+                    ProParam.SHUTTER -> c.pro.exposureNs = validShutterStops(c).getOrNull(v)
+                    ProParam.FOCUS -> c.pro.focusDiopters = c.info.minFocusDist * v / 100f
+                    ProParam.WB -> wbModes.filter { it.first in c.info.awbModes }.getOrNull(v)?.let { c.pro.awbMode = it.first }
+                    ProParam.EV -> c.pro.evSteps = v + c.info.evRange.lower
+                }
+                c.refresh()
+                proValue.text = proValueLabel(proSel)
+                proAuto.isSelected = false
+                proAuto.setTextColor(Color.WHITE)
+                (proParams.getChildAt(proSel.ordinal) as? TextView)?.text = "${proSel.label}\n${proValueLabel(proSel)}"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar) {}
+            override fun onStopTrackingTouch(sb: SeekBar) {}
+        })
+    }
+
+    private fun validShutterStops(c: CameraController): List<Long> {
+        val r = c.info.expRange
+        val list = shutterStops.filter { it >= r.lower && it <= r.upper }.toMutableList()
+        if (list.isEmpty() || list.last() < r.upper * 0.9) list += r.upper
+        return list
+    }
+
+    private fun isAuto(p: ProParam): Boolean {
+        val c = controller ?: return true
+        return when (p) {
+            ProParam.ISO -> c.pro.iso == null
+            ProParam.SHUTTER -> c.pro.exposureNs == null
+            ProParam.FOCUS -> c.pro.focusDiopters == null
+            ProParam.WB -> c.pro.awbMode == CameraMetadata.CONTROL_AWB_MODE_AUTO
+            ProParam.EV -> c.pro.evSteps == 0
+        }
+    }
+
+    private fun proValueLabel(p: ProParam): String {
+        val c = controller ?: return ""
+        return when (p) {
+            ProParam.ISO -> c.pro.iso?.toString() ?: "Auto"
+            ProParam.SHUTTER -> c.pro.exposureNs?.let { CameraInfo.fmtExposure(it) } ?: "Auto"
+            ProParam.FOCUS -> c.pro.focusDiopters?.let { if (it < 0.01f) "∞" else "%.2fm".format(1f / it) } ?: "AF"
+            ProParam.WB -> wbModes.firstOrNull { it.first == c.pro.awbMode }?.second ?: "Auto"
+            ProParam.EV -> "%+.1f".format(c.pro.evSteps * c.info.evStep)
+        }
+    }
+
+    // ------------------------------------------------------------------ configurações
+
+    private fun showSettings() {
+        settingsContent.removeAllViews()
+        header("Configurações")
+        section("Foto (HDR+ multi-frame)")
+        slider("Quadros por foto", 2, 15, settings.hdrFrames, { "$it" }) { settings.hdrFrames = it }
+        slider("Proteção de altas luzes", 0, 20, settings.hdrUnderTenths, { "-%.1f EV".format(it / 10f) }) { settings.hdrUnderTenths = it }
+        slider("Levantar sombras", 0, 100, settings.shadowLift, { "$it%" }) { settings.shadowLift = it }
+        slider("Nitidez", 0, 100, settings.sharpen, { "$it%" }) { settings.sharpen = it }
+        slider("Saturação", 80, 140, settings.saturation, { "$it%" }) { settings.saturation = it }
+        slider("Fusão (anti-fantasma ↔ menos ruído)", 50, 200, settings.ghostRobustness, { "$it%" }) { settings.ghostRobustness = it }
+        toggle("Usar redução de ruído do ISP também", settings.ispNoiseReduction) { settings.ispNoiseReduction = it }
+        toggle("Salvar também a foto original (comparação)", settings.saveOriginal) { settings.saveOriginal = it }
+
+        section("Noite")
+        slider("Quadros no modo Noite", 4, 30, settings.nightFrames, { "$it" }) { settings.nightFrames = it }
+        note("Com o celular apoiado ou em tripé, o app detecta pelo giroscópio e usa exposições de até 1 s por quadro.")
+
+        section("PRO")
+        toggle("Salvar RAW (DNG) junto", settings.saveRaw) { settings.saveRaw = it; reconfigure() }
+        toggle("Resolução máxima do sensor (ex.: 50 MP)", settings.proHighRes) { settings.proHighRes = it; reconfigure() }
+        toggle("Histograma", settings.showHistogram) { settings.showHistogram = it }
+        toggle("Focus peaking (foco manual)", settings.focusPeaking) { settings.focusPeaking = it }
+
+        section("Vídeo")
+        val c = controller
+        val sizes = c?.info?.videoSizes()?.map { it.height } ?: listOf(2160, 1080)
+        choice("Resolução", sizes.map { "${it}p" }, sizes.indexOf(settings.videoRes).coerceAtLeast(0)) {
+            settings.videoRes = sizes[it]; if (mode == Mode.VIDEO) reconfigure()
+        }
+        choice("Quadros por segundo", listOf("30", "60"), if (settings.videoFps == 60) 1 else 0) {
+            settings.videoFps = if (it == 1) 60 else 30; if (mode == Mode.VIDEO) reconfigure()
+        }
+        toggle("HEVC (H.265) — arquivos menores", settings.videoHevc) { settings.videoHevc = it }
+        toggle("Estabilização eletrônica", settings.videoStab) { settings.videoStab = it; if (mode == Mode.VIDEO) reconfigure() }
+
+        section("Geral")
+        slider("Qualidade JPEG", 80, 100, settings.jpegQuality, { "$it" }) { settings.jpegQuality = it }
+        toggle("Som do obturador", settings.shutterSound) { settings.shutterSound = it }
+        note("Botões de volume também disparam a foto. Toque longo no preview remove o foco por toque.")
+
+        section("Câmeras deste aparelho")
+        for (ci in cameras) note(ci.describe())
+        note("Memória disponível para o app: ${Runtime.getRuntime().maxMemory() / 1_048_576} MB")
+
+        val close = TextView(this).apply {
+            text = "Fechar"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.BLACK)
+            background = getDrawable(R.drawable.chip)
+            isSelected = true
+            setOnClickListener { settingsPanel.visibility = View.GONE }
+        }
+        settingsContent.addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(24) })
+        settingsPanel.visibility = View.VISIBLE
+    }
+
+    private fun header(t: String) = settingsContent.addView(TextView(this).apply {
+        text = t; textSize = 24f; setTextColor(Color.WHITE); setPadding(0, dp(12), 0, dp(8))
+    })
+
+    private fun section(t: String) = settingsContent.addView(TextView(this).apply {
+        text = t.uppercase(); textSize = 12f; setTextColor(Color.rgb(255, 213, 79))
+        setPadding(0, dp(22), 0, dp(6))
+        letterSpacing = 0.08f
+    })
+
+    private fun note(t: String) = settingsContent.addView(TextView(this).apply {
+        text = t; textSize = 12f; setTextColor(Color.rgb(170, 170, 170)); setPadding(0, dp(6), 0, dp(6))
+    })
+
+    private fun toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+        val sw = Switch(this).apply {
+            text = label
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            isChecked = value
+            setPadding(0, dp(10), 0, dp(10))
+            setOnCheckedChangeListener { _, b -> onChange(b) }
+        }
+        settingsContent.addView(sw)
+    }
+
+    private fun slider(label: String, minV: Int, maxV: Int, value: Int, fmt: (Int) -> String, onChange: (Int) -> Unit) {
+        val title = TextView(this).apply {
+            text = "$label: ${fmt(value)}"; textSize = 15f; setTextColor(Color.WHITE); setPadding(0, dp(10), 0, 0)
+        }
+        val sb = SeekBar(this).apply {
+            max = maxV - minV
+            progress = value - minV
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, f: Boolean) {
+                    title.text = "$label: ${fmt(p + minV)}"
+                    if (f) onChange(p + minV)
+                }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        }
+        settingsContent.addView(title)
+        settingsContent.addView(sb)
+    }
+
+    private fun choice(label: String, options: List<String>, selected: Int, onChange: (Int) -> Unit) {
+        settingsContent.addView(TextView(this).apply {
+            text = label; textSize = 15f; setTextColor(Color.WHITE); setPadding(0, dp(10), 0, dp(6))
+        })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chips = ArrayList<TextView>()
+        options.forEachIndexed { i, o ->
+            val tv = chip(o, i == selected) {
+                chips.forEachIndexed { j, t -> t.isSelected = j == i; t.setTextColor(if (j == i) Color.BLACK else Color.WHITE) }
+                onChange(i)
+            }
+            chips += tv
+            row.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginEnd = dp(8) })
+        }
+        settingsContent.addView(row)
+    }
+
+    // ------------------------------------------------------------------ teclas / voltar
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if ((keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_CAMERA)
+            && settingsPanel.visibility != View.VISIBLE
+        ) {
+            if (event?.repeatCount == 0) onShutter()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (settingsPanel.visibility == View.VISIBLE) { settingsPanel.visibility = View.GONE; return }
+        @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+}

@@ -1,0 +1,80 @@
+package com.aurora.cam.camera
+
+import android.content.Context
+
+enum class Mode(val label: String) { NIGHT("NOITE"), PHOTO("FOTO"), PRO("PRO"), VIDEO("VÍDEO") }
+
+enum class FlashMode(val label: String) { OFF("⚡ Off"), ON("⚡ On"), TORCH("🔦 Lanterna") }
+
+/** Preferências persistentes do app. */
+class Settings(ctx: Context) {
+    private val sp = ctx.getSharedPreferences("aurora", Context.MODE_PRIVATE)
+
+    var hdrFrames: Int
+        get() = sp.getInt("hdrFrames", 8)
+        set(v) = sp.edit().putInt("hdrFrames", v).apply()
+    var nightFrames: Int
+        get() = sp.getInt("nightFrames", 15)
+        set(v) = sp.edit().putInt("nightFrames", v).apply()
+    /** Subexposição do HDR, em décimos de EV (ex.: 10 = -1.0 EV). */
+    var hdrUnderTenths: Int
+        get() = sp.getInt("hdrUnder", 10)
+        set(v) = sp.edit().putInt("hdrUnder", v).apply()
+    var shadowLift: Int        // 0..100
+        get() = sp.getInt("shadow", 35)
+        set(v) = sp.edit().putInt("shadow", v).apply()
+    var sharpen: Int           // 0..100
+        get() = sp.getInt("sharpen", 45)
+        set(v) = sp.edit().putInt("sharpen", v).apply()
+    var saturation: Int        // 80..140 (%)
+        get() = sp.getInt("sat", 108)
+        set(v) = sp.edit().putInt("sat", v).apply()
+    var ghostRobustness: Int   // 50..200 (%) — maior = funde mais, menor = menos fantasma
+        get() = sp.getInt("robust", 100)
+        set(v) = sp.edit().putInt("robust", v).apply()
+    var jpegQuality: Int
+        get() = sp.getInt("jpegQ", 97)
+        set(v) = sp.edit().putInt("jpegQ", v).apply()
+    var saveRaw: Boolean
+        get() = sp.getBoolean("raw", false)
+        set(v) = sp.edit().putBoolean("raw", v).apply()
+    var proHighRes: Boolean
+        get() = sp.getBoolean("highRes", true)
+        set(v) = sp.edit().putBoolean("highRes", v).apply()
+    var saveOriginal: Boolean
+        get() = sp.getBoolean("saveOrig", false)
+        set(v) = sp.edit().putBoolean("saveOrig", v).apply()
+    var ispNoiseReduction: Boolean  // false = desliga a redução de ruído do ISP (melhor detalhe com fusão)
+        get() = sp.getBoolean("ispNr", false)
+        set(v) = sp.edit().putBoolean("ispNr", v).apply()
+    var shutterSound: Boolean
+        get() = sp.getBoolean("sound", true)
+        set(v) = sp.edit().putBoolean("sound", v).apply()
+    var showHistogram: Boolean
+        get() = sp.getBoolean("histo", true)
+        set(v) = sp.edit().putBoolean("histo", v).apply()
+    var focusPeaking: Boolean
+        get() = sp.getBoolean("peaking", true)
+        set(v) = sp.edit().putBoolean("peaking", v).apply()
+    var videoRes: Int           // 2160, 1440, 1080, 720
+        get() = sp.getInt("vres", 2160)
+        set(v) = sp.edit().putInt("vres", v).apply()
+    var videoFps: Int
+        get() = sp.getInt("vfps", 30)
+        set(v) = sp.edit().putInt("vfps", v).apply()
+    var videoHevc: Boolean
+        get() = sp.getBoolean("hevc", true)
+        set(v) = sp.edit().putBoolean("hevc", v).apply()
+    var videoStab: Boolean
+        get() = sp.getBoolean("vstab", true)
+        set(v) = sp.edit().putBoolean("vstab", v).apply()
+    var grid: Int               // 0 off, 1 terços, 2 quadrado + diagonais
+        get() = sp.getInt("grid", 1)
+        set(v) = sp.edit().putInt("grid", v).apply()
+    var ratio169: Boolean
+        get() = sp.getBoolean("r169", false)
+        set(v) = sp.edit().putBoolean("r169", v).apply()
+    var lastCameraId: String?
+        get() = sp.getString("camId", null)
+        set(v) = sp.edit().putString("camId", v).apply()
+}

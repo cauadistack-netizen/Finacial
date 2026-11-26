@@ -1,0 +1,226 @@
+package com.aurora.cam.processing
+
+import android.graphics.Bitmap
+import java.io.OutputStream
+import java.util.stream.IntStream
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sqrt
+
+/** Parâmetros do acabamento (tone mapping local, cor, nitidez). */
+data class FinishParams(
+    /** Ganho de exposição linear para desfazer a subexposição proposital da captura. */
+    val exposureGain: Float = 1f,
+    /** Quanto as sombras são levantadas localmente (0 = nada, 0.5 = forte). */
+    val shadowLift: Float = 0.3f,
+    val maxLocalGain: Float = 3f,
+    /** Brilho mínimo da cena (log-média linear). Cenas mais escuras recebem ganho global. */
+    val minKey: Float = 0.04f,
+    val maxAutoGain: Float = 1.5f,
+    val sharpen: Float = 0.45f,
+    val chromaDenoise: Int = 1,
+    val saturation: Float = 1.08f,
+    val contrast: Float = 1.04f,
+)
+
+/**
+ * Transforma a imagem fundida (alta precisão) em JPEG:
+ *  - tone mapping local (HDR): sombras sobem, altas luzes são comprimidas sem estourar;
+ *  - redução de ruído de cor;
+ *  - nitidez com limiar (não realça ruído);
+ *  - conversão YUV -> RGB e compressão JPEG.
+ */
+object Finisher {
+    private const val LUT = 4096
+    private val toLin = FloatArray(LUT + 1) { (it / LUT.toFloat()).pow(2.2f) }
+    private val toGamma = FloatArray(LUT + 1) { (it / LUT.toFloat()).pow(1f / 2.2f) }
+
+    private fun lin(v: Float): Float = toLin[(v.coerceIn(0f, 1f) * LUT).toInt()]
+    private fun gam(v: Float): Float = toGamma[(v.coerceIn(0f, 1f) * LUT).toInt()]
+
+    fun finish(img: MergedImage, p: FinishParams, out: OutputStream, quality: Int) {
+        val bmp = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888)
+        render(img, p) { y0, rows, px -> synchronized(bmp) { bmp.setPixels(px, 0, img.width, 0, y0, img.width, rows) } }
+        bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        bmp.recycle()
+    }
+
+    /** Renderiza em faixas de linhas ARGB; [sink] recebe (primeira linha, nº de linhas, pixels). */
+    fun render(img: MergedImage, p: FinishParams, sink: (Int, Int, IntArray) -> Unit) {
+        val w = img.width
+        val h = img.height
+        val cw = img.cw
+        val ch = img.ch
+        val y = img.y
+        val u = img.u
+        val v = img.v
+
+        // ---------- mapa de luminância em baixa resolução (1/16) ----------
+        val bs = 16
+        val lw = (w + bs - 1) / bs
+        val lh = (h + bs - 1) / bs
+        val low = FloatArray(lw * lh)
+        IntStream.range(0, lh).parallel().forEach { ly ->
+            for (lx in 0 until lw) {
+                var s = 0f
+                var n = 0
+                val y0 = ly * bs
+                val x0 = lx * bs
+                var yy = y0
+                while (yy < min(y0 + bs, h)) {
+                    var xx = x0
+                    val row = yy * w
+                    while (xx < min(x0 + bs, w)) {
+                        s += lin(y[row + xx]); n++
+                        xx += 2
+                    }
+                    yy += 2
+                }
+                low[ly * lw + lx] = if (n > 0) s / n else 0f
+            }
+        }
+
+        // brilho global da cena (log-média)
+        var logSum = 0.0
+        for (l in low) logSum += ln((l + 1e-4f).toDouble())
+        val key = exp(logSum / low.size).toFloat()
+        var e = p.exposureGain
+        if (key * e < p.minKey) e = min(p.minKey / max(key, 1e-4f), e * p.maxAutoGain)
+
+        // desfoque (aprox. gaussiano) do mapa: define a "região" do ajuste local
+        boxBlur(low, lw, lh, 3)
+        boxBlur(low, lw, lh, 3)
+        boxBlur(low, lw, lh, 3)
+
+        val target = 0.18f
+        val alpha = p.shadowLift
+        val maxG = p.maxLocalGain
+        val knee = 0.7f
+        val xmax = max(e, 1.0001f)
+        val contrast = p.contrast
+
+        // ---------- tone mapping, processado por blocos 2x2 (mantém cor coerente) ----------
+        IntStream.range(0, ch).parallel().forEach { by ->
+            for (bx in 0 until cw) {
+                val px = bx * 2
+                val py = by * 2
+                // posição contínua no mapa baixa-res (interpolação bilinear)
+                val fx = (px + 1f) / bs - 0.5f
+                val fy = (py + 1f) / bs - 0.5f
+                val ix = fx.toInt().coerceIn(0, lw - 1)
+                val iy = fy.toInt().coerceIn(0, lh - 1)
+                val ix1 = min(ix + 1, lw - 1)
+                val iy1 = min(iy + 1, lh - 1)
+                val ax = (fx - ix).coerceIn(0f, 1f)
+                val ay = (fy - iy).coerceIn(0f, 1f)
+                val lb = (low[iy * lw + ix] * (1 - ax) + low[iy * lw + ix1] * ax) * (1 - ay) +
+                    (low[iy1 * lw + ix] * (1 - ax) + low[iy1 * lw + ix1] * ax) * ay
+                var gl = if (alpha > 0f) (target / (lb * e + 1e-3f)).pow(alpha) else 1f
+                gl = gl.coerceIn(1f, maxG)
+                val g = e * gl
+
+                var before = 0f
+                var after = 0f
+                for (j in 0 until 4) {
+                    val idx = (py + (j shr 1)) * w + px + (j and 1)
+                    val yi = y[idx]
+                    var x = lin(yi) * g
+                    val top = xmax * gl
+                    x = if (x <= knee) x else if (x >= top) 1f else {
+                        // "ombro" suave: inclinação contínua no joelho, chega a 1.0 no máximo
+                        val t = ((x - knee) / (top - knee)).coerceIn(0f, 1f)
+                        val kk = (top - knee) / (1f - knee)
+                        knee + (1f - knee) * (1f - (1f - t).pow(kk))
+                    }
+                    var yo = gam(x)
+                    // curva S suave de contraste em torno do meio-tom
+                    yo = (0.5f + (yo - 0.5f) * contrast).coerceIn(0f, 1f)
+                    y[idx] = yo
+                    before += yi
+                    after += yo
+                }
+                val ci = by * cw + bx
+                val ratio = ((after + 1e-3f) / (before + 1e-3f)).coerceIn(0.5f, 3f)
+                val cs = ratio.pow(0.7f) * p.saturation
+                u[ci] = u[ci] * cs
+                v[ci] = v[ci] * cs
+            }
+        }
+
+        // ---------- ruído de cor ----------
+        if (p.chromaDenoise > 0) {
+            boxBlur(u, cw, ch, p.chromaDenoise)
+            boxBlur(v, cw, ch, p.chromaDenoise)
+        }
+
+        // ---------- nitidez + RGB, em faixas para economizar memória ----------
+        val strip = 64
+        val amount = p.sharpen
+        val thr = max(img.noise / 255f * 1.5f, 0.004f) / sqrt(img.frames.toFloat())
+        val strips = (h + strip - 1) / strip
+        IntStream.range(0, strips).parallel().forEach { s ->
+            val y0 = s * strip
+            val y1 = min(y0 + strip, h)
+            val px = IntArray(w * (y1 - y0))
+            for (yy in y0 until y1) {
+                val up = max(yy - 1, 0) * w
+                val row = yy * w
+                val dn = min(yy + 1, h - 1) * w
+                val crow = (min(yy shr 1, ch - 1)) * cw
+                for (xx in 0 until w) {
+                    val l = max(xx - 1, 0)
+                    val r = min(xx + 1, w - 1)
+                    val c = y[row + xx]
+                    var lum = c
+                    if (amount > 0f) {
+                        val blur = (y[up + l] + y[up + xx] * 2 + y[up + r] +
+                            y[row + l] * 2 + c * 4 + y[row + r] * 2 +
+                            y[dn + l] + y[dn + xx] * 2 + y[dn + r]) / 16f
+                        var d = c - blur
+                        // limiar suave: detalhes menores que o ruído não são realçados
+                        d = if (d > thr) d - thr else if (d < -thr) d + thr else 0f
+                        lum = c + d * amount * 2f
+                    }
+                    val ci = crow + min(xx shr 1, cw - 1)
+                    val cu = u[ci]
+                    val cv = v[ci]
+                    val rr = lum + 1.402f * cv
+                    val gg = lum - 0.344136f * cu - 0.714136f * cv
+                    val bb = lum + 1.772f * cu
+                    val ri = (rr * 255f + 0.5f).toInt().coerceIn(0, 255)
+                    val gi = (gg * 255f + 0.5f).toInt().coerceIn(0, 255)
+                    val bi = (bb * 255f + 0.5f).toInt().coerceIn(0, 255)
+                    px[(yy - y0) * w + xx] = (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
+                }
+            }
+            sink(y0, y1 - y0, px)
+        }
+    }
+
+    /** Desfoque de caixa separável, in-place. */
+    fun boxBlur(a: FloatArray, w: Int, h: Int, r: Int) {
+        if (r <= 0) return
+        val tmp = FloatArray(a.size)
+        val norm = 1f / (2 * r + 1)
+        IntStream.range(0, h).parallel().forEach { y ->
+            val row = y * w
+            var s = 0f
+            for (i in -r..r) s += a[row + i.coerceIn(0, w - 1)]
+            for (x in 0 until w) {
+                tmp[row + x] = s * norm
+                s += a[row + min(x + r + 1, w - 1)] - a[row + max(x - r, 0)]
+            }
+        }
+        IntStream.range(0, w).parallel().forEach { x ->
+            var s = 0f
+            for (i in -r..r) s += tmp[i.coerceIn(0, h - 1) * w + x]
+            for (y in 0 until h) {
+                a[y * w + x] = s * norm
+                s += tmp[min(y + r + 1, h - 1) * w + x] - tmp[max(y - r, 0) * w + x]
+            }
+        }
+    }
+}

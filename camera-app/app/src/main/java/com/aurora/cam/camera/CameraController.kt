@@ -1,0 +1,830 @@
+package com.aurora.cam.camera
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.ImageFormat
+import android.graphics.Rect
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureFailure
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.DngCreator
+import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.MeteringRectangle
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
+import android.media.Image
+import android.media.ImageReader
+import android.media.MediaCodec
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import android.util.Size
+import android.view.Surface
+import androidx.exifinterface.media.ExifInterface
+import com.aurora.cam.processing.BurstProcessor
+import com.aurora.cam.processing.CaptureMeta
+import com.aurora.cam.processing.MediaSaver
+import com.aurora.cam.processing.YuvFrame
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.SendChannel
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+/** Valores do modo PRO. null = automático. */
+class ProParams {
+    var iso: Int? = null
+    var exposureNs: Long? = null
+    var focusDiopters: Float? = null
+    var awbMode: Int = CameraMetadata.CONTROL_AWB_MODE_AUTO
+    var evSteps: Int = 0
+}
+
+/** Plano de exposição calculado para um burst. */
+data class BurstPlan(
+    val frames: Int,
+    val manual: Boolean,
+    val exposureNs: Long,
+    val iso: Int,
+    val evSteps: Int,
+    /** Ganho linear que o acabamento deve aplicar (desfaz a subexposição). */
+    val exposureGain: Float,
+    val flash: Boolean,
+)
+
+class CameraController(
+    private val ctx: Context,
+    val info: CameraInfo,
+    private val settings: Settings,
+) {
+    private val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    private val camThread = HandlerThread("cam").apply { start() }
+    private val handler = Handler(camThread.looper)
+    private val imgThread = HandlerThread("img").apply { start() }
+    private val imgHandler = Handler(imgThread.looper)
+    private val executor = Executor { handler.post(it) }
+
+    private var device: CameraDevice? = null
+    private var session: CameraCaptureSession? = null
+    private var previewSurface: Surface? = null
+    private var yuvReader: ImageReader? = null
+    private var jpegReader: ImageReader? = null
+    private var rawReader: ImageReader? = null
+    private var videoSurface: Surface? = null
+    private var recorder: MediaRecorder? = null
+    private var videoUri: Uri? = null
+    var recording = false
+        private set
+
+    var mode: Mode = Mode.PHOTO
+        private set
+    var burstSupported = false
+        private set
+    var previewSize: Size = Size(1440, 1080)
+        private set
+    var burstSize: Size? = null
+        private set
+    var stillSize: Size? = null
+        private set
+    var rawActive = false
+        private set
+
+    var zoom = 1f
+    var flash = FlashMode.OFF
+    val pro = ProParams()
+    private var regions: Array<MeteringRectangle>? = null
+    private var tapAfActive = false
+
+    @Volatile var lastResult: TotalCaptureResult? = null
+    @Volatile private var lastAeExposure = 20_000_000L
+    @Volatile private var lastAeIso = 200
+    var onResult: ((TotalCaptureResult) -> Unit)? = null
+    var onError: ((String) -> Unit)? = null
+
+    private val waiters = CopyOnWriteArrayList<Pair<(TotalCaptureResult) -> Boolean, CompletableDeferred<TotalCaptureResult>>>()
+
+    @Volatile private var frameSink: SendChannel<YuvFrame>? = null
+
+    private val repeatingCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+            lastResult = result
+            if (result.get(CaptureResult.CONTROL_AE_MODE) != CameraMetadata.CONTROL_AE_MODE_OFF) {
+                result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { lastAeExposure = it }
+                result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { lastAeIso = it }
+            }
+            for (w in waiters) if (w.first(result)) {
+                waiters.remove(w)
+                w.second.complete(result)
+            }
+            onResult?.invoke(result)
+        }
+    }
+
+    // ------------------------------------------------------------------ abrir / fechar
+
+    @SuppressLint("MissingPermission")
+    suspend fun open() {
+        device = suspendCancellableCoroutine { cont ->
+            cm.openCamera(info.id, object : CameraDevice.StateCallback() {
+                override fun onOpened(d: CameraDevice) { if (cont.isActive) cont.resume(d) else d.close() }
+                override fun onDisconnected(d: CameraDevice) {
+                    d.close()
+                    if (cont.isActive) cont.resumeWithException(RuntimeException("Câmera desconectada"))
+                    else onError?.invoke("Câmera desconectada")
+                }
+                override fun onError(d: CameraDevice, error: Int) {
+                    d.close()
+                    if (cont.isActive) cont.resumeWithException(RuntimeException("Erro ao abrir câmera ($error)"))
+                    else onError?.invoke("Erro da câmera ($error)")
+                }
+            }, handler)
+        }
+    }
+
+    fun close() {
+        try { if (recording) stopRecording() } catch (_: Exception) {}
+        try { session?.close() } catch (_: Exception) {}
+        session = null
+        try { device?.close() } catch (_: Exception) {}
+        device = null
+        releaseOutputs()
+        camThread.quitSafely()
+        imgThread.quitSafely()
+    }
+
+    private fun releaseOutputs() {
+        yuvReader?.close(); yuvReader = null
+        jpegReader?.close(); jpegReader = null
+        rawReader?.close(); rawReader = null
+        videoSurface?.release(); videoSurface = null
+    }
+
+    // ------------------------------------------------------------------ sessão
+
+    private suspend fun createSession(outputs: List<Surface>): CameraCaptureSession? {
+        val dev = device ?: return null
+        return suspendCancellableCoroutine { cont ->
+            val cb = object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(s: CameraCaptureSession) { if (cont.isActive) cont.resume(s) }
+                override fun onConfigureFailed(s: CameraCaptureSession) { if (cont.isActive) cont.resume(null) }
+            }
+            try {
+                val cfg = SessionConfiguration(
+                    SessionConfiguration.SESSION_REGULAR,
+                    outputs.map { OutputConfiguration(it) }, executor, cb,
+                )
+                dev.createCaptureSession(cfg)
+            } catch (e: Exception) {
+                Log.w(TAG, "createSession", e)
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+    }
+
+    /**
+     * Configura a sessão para o modo. Tenta a configuração ideal e vai degradando
+     * (resolução, RAW) até o aparelho aceitar.
+     */
+    suspend fun configure(newMode: Mode, texture: SurfaceTexture, onPreviewSize: (Size) -> Unit) {
+        mode = newMode
+        try { session?.close() } catch (_: Exception) {}
+        session = null
+        releaseOutputs()
+
+        val r169 = newMode == Mode.VIDEO || settings.ratio169
+        previewSize = info.previewSize(r169)
+        texture.setDefaultBufferSize(previewSize.width, previewSize.height)
+        onPreviewSize(previewSize)
+        previewSurface?.release()
+        val prev = Surface(texture)
+        previewSurface = prev
+
+        when (newMode) {
+            Mode.PHOTO, Mode.NIGHT -> {
+                burstSupported = false
+                for (size in info.yuvFallbackSizes(r169).take(4).ifEmpty { listOf(info.yuvBurstSize(r169)) }) {
+                    val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 5)
+                    reader.setOnImageAvailableListener({ onYuv(it) }, imgHandler)
+                    val s = createSession(listOf(prev, reader.surface))
+                    if (s != null) {
+                        session = s; yuvReader = reader; burstSize = size; burstSupported = true
+                        break
+                    }
+                    reader.close()
+                }
+                if (session == null) {
+                    // último recurso: JPEG do ISP
+                    configureJpeg(prev, r169, false)
+                }
+            }
+            Mode.PRO -> configureJpeg(prev, r169, settings.saveRaw)
+            Mode.VIDEO -> {
+                val vs = videoSize()
+                val surf = MediaCodec.createPersistentInputSurface()
+                // Um MediaRecorder "de mentira" define o tamanho da superfície persistente.
+                try {
+                    buildRecorder(surf, File(ctx.cacheDir, "probe.mp4").absolutePath, null, vs, false).apply {
+                        prepare(); release()
+                    }
+                } catch (e: Exception) { Log.w(TAG, "probe recorder", e) }
+                videoSurface = surf
+                session = createSession(listOf(prev, surf)) ?: createSession(listOf(prev))
+            }
+        }
+        if (session == null) throw RuntimeException("Não foi possível configurar a câmera")
+        startPreview()
+    }
+
+    private suspend fun configureJpeg(prev: Surface, r169: Boolean, wantRaw: Boolean) {
+        val attempts = ArrayList<Pair<Size, Boolean>>()
+        val hi = info.jpegSize(r169, settings.proHighRes && mode == Mode.PRO)
+        val normal = info.jpegSize(r169, false)
+        if (wantRaw && info.rawSize != null) { attempts += hi to true; if (normal != hi) attempts += normal to true }
+        attempts += hi to false
+        if (normal != hi) attempts += normal to false
+        for ((size, raw) in attempts) {
+            val jr = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 2)
+            val rr = if (raw) info.rawSize?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.RAW_SENSOR, 2) } else null
+            val outs = listOfNotNull(prev, jr.surface, rr?.surface)
+            val s = createSession(outs)
+            if (s != null) {
+                session = s; jpegReader = jr; rawReader = rr; stillSize = size; rawActive = rr != null
+                return
+            }
+            jr.close(); rr?.close()
+        }
+    }
+
+    private fun onYuv(reader: ImageReader) {
+        val img = try { reader.acquireNextImage() } catch (_: Exception) { null } ?: return
+        val sink = frameSink
+        if (sink == null) { img.close(); return }
+        val frame = try { YuvFrame.fromImage(img) } catch (e: Exception) { Log.e(TAG, "copy", e); null } finally { img.close() }
+        if (frame != null) sink.trySend(frame)
+    }
+
+    // ------------------------------------------------------------------ requests
+
+    private fun cropRegion(): Rect {
+        val a = info.activeArray
+        val z = zoom.coerceIn(1f, info.maxDigitalZoom)
+        val w = (a.width() / z).toInt()
+        val h = (a.height() / z).toInt()
+        val l = a.left + (a.width() - w) / 2
+        val t = a.top + (a.height() - h) / 2
+        return Rect(l, t, l + w, t + h)
+    }
+
+    private fun applyCommon(b: CaptureRequest.Builder, still: Boolean) {
+        if (info.supportsZoomRatio) b.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom.coerceIn(info.zoomRange.lower, info.zoomRange.upper))
+        else b.set(CaptureRequest.SCALER_CROP_REGION, cropRegion())
+        if (CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON in info.oisModes)
+            b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON)
+        b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+        regions?.let {
+            b.set(CaptureRequest.CONTROL_AE_REGIONS, it)
+            b.set(CaptureRequest.CONTROL_AF_REGIONS, it)
+        }
+
+        // ---- foco
+        val manualFocus = mode == Mode.PRO && pro.focusDiopters != null && info.minFocusDist > 0f
+        when {
+            manualFocus -> {
+                b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+                b.set(CaptureRequest.LENS_FOCUS_DISTANCE, pro.focusDiopters!!)
+            }
+            tapAfActive && CameraMetadata.CONTROL_AF_MODE_AUTO in info.afModes ->
+                b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
+            mode == Mode.VIDEO && CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO in info.afModes ->
+                b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+            CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE in info.afModes ->
+                b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+        }
+
+        // ---- exposição / balanço de branco
+        if (mode == Mode.PRO) {
+            b.set(CaptureRequest.CONTROL_AWB_MODE, pro.awbMode)
+            val manualExp = info.manualSensor && (pro.iso != null || pro.exposureNs != null)
+            if (manualExp) {
+                var exp = pro.exposureNs ?: lastAeExposure
+                var iso = pro.iso ?: lastAeIso
+                if (!still && exp > PREVIEW_MAX_EXP) {
+                    // preview fluido: simula a mesma exposição com ISO maior
+                    iso = (iso.toDouble() * exp / PREVIEW_MAX_EXP).toInt()
+                    exp = PREVIEW_MAX_EXP
+                }
+                b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+                b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, CameraInfo.clampLong(exp, info.expRange))
+                b.set(CaptureRequest.SENSOR_SENSITIVITY, CameraInfo.clampInt(iso, info.isoRange))
+                b.set(CaptureRequest.SENSOR_FRAME_DURATION, max(exp, 33_333_333L))
+                if (flash == FlashMode.TORCH) b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
+                return
+            }
+            b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, CameraInfo.clampInt(pro.evSteps, info.evRange))
+        } else {
+            b.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
+        }
+        b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+        if (flash == FlashMode.TORCH) b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
+        else b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF)
+    }
+
+    private fun previewRequest(): CaptureRequest.Builder? {
+        val dev = device ?: return null
+        val tmpl = if (mode == Mode.VIDEO) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
+        val b = dev.createCaptureRequest(tmpl)
+        previewSurface?.let { b.addTarget(it) }
+        if (mode == Mode.VIDEO) {
+            if (recording) videoSurface?.let { b.addTarget(it) }
+            info.bestFpsRange(effectiveFps(), true)?.let { b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
+            if (settings.videoStab && CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON in info.videoStabModes)
+                b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+        } else if (mode == Mode.NIGHT) {
+            // preview mais claro no escuro (permite quadros mais longos)
+            info.fpsRanges.filter { it.upper == 30 }.minByOrNull { it.lower }?.let {
+                b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it)
+            }
+        }
+        applyCommon(b, false)
+        return b
+    }
+
+    fun startPreview() {
+        val s = session ?: return
+        val b = previewRequest() ?: return
+        try { s.setRepeatingRequest(b.build(), repeatingCallback, handler) } catch (e: Exception) { Log.w(TAG, "repeat", e) }
+    }
+
+    /** Reaplica configurações (zoom, PRO, flash…) ao preview. */
+    fun refresh() = startPreview()
+
+    private suspend fun awaitResult(timeoutMs: Long, pred: (TotalCaptureResult) -> Boolean): TotalCaptureResult? {
+        val d = CompletableDeferred<TotalCaptureResult>()
+        val entry = pred to d
+        waiters += entry
+        val r = withTimeoutOrNull(timeoutMs) { d.await() }
+        waiters.remove(entry)
+        return r
+    }
+
+    // ------------------------------------------------------------------ toque para focar
+
+    /** nx, ny: posição normalizada do toque no preview (retrato). */
+    fun tapToFocus(nx: Float, ny: Float) {
+        val (sx, sy) = when (info.sensorOrientation) {
+            90 -> if (info.isFront) (1 - ny) to (1 - nx) else ny to (1 - nx)
+            270 -> if (info.isFront) (1 - ny) to (1 - nx) else (1 - ny) to nx
+            180 -> (1 - nx) to (1 - ny)
+            else -> nx to ny
+        }
+        val a = info.activeArray
+        val base = if (info.supportsZoomRatio) a else cropRegion()
+        val half = (min(base.width(), base.height()) * 0.08f).toInt()
+        val cx = (base.left + sx * base.width()).toInt()
+        val cy = (base.top + sy * base.height()).toInt()
+        val rect = Rect(
+            max(base.left, cx - half), max(base.top, cy - half),
+            min(base.right - 1, cx + half), min(base.bottom - 1, cy + half),
+        )
+        regions = arrayOf(MeteringRectangle(rect, MeteringRectangle.METERING_WEIGHT_MAX - 1))
+        val s = session ?: return
+        val manualFocus = mode == Mode.PRO && pro.focusDiopters != null
+        tapAfActive = !manualFocus && CameraMetadata.CONTROL_AF_MODE_AUTO in info.afModes
+        try {
+            s.stopRepeating()
+            val b = previewRequest() ?: return
+            if (tapAfActive) {
+                b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_CANCEL)
+                s.capture(b.build(), null, handler)
+                b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
+            }
+            s.capture(b.build(), repeatingCallback, handler)
+            b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_IDLE)
+            s.setRepeatingRequest(b.build(), repeatingCallback, handler)
+        } catch (e: Exception) { Log.w(TAG, "tap", e) }
+        handler.removeCallbacks(resetFocus)
+        handler.postDelayed(resetFocus, 8000)
+    }
+
+    private val resetFocus = Runnable {
+        regions = null
+        tapAfActive = false
+        startPreview()
+    }
+
+    fun resetTapFocus() { handler.removeCallbacks(resetFocus); handler.post(resetFocus) }
+
+    // ------------------------------------------------------------------ orientação
+
+    fun jpegOrientation(deviceDeg: Int): Int {
+        if (deviceDeg == android.view.OrientationEventListener.ORIENTATION_UNKNOWN) return info.sensorOrientation
+        var d = (deviceDeg + 45) / 90 * 90
+        if (info.isFront) d = -d
+        return (info.sensorOrientation + d + 360) % 360
+    }
+
+    fun exifOrientation(deg: Int) = when (deg) {
+        90 -> ExifInterface.ORIENTATION_ROTATE_90
+        180 -> ExifInterface.ORIENTATION_ROTATE_180
+        270 -> ExifInterface.ORIENTATION_ROTATE_270
+        else -> ExifInterface.ORIENTATION_NORMAL
+    }
+
+    // ------------------------------------------------------------------ burst (FOTO / NOITE)
+
+    /**
+     * Calcula a exposição do burst.
+     * FOTO (HDR): subexpõe para proteger as altas luzes; a fusão limpa o ruído das sombras
+     *             e o tone mapping levanta as sombras depois.
+     * NOITE: quadros mais longos e ISO mais baixo (menos ruído de leitura); se o celular
+     *        estiver apoiado/tripé (giroscópio parado), usa exposições ainda mais longas.
+     */
+    fun planBurst(stable: Boolean): BurstPlan {
+        val aeExp = lastAeExposure
+        val aeIso = lastAeIso
+        val bytesPerFrame = (burstSize?.let { it.width.toLong() * it.height * 3 / 2 } ?: 18_000_000L)
+        val budget = (Runtime.getRuntime().maxMemory() * 0.45).toLong() - bytesPerFrame * 6
+        val maxFramesMem = max(1L, budget / bytesPerFrame).toInt()
+
+        if (flash == FlashMode.ON && info.flash) {
+            return BurstPlan(1, false, aeExp, aeIso, 0, 1f, true)
+        }
+        if (mode == Mode.NIGHT) {
+            val n = min(settings.nightFrames, maxFramesMem)
+            if (info.manualSensor) {
+                val maxExp = if (stable) 1_000_000_000L else 166_000_000L
+                val product = aeExp.toDouble() * aeIso * 1.25           // +1/3 EV em relação ao AE
+                var exp = min(maxExp.toDouble(), product / max(info.isoRange.lower, 50)).toLong()
+                exp = CameraInfo.clampLong(max(exp, aeExp), info.expRange)
+                val iso = CameraInfo.clampInt((product / exp).roundToInt(), info.isoRange)
+                return BurstPlan(n, true, exp, iso, 0, 1f, false)
+            }
+            return BurstPlan(n, false, aeExp, aeIso, 0, 1f, false)
+        }
+        val n = min(settings.hdrFrames, maxFramesMem)
+        val under = settings.hdrUnderTenths / 10f
+        if (info.manualSensor) {
+            var exp = (aeExp / 2.0.pow(under.toDouble())).toLong()
+            var iso = aeIso
+            if (exp < info.expRange.lower) {
+                iso = CameraInfo.clampInt((iso * exp.toDouble() / info.expRange.lower).toInt(), info.isoRange)
+                exp = info.expRange.lower
+            }
+            // limita o tempo por quadro para não tremer: troca tempo por ISO
+            if (exp > 50_000_000L) {
+                iso = CameraInfo.clampInt((iso * exp / 50_000_000.0).toInt(), info.isoRange)
+                exp = 50_000_000L
+            }
+            val realGain = (aeExp.toDouble() * aeIso / (exp.toDouble() * iso)).toFloat().coerceIn(1f, 8f)
+            return BurstPlan(n, true, exp, iso, 0, realGain, false)
+        }
+        val steps = CameraInfo.clampInt(-(under / info.evStep).roundToInt(), info.evRange)
+        val gain = 2f.pow(-steps * info.evStep)
+        return BurstPlan(n, false, aeExp, aeIso, steps, gain, false)
+    }
+
+    /**
+     * Executa o burst. Os quadros vão para [sink] conforme chegam.
+     * Retorna quando todos os quadros foram capturados (o processamento continua em paralelo).
+     */
+    suspend fun captureBurst(plan: BurstPlan, sink: SendChannel<YuvFrame>, deviceDeg: Int): CaptureMeta {
+        val s = session ?: throw IllegalStateException("sem sessão")
+        val dev = device ?: throw IllegalStateException("sem câmera")
+        val reader = yuvReader ?: throw IllegalStateException("sem leitor YUV")
+        frameSink = sink
+
+        lockFocus()
+        if (plan.flash) precapture()
+        else if (!plan.manual) lockExposure(plan.evSteps)
+
+        val reqs = ArrayList<CaptureRequest>()
+        for (i in 0 until plan.frames) {
+            val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
+            b.addTarget(reader.surface)
+            previewSurface?.let { b.addTarget(it) }
+            applyCommon(b, true)
+            if (plan.flash) {
+                b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
+            } else if (plan.manual) {
+                b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+                b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan.exposureNs)
+                b.set(CaptureRequest.SENSOR_SENSITIVITY, plan.iso)
+                b.set(CaptureRequest.SENSOR_FRAME_DURATION, plan.exposureNs)
+            } else {
+                b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, plan.evSteps)
+                if (info.hasAeLock) b.set(CaptureRequest.CONTROL_AE_LOCK, true)
+            }
+            if (plan.frames > 1 && !settings.ispNoiseReduction) {
+                // Deixa a redução de ruído para a fusão multi-frame: preserva textura fina.
+                when {
+                    CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL in info.nrModes ->
+                        b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL)
+                    CameraMetadata.NOISE_REDUCTION_MODE_FAST in info.nrModes ->
+                        b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_FAST)
+                }
+                if (CameraMetadata.EDGE_MODE_OFF in info.edgeModes && settings.sharpen > 0)
+                    b.set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF)
+            } else {
+                if (CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY in info.nrModes)
+                    b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY)
+            }
+            reqs += b.build()
+        }
+
+        val done = CompletableDeferred<TotalCaptureResult?>()
+        var firstResult: TotalCaptureResult? = null
+        var count = 0
+        s.captureBurst(reqs, object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(ss: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+                if (firstResult == null) firstResult = result
+                count++
+            }
+            override fun onCaptureFailed(ss: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
+                Log.w(TAG, "frame falhou: ${f.reason}")
+                sink.close()  // o processador usa os quadros que já chegaram
+            }
+            override fun onCaptureSequenceCompleted(ss: CameraCaptureSession, id: Int, frame: Long) { done.complete(firstResult) }
+            override fun onCaptureSequenceAborted(ss: CameraCaptureSession, id: Int) { done.complete(firstResult) }
+        }, handler)
+
+        val perFrame = if (plan.manual) plan.exposureNs / 1_000_000 else 100
+        val res = withTimeoutOrNull(5000 + plan.frames * (perFrame + 150)) { done.await() }
+        unlock3A()
+        // dá um tempinho para os últimos quadros saírem do ImageReader
+        handler.postDelayed({
+            if (frameSink === sink) frameSink = null
+            sink.close()   // se algum quadro se perdeu, o processador segue com os que chegaram
+        }, 1500)
+
+        val deg = jpegOrientation(deviceDeg)
+        return CaptureMeta(
+            exifOrientation(deg),
+            res?.get(CaptureResult.SENSOR_SENSITIVITY) ?: plan.iso,
+            res?.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: plan.exposureNs,
+            info.focalLengths.firstOrNull() ?: 0f,
+            info.apertures.firstOrNull() ?: 0f,
+            if (mode == Mode.NIGHT) "Noite" else "HDR+",
+        )
+    }
+
+    private suspend fun lockFocus() {
+        if (mode == Mode.PRO && pro.focusDiopters != null) return
+        if (info.minFocusDist <= 0f) return   // foco fixo
+        val s = session ?: return
+        val b = previewRequest() ?: return
+        b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
+        try { s.capture(b.build(), repeatingCallback, handler) } catch (_: Exception) { return }
+        awaitResult(1200) {
+            val st = it.get(CaptureResult.CONTROL_AF_STATE)
+            st == CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED ||
+                st == CameraMetadata.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED ||
+                st == CameraMetadata.CONTROL_AF_STATE_PASSIVE_FOCUSED
+        }
+    }
+
+    private suspend fun lockExposure(evSteps: Int) {
+        val s = session ?: return
+        val b = previewRequest() ?: return
+        b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
+        try { s.setRepeatingRequest(b.build(), repeatingCallback, handler) } catch (_: Exception) { return }
+        if (evSteps != 0) {
+            awaitResult(700) { false } // deixa o AE convergir com a compensação
+        }
+        awaitResult(800) {
+            val st = it.get(CaptureResult.CONTROL_AE_STATE)
+            st == CameraMetadata.CONTROL_AE_STATE_CONVERGED || st == CameraMetadata.CONTROL_AE_STATE_FLASH_REQUIRED
+        }
+        if (info.hasAeLock) {
+            b.set(CaptureRequest.CONTROL_AE_LOCK, true)
+            try { s.setRepeatingRequest(b.build(), repeatingCallback, handler) } catch (_: Exception) { return }
+            awaitResult(600) { it.get(CaptureResult.CONTROL_AE_STATE) == CameraMetadata.CONTROL_AE_STATE_LOCKED }
+        }
+    }
+
+    private suspend fun precapture() {
+        val s = session ?: return
+        val b = previewRequest() ?: return
+        b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
+        try { s.setRepeatingRequest(b.build(), repeatingCallback, handler) } catch (_: Exception) { return }
+        b.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_START)
+        try { s.capture(b.build(), repeatingCallback, handler) } catch (_: Exception) { return }
+        awaitResult(600) { it.get(CaptureResult.CONTROL_AE_STATE) == CameraMetadata.CONTROL_AE_STATE_PRECAPTURE }
+        awaitResult(2000) { it.get(CaptureResult.CONTROL_AE_STATE) != CameraMetadata.CONTROL_AE_STATE_PRECAPTURE }
+    }
+
+    private fun unlock3A() {
+        val s = session ?: return
+        val b = previewRequest() ?: return
+        try {
+            if (!tapAfActive) {
+                b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_CANCEL)
+                s.capture(b.build(), null, handler)
+                b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_IDLE)
+            }
+            s.setRepeatingRequest(b.build(), repeatingCallback, handler)
+        } catch (e: Exception) { Log.w(TAG, "unlock", e) }
+    }
+
+    // ------------------------------------------------------------------ PRO (JPEG + RAW)
+
+    /** Captura um JPEG do ISP (resolução máxima) e, se ativado, o DNG RAW. Retorna a Uri do JPEG. */
+    suspend fun captureStill(deviceDeg: Int): Uri? {
+        val s = session ?: return null
+        val dev = device ?: return null
+        val jr = jpegReader ?: return null
+        val rr = if (settings.saveRaw) rawReader else null
+
+        lockFocus()
+        val manualExp = mode == Mode.PRO && info.manualSensor && (pro.iso != null || pro.exposureNs != null)
+        val useFlash = flash == FlashMode.ON && info.flash
+        if (useFlash && !manualExp) precapture()
+
+        val jpegD = CompletableDeferred<ByteArray>()
+        val rawD = CompletableDeferred<Image>()
+        val resD = CompletableDeferred<TotalCaptureResult>()
+        jr.setOnImageAvailableListener({ r ->
+            r.acquireNextImage()?.use { img ->
+                val buf = img.planes[0].buffer
+                val bytes = ByteArray(buf.remaining()); buf.get(bytes)
+                jpegD.complete(bytes)
+            }
+        }, imgHandler)
+        rr?.setOnImageAvailableListener({ r -> r.acquireNextImage()?.let { rawD.complete(it) } }, imgHandler)
+
+        val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
+        b.addTarget(jr.surface)
+        rr?.let { b.addTarget(it.surface) }
+        previewSurface?.let { b.addTarget(it) }
+        applyCommon(b, true)
+        if (useFlash) {
+            if (manualExp) b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_SINGLE)
+            else b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
+        }
+        val deg = jpegOrientation(deviceDeg)
+        b.set(CaptureRequest.JPEG_ORIENTATION, deg)
+        b.set(CaptureRequest.JPEG_QUALITY, settings.jpegQuality.toByte())
+        if (CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY in info.nrModes)
+            b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY)
+        if (CameraMetadata.EDGE_MODE_HIGH_QUALITY in info.edgeModes)
+            b.set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_HIGH_QUALITY)
+        if (Build.VERSION.SDK_INT >= 28 && rr != null) {
+            b.set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON)
+        }
+
+        s.capture(b.build(), object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(ss: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) { resD.complete(result) }
+            override fun onCaptureFailed(ss: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
+                jpegD.completeExceptionally(RuntimeException("captura falhou"))
+            }
+        }, handler)
+
+        val expNs = if (manualExp) (pro.exposureNs ?: lastAeExposure) else 0L
+        val timeout = 6000 + expNs / 1_000_000 * 2
+        val jpeg = withTimeoutOrNull(timeout) { try { jpegD.await() } catch (_: Exception) { null } }
+        val result = withTimeoutOrNull(2000) { resD.await() }
+        unlock3A()
+        if (jpeg == null) return null
+
+        val cr = ctx.contentResolver
+        val base = MediaSaver.newName("AUR_PRO_")
+        val uri = MediaSaver.createImage(cr, "$base.jpg", "image/jpeg") ?: return null
+        MediaSaver.write(cr, uri) { it.write(jpeg) }
+        try {
+            cr.openFileDescriptor(uri, "rw")?.use { pfd ->
+                val exif = ExifInterface(pfd.fileDescriptor)
+                exif.setAttribute(ExifInterface.TAG_SOFTWARE, "Aurora Cam · PRO")
+                exif.saveAttributes()
+            }
+        } catch (_: Exception) {}
+        MediaSaver.publish(cr, uri)
+
+        if (rr != null && result != null) {
+            val raw = withTimeoutOrNull(3000) { rawD.await() }
+            if (raw != null) {
+                try {
+                    val dUri = MediaSaver.createImage(cr, "$base.dng", "image/x-adobe-dng")
+                    if (dUri != null) {
+                        MediaSaver.write(cr, dUri) { out ->
+                            DngCreator(info.chars, result).use { dng ->
+                                dng.setOrientation(exifOrientation(deg))
+                                dng.writeImage(out, raw)
+                            }
+                        }
+                        MediaSaver.publish(cr, dUri)
+                    }
+                } catch (e: Exception) { Log.e(TAG, "DNG", e) } finally { raw.close() }
+            }
+        }
+        return uri
+    }
+
+    // ------------------------------------------------------------------ vídeo
+
+    private fun effectiveFps(): Int {
+        val size = videoSize()
+        return if (settings.videoFps == 60 && info.supportsFps(size, 60) && info.bestFpsRange(60, true) != null) 60 else 30
+    }
+
+    fun videoSize(): Size {
+        val sizes = info.videoSizes()
+        return sizes.firstOrNull { it.height <= settings.videoRes } ?: sizes.lastOrNull() ?: Size(1920, 1080)
+    }
+
+    private fun buildRecorder(surface: Surface, path: String?, fd: java.io.FileDescriptor?, size: Size, audio: Boolean): MediaRecorder {
+        val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else @Suppress("DEPRECATION") MediaRecorder()
+        val fps = effectiveFps()
+        if (audio) r.setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
+        r.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+        r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+        if (fd != null) r.setOutputFile(fd) else r.setOutputFile(path)
+        val pixels = size.width.toLong() * size.height
+        val hevc = settings.videoHevc
+        val baseRate = when {
+            pixels >= 8_000_000 -> if (hevc) 60_000_000 else 85_000_000
+            pixels >= 3_500_000 -> if (hevc) 30_000_000 else 42_000_000
+            else -> if (hevc) 18_000_000 else 26_000_000
+        }
+        r.setVideoEncodingBitRate(if (fps == 60) (baseRate * 1.5).toInt() else baseRate)
+        r.setVideoFrameRate(fps)
+        r.setVideoSize(size.width, size.height)
+        r.setVideoEncoder(if (hevc) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264)
+        if (audio) {
+            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            r.setAudioEncodingBitRate(256_000)
+            r.setAudioSamplingRate(48_000)
+            r.setAudioChannels(2)
+        }
+        r.setInputSurface(surface)
+        return r
+    }
+
+    fun startRecording(deviceDeg: Int, audio: Boolean): Boolean {
+        val surf = videoSurface ?: return false
+        val cr = ctx.contentResolver
+        val uri = MediaSaver.createVideo(cr, MediaSaver.newName("AUR_VID_", ".mp4")) ?: return false
+        return try {
+            val pfd = cr.openFileDescriptor(uri, "rw")!!
+            val r = buildRecorder(surf, null, pfd.fileDescriptor, videoSize(), audio)
+            r.setOrientationHint(jpegOrientation(deviceDeg))
+            r.prepare()
+            pfd.close()
+            recorder = r
+            videoUri = uri
+            recording = true
+            startPreview()   // agora com a superfície do gravador como alvo
+            r.start()
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "gravar", e)
+            recording = false
+            recorder?.release(); recorder = null
+            MediaSaver.discard(cr, uri)
+            startPreview()
+            false
+        }
+    }
+
+    fun stopRecording(): Uri? {
+        val r = recorder ?: return null
+        val uri = videoUri
+        recording = false
+        try { session?.stopRepeating() } catch (_: Exception) {}
+        var ok = true
+        try { r.stop() } catch (e: Exception) { ok = false }
+        r.release()
+        recorder = null
+        videoUri = null
+        startPreview()
+        if (uri != null) {
+            if (ok) MediaSaver.publish(ctx.contentResolver, uri) else MediaSaver.discard(ctx.contentResolver, uri)
+        }
+        return if (ok) uri else null
+    }
+
+    fun videoLabel(): String {
+        val s = videoSize()
+        val p = when { s.height >= 2160 -> "4K"; s.height >= 1440 -> "1440p"; s.height >= 1080 -> "1080p"; else -> "${s.height}p" }
+        return "$p ${effectiveFps()} · ${if (settings.videoHevc) "HEVC" else "H.264"}"
+    }
+
+    companion object {
+        const val TAG = "AuroraCam"
+        const val PREVIEW_MAX_EXP = 66_000_000L
+    }
+}

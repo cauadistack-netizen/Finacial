@@ -1,0 +1,120 @@
+package com.aurora.cam.processing
+
+import android.content.ContentResolver
+import android.net.Uri
+import android.os.Build
+import android.util.Log
+import androidx.exifinterface.media.ExifInterface
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.ReceiveChannel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class CaptureMeta(
+    val exifOrientation: Int,
+    val iso: Int,
+    val exposureNs: Long,
+    val focalLength: Float,
+    val aperture: Float,
+    val modeLabel: String,
+)
+
+data class BurstJob(
+    val frameCount: Int,
+    val finish: FinishParams,
+    val robustness: Float,
+    val jpegQuality: Int,
+    /** Metadados chegam quando o burst termina (o processamento começa antes). */
+    val meta: CompletableDeferred<CaptureMeta>,
+    val saveOriginal: Boolean,
+)
+
+/**
+ * Recebe os quadros do burst à medida que chegam (streaming), escolhe o mais nítido entre
+ * os primeiros como referência, alinha e funde os demais, faz o acabamento e salva.
+ * Só a referência + acumuladores ficam na memória, então dá para fundir 15+ quadros.
+ */
+class BurstProcessor(private val cr: ContentResolver) {
+
+    suspend fun run(
+        frames: ReceiveChannel<YuvFrame>,
+        job: BurstJob,
+        progress: (String) -> Unit,
+    ): Uri? {
+        val t0 = System.currentTimeMillis()
+        val first = ArrayList<YuvFrame>()
+        val nFirst = minOf(3, job.frameCount)
+        for (i in 0 until nFirst) first += frames.receiveCatching().getOrNull() ?: break
+        val ref = first.maxByOrNull { it.sharpness() } ?: return null
+        val merger = Merger(ref, job.robustness)
+        var done = 1
+        progress("Fundindo $done/${job.frameCount}")
+        for (f in first) if (f !== ref) {
+            merger.add(f); done++
+            progress("Fundindo $done/${job.frameCount}")
+        }
+        first.clear()
+        for (i in nFirst until job.frameCount) {
+            val f = frames.receiveCatching().getOrNull() ?: break
+            merger.add(f); done++
+            progress("Fundindo $done/${job.frameCount}")
+        }
+        progress("Revelando…")
+        val merged = merger.result()
+        val tMerge = System.currentTimeMillis() - t0
+
+        val name = MediaSaver.newName("AUR_", ".jpg")
+        val meta = job.meta.await()
+        val uri = MediaSaver.createImage(cr, name, "image/jpeg") ?: return null
+        try {
+            MediaSaver.write(cr, uri) { Finisher.finish(merged, job.finish, it, job.jpegQuality) }
+            writeExif(uri, meta, merged.frames)
+            MediaSaver.publish(cr, uri)
+        } catch (e: Exception) {
+            Log.e("AuroraCam", "Falha ao salvar", e)
+            MediaSaver.discard(cr, uri)
+            return null
+        }
+        Log.i("AuroraCam", "Burst ${merged.frames} quadros: fusão ${tMerge}ms, total ${System.currentTimeMillis() - t0}ms, ruído ${merged.noise}")
+
+        if (job.saveOriginal) {
+            // Versão "sem processamento" (só o quadro de referência) para comparação.
+            val single = Merger(ref, 1f).result()
+            val neutral = FinishParams(1f, 0f, 1f, 0f, 1f, 0f, 0, 1f, 1f)
+            val n2 = MediaSaver.newName("AUR_", "_ORIG.jpg")
+            MediaSaver.createImage(cr, n2, "image/jpeg")?.let { u2 ->
+                try {
+                    MediaSaver.write(cr, u2) { Finisher.finish(single, neutral, it, job.jpegQuality) }
+                    writeExif(u2, meta, 1)
+                    MediaSaver.publish(cr, u2)
+                } catch (_: Exception) { MediaSaver.discard(cr, u2) }
+            }
+        }
+        return uri
+    }
+
+    private fun writeExif(uri: Uri, m: CaptureMeta, frames: Int) {
+        cr.openFileDescriptor(uri, "rw")?.use { pfd ->
+            val exif = ExifInterface(pfd.fileDescriptor)
+            writeExifTags(exif, m, frames)
+            exif.saveAttributes()
+        }
+    }
+
+    companion object {
+        fun writeExifTags(exif: ExifInterface, m: CaptureMeta, frames: Int) {
+            exif.setAttribute(ExifInterface.TAG_ORIENTATION, m.exifOrientation.toString())
+            exif.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
+            exif.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
+            exif.setAttribute(ExifInterface.TAG_SOFTWARE, "Aurora Cam · ${m.modeLabel} · $frames quadros")
+            val dt = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date())
+            exif.setAttribute(ExifInterface.TAG_DATETIME, dt)
+            exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, dt)
+            if (m.iso > 0) exif.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, m.iso.toString())
+            if (m.exposureNs > 0) exif.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, (m.exposureNs / 1e9).toString())
+            if (m.focalLength > 0) exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, "${(m.focalLength * 100).toInt()}/100")
+            if (m.aperture > 0) exif.setAttribute(ExifInterface.TAG_F_NUMBER, m.aperture.toString())
+        }
+    }
+}

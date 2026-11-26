@@ -1,0 +1,176 @@
+package com.aurora.cam.processing
+
+import java.util.stream.IntStream
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * Fusão robusta de vários quadros alinhados (redução de ruído temporal).
+ *
+ * Cada bloco 2x2 do quadro alternativo é comparado com o de referência; a diferença
+ * é normalizada pelo ruído estimado da própria cena. Se for compatível com ruído, o bloco
+ * entra com peso total; se parecer movimento real (pessoa andando, folha balançando),
+ * o peso cai suavemente até zero — evitando "fantasmas".
+ *
+ * Os acumuladores usam inteiros com 8 bits de fração, então o resultado final tem mais
+ * precisão do que os 8 bits de entrada (menos "banding" depois do tone mapping).
+ */
+class Merger(private val ref: YuvFrame, private val robustness: Float) {
+    val w = ref.width
+    val h = ref.height
+    private val cw = ref.cw
+    private val ch = ref.ch
+
+    private val accY = IntArray(w * h)
+    private val accU = IntArray(cw * ch)
+    private val accV = IntArray(cw * ch)
+    private val wsum = IntArray(cw * ch)   // um peso por bloco 2x2 (vale para Y e UV)
+
+    var framesMerged = 1
+        private set
+    var lastNoise = 0f
+        private set
+
+    init {
+        for (i in accY.indices) accY[i] = (ref.y[i].toInt() and 0xFF) shl 8
+        for (i in accU.indices) {
+            accU[i] = (ref.u[i].toInt() and 0xFF) shl 8
+            accV[i] = (ref.v[i].toInt() and 0xFF) shl 8
+            wsum[i] = 256
+        }
+    }
+
+    fun add(alt: YuvFrame) {
+        if (alt.width != w || alt.height != h) return
+        val al = Aligner.align(ref, alt)
+
+        // --- Estima o nível de ruído (mediana da diferença por bloco) ---
+        val hist = IntArray(256)
+        val ry = ref.y
+        val ay = alt.y
+        val tilesX = al.tilesX
+        run {
+            var by = 0
+            while (by < ch) {
+                var bx = 0
+                while (bx < cw) {
+                    val d = blockDiff(ry, ay, bx, by, al)
+                    if (d >= 0) hist[minOf(d, 255)]++
+                    bx += 7
+                }
+                by += 7
+            }
+        }
+        val total = hist.sum()
+        var acc = 0
+        var median = 0
+        for (i in 0 until 256) {
+            acc += hist[i]
+            if (acc * 2 >= total) { median = i; break }
+        }
+        // diff está em unidades de (soma de 4 pixels); sigma do bloco ~ 1.48 * mediana
+        val sigma = max(1.4826f * median, 4f)
+        lastNoise = sigma / 4f
+        val t1 = sigma * 1.5f * robustness
+        val t2 = sigma * 4.0f * robustness
+        val invRange = 256f / (t2 - t1)
+
+        val ru = alt.u
+        val rv = alt.v
+        IntStream.range(0, ch).parallel().forEach { by ->
+            val ty = (by * 2) / Aligner.TILE
+            for (bx in 0 until cw) {
+                val tx = (bx * 2) / Aligner.TILE
+                val ti = ty * tilesX + tx
+                val ox = al.dx[ti]
+                val oy = al.dy[ti]
+                val x = bx * 2
+                val y = by * 2
+                val sx = x + ox
+                val sy = y + oy
+                if (sx < 0 || sy < 0 || sx + 1 >= w || sy + 1 >= h) continue
+
+                val p = y * w + x
+                val q = sy * w + sx
+                val a0 = ay[q].toInt() and 0xFF
+                val a1 = ay[q + 1].toInt() and 0xFF
+                val a2 = ay[q + w].toInt() and 0xFF
+                val a3 = ay[q + w + 1].toInt() and 0xFF
+                val r = (ry[p].toInt() and 0xFF) + (ry[p + 1].toInt() and 0xFF) +
+                    (ry[p + w].toInt() and 0xFF) + (ry[p + w + 1].toInt() and 0xFF)
+                val d = abs(a0 + a1 + a2 + a3 - r).toFloat()
+                val wgt = when {
+                    d <= t1 -> 256
+                    d >= t2 -> 0
+                    else -> (256f - (d - t1) * invRange).toInt()
+                }
+                if (wgt <= 0) continue
+
+                accY[p] += a0 * wgt
+                accY[p + 1] += a1 * wgt
+                accY[p + w] += a2 * wgt
+                accY[p + w + 1] += a3 * wgt
+
+                val ci = by * cw + bx
+                val cq = (sy shr 1) * cw + (sx shr 1)
+                accU[ci] += (ru[cq].toInt() and 0xFF) * wgt
+                accV[ci] += (rv[cq].toInt() and 0xFF) * wgt
+                wsum[ci] += wgt
+            }
+        }
+        framesMerged++
+    }
+
+    private fun blockDiff(ry: ByteArray, ay: ByteArray, bx: Int, by: Int, al: Alignment): Int {
+        val x = bx * 2
+        val y = by * 2
+        val ti = (y / Aligner.TILE) * al.tilesX + x / Aligner.TILE
+        val sx = x + al.dx[ti]
+        val sy = y + al.dy[ti]
+        if (sx < 0 || sy < 0 || sx + 1 >= w || sy + 1 >= h) return -1
+        val p = y * w + x
+        val q = sy * w + sx
+        val r = (ry[p].toInt() and 0xFF) + (ry[p + 1].toInt() and 0xFF) +
+            (ry[p + w].toInt() and 0xFF) + (ry[p + w + 1].toInt() and 0xFF)
+        val a = (ay[q].toInt() and 0xFF) + (ay[q + 1].toInt() and 0xFF) +
+            (ay[q + w].toInt() and 0xFF) + (ay[q + w + 1].toInt() and 0xFF)
+        return abs(a - r)
+    }
+
+    /**
+     * Resultado normalizado: Y em [0,1] (float, alta precisão), U/V centrados em 0 ([-0.5, 0.5]).
+     * Reutiliza os acumuladores para não dobrar o uso de memória.
+     */
+    fun result(): MergedImage {
+        val yOut = FloatArray(w * h)
+        val uOut = FloatArray(cw * ch)
+        val vOut = FloatArray(cw * ch)
+        IntStream.range(0, ch).parallel().forEach { by ->
+            for (bx in 0 until cw) {
+                val ci = by * cw + bx
+                val ws = wsum[ci].toFloat() * 255f
+                val p = by * 2 * w + bx * 2
+                yOut[p] = accY[p] / ws
+                yOut[p + 1] = accY[p + 1] / ws
+                yOut[p + w] = accY[p + w] / ws
+                yOut[p + w + 1] = accY[p + w + 1] / ws
+                uOut[ci] = accU[ci] / ws - 128f / 255f
+                vOut[ci] = accV[ci] / ws - 128f / 255f
+            }
+        }
+        return MergedImage(w, h, yOut, uOut, vOut, framesMerged, lastNoise)
+    }
+}
+
+class MergedImage(
+    val width: Int,
+    val height: Int,
+    val y: FloatArray,
+    val u: FloatArray,
+    val v: FloatArray,
+    val frames: Int,
+    val noise: Float,
+) {
+    val cw get() = width / 2
+    val ch get() = height / 2
+}
