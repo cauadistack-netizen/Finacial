@@ -40,9 +40,10 @@ class Merger(private val ref: YuvFrame, private val robustness: Float) {
         }
     }
 
-    fun add(alt: YuvFrame) {
+    /** Funde [alt]. Se [given] for passado, usa esse alinhamento (ex.: só translação, mais rápido). */
+    fun add(alt: YuvFrame, given: Alignment? = null) {
         if (alt.width != w || alt.height != h) return
-        val al = Aligner.align(ref, alt)
+        val al = given ?: Aligner.align(ref, alt)
 
         // --- Estima o nível de ruído (mediana da diferença por bloco) ---
         val hist = IntArray(256)
@@ -160,6 +161,13 @@ class Merger(private val ref: YuvFrame, private val robustness: Float) {
         }
         return MergedImage(w, h, yOut, uOut, vOut, framesMerged, lastNoise)
     }
+}
+
+/** Alinhamento só de translação (todas as tiles com o mesmo deslocamento). */
+fun uniformAlignment(w: Int, h: Int, dx: Int, dy: Int): Alignment {
+    val tx = (w + Aligner.TILE - 1) / Aligner.TILE
+    val ty = (h + Aligner.TILE - 1) / Aligner.TILE
+    return Alignment(tx, ty, IntArray(tx * ty) { dx }, IntArray(tx * ty) { dy })
 }
 
 class MergedImage(

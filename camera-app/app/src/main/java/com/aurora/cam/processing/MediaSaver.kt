@@ -45,6 +45,14 @@ object MediaSaver {
         cr.update(uri, values, null, null)
     }
 
+    /** Substitui o conteúdo de um item já publicado (ex.: anexar o vídeo da Live). */
+    fun overwrite(cr: ContentResolver, uri: Uri, bytes: ByteArray, newName: String?) {
+        cr.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
+        if (newName != null) try {
+            cr.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, newName) }, null, null)
+        } catch (_: Exception) {}
+    }
+
     fun discard(cr: ContentResolver, uri: Uri) {
         try { cr.delete(uri, null, null) } catch (_: Exception) {}
     }

@@ -9,37 +9,115 @@ import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Clipe de uma Live Photo: quadros em baixa resolução e o instante da foto. */
-class LiveClip(val frames: List<YuvFrame>, val keyTimestampNs: Long)
+/**
+ * Quadro da Live guardado em memória NATIVA (ByteBuffer direto, I420): não consome o heap
+ * Java que o HDR da foto precisa, então dá para gravar a Live em resolução alta.
+ */
+class LiveFrame(val width: Int, val height: Int) {
+    val buf: ByteBuffer = ByteBuffer.allocateDirect(width * height * 3 / 2)
+    var timestampNs = 0L
+    internal var held = false
+
+    fun copyFrom(img: Image) {
+        val w = width
+        val h = height
+        val cw = w / 2
+        val ch = h / 2
+        val p0 = img.planes[0]
+        val yb = p0.buffer
+        if (p0.pixelStride == 1) {
+            for (r in 0 until h) {
+                yb.limit(minOf(yb.capacity(), r * p0.rowStride + w)); yb.position(r * p0.rowStride)
+                buf.position(r * w); buf.put(yb)
+                yb.limit(yb.capacity())
+            }
+        } else for (r in 0 until h) for (c in 0 until w) buf.put(r * w + c, yb.get(r * p0.rowStride + c * p0.pixelStride))
+        for ((pi, base) in listOf(1 to w * h, 2 to w * h + cw * ch)) {
+            val pl = img.planes[pi]
+            val b = pl.buffer
+            val rs = pl.rowStride
+            val ps = pl.pixelStride
+            val lim = b.limit()
+            for (r in 0 until ch) {
+                val o = base + r * cw
+                val rowStart = r * rs
+                for (c in 0 until cw) {
+                    val idx = rowStart + c * ps
+                    if (idx < lim) buf.put(o + c, b.get(idx))
+                }
+            }
+        }
+        timestampNs = img.timestamp
+    }
+
+    fun toYuv(): YuvFrame {
+        val y = ByteArray(width * height)
+        val u = ByteArray(width * height / 4)
+        val v = ByteArray(width * height / 4)
+        val d = buf.duplicate()
+        d.position(0); d.get(y); d.get(u); d.get(v)
+        return YuvFrame(width, height, y, u, v, timestampNs)
+    }
+}
+
+/** Clipe de uma Live Photo: quadros e o instante da foto. Chame [LiveRing.release] ao terminar. */
+class LiveClip(val frames: List<LiveFrame>, val keyTimestampNs: Long)
 
 /**
- * Buffer circular com o último ~1,5 s do preview (em baixa resolução).
- * Ao tirar a foto, congela o "antes" e junta o "depois".
+ * Buffer circular com o último ~1,5 s do preview. Ao tirar a foto, congela o "antes" e
+ * junta o "depois". Os buffers são reaproveitados (pool) para não gerar lixo a 24 fps.
  */
 class LiveRing(
     private val preNs: Long = 1_500_000_000L,
     private val postFrames: Int = 36,
     fps: Int = 24,
+    private val maxBuffers: Int = 84,
 ) {
     private val minDt = (1e9 / fps * 0.75).toLong()
-    private val pre = ArrayDeque<YuvFrame>()
+    private val pre = ArrayDeque<LiveFrame>()
+    private val free = ArrayDeque<LiveFrame>()
+    private var allocated = 0
+    private var fw = 0
+    private var fh = 0
     private var lastTs = 0L
-    private var clip: ArrayList<YuvFrame>? = null
+    private var clip: ArrayList<LiveFrame>? = null
     private var post = 0
     private var key = 0L
     private var pending: CompletableDeferred<LiveClip>? = null
 
+    private fun recycle(f: LiveFrame) { if (!f.held) free.addLast(f) }
+
+    private fun obtain(): LiveFrame? {
+        free.removeFirstOrNull()?.let { return it }
+        if (allocated < maxBuffers) {
+            return try { LiveFrame(fw, fh).also { allocated++ } } catch (_: OutOfMemoryError) { null }
+        }
+        // sem buffer livre: reaproveita o quadro mais antigo do "antes" (se não estiver num clipe)
+        val old = pre.firstOrNull { !it.held } ?: return null
+        pre.remove(old)
+        return old
+    }
+
     @Synchronized
-    fun push(f: YuvFrame) {
-        if (f.timestampNs - lastTs < minDt) return
+    fun push(img: Image) {
+        if (img.timestamp - lastTs < minDt) return
+        val w = img.width and 3.inv()
+        val h = img.height and 3.inv()
+        if (w != fw || h != fh) { resetLocked(); fw = w; fh = h }
+        val f = obtain() ?: return
+        try { f.copyFrom(img) } catch (_: Exception) { recycle(f); return }
         lastTs = f.timestampNs
         clip?.let { c ->
+            f.held = true
             c += f
             post++
             if (post >= postFrames) {
@@ -49,26 +127,39 @@ class LiveRing(
             }
         }
         pre.addLast(f)
-        while (pre.isNotEmpty() && pre.first().timestampNs < f.timestampNs - preNs) pre.removeFirst()
+        while (pre.isNotEmpty() && pre.first().timestampNs < f.timestampNs - preNs) recycle(pre.removeFirst())
     }
 
-    /** Começa um clipe no instante atual. null se ainda não há quadros suficientes. */
+    /** Começa um clipe no instante atual. null se não há quadros suficientes ou outro clipe está ocupando. */
     @Synchronized
     fun begin(): CompletableDeferred<LiveClip>? {
         if (pre.size < 6 || clip != null) return null
         key = pre.last().timestampNs
         clip = ArrayList(pre)
+        pre.forEach { it.held = true }
         post = 0
         return CompletableDeferred<LiveClip>().also { pending = it }
     }
 
-    /** Últimos [n] quadros (para medir o tremor na própria imagem). */
+    /** Devolve os buffers de um clipe já processado ao pool. */
     @Synchronized
-    fun recent(n: Int): List<YuvFrame> = pre.toList().takeLast(n)
+    fun release(c: LiveClip) {
+        for (f in c.frames) {
+            f.held = false
+            if (f.width == fw && f.height == fh && f !in pre) free.addLast(f)
+        }
+    }
+
+    /** Últimos [n] quadros como YuvFrame (para medir o tremor na própria imagem). */
+    @Synchronized
+    fun recent(n: Int): List<YuvFrame> = pre.toList().takeLast(n).map { it.toYuv() }
 
     @Synchronized
-    fun clear() {
-        pre.clear(); clip = null; pending?.cancel(); pending = null; lastTs = 0
+    fun clear() = resetLocked()
+
+    private fun resetLocked() {
+        pre.clear(); free.clear(); allocated = 0
+        clip = null; pending?.cancel(); pending = null; lastTs = 0
     }
 }
 
@@ -97,12 +188,23 @@ object LiveStabilizer {
      */
     fun cropOrigins(frames: List<YuvFrame>, margin: Int, sigmaFrames: Float = 12f): List<IntArray> {
         val n = frames.size
+        val dx = IntArray(n)
+        val dy = IntArray(n)
+        for (i in 1 until n) {
+            val g = Aligner.global(frames[i - 1], frames[i], 6)
+            dx[i] = g[0]; dy[i] = g[1]
+        }
+        return cropOriginsFromSteps(dx, dy, margin, sigmaFrames)
+    }
+
+    /** [dx], [dy]: deslocamento de cada quadro em relação ao anterior (Aligner.global). */
+    fun cropOriginsFromSteps(dx: IntArray, dy: IntArray, margin: Int, sigmaFrames: Float = 12f): List<IntArray> {
+        val n = dx.size
         val px = FloatArray(n)
         val py = FloatArray(n)
         for (i in 1 until n) {
-            val g = Aligner.global(frames[i - 1], frames[i], 6)
-            px[i] = px[i - 1] + g[0]
-            py[i] = py[i - 1] + g[1]
+            px[i] = px[i - 1] + dx[i]
+            py[i] = py[i - 1] + dy[i]
         }
         val sx = smooth(px, sigmaFrames)
         val sy = smooth(py, sigmaFrames)
@@ -127,11 +229,14 @@ object LiveStabilizer {
     }
 
     /** Tempos de apresentação (µs). Lacunas (ex.: durante o burst) são fechadas. */
-    fun presentationTimesUs(frames: List<YuvFrame>, fps: Int = 24): LongArray {
+    fun presentationTimesUs(frames: List<YuvFrame>, fps: Int = 24): LongArray =
+        presentationTimesUs(LongArray(frames.size) { frames[it].timestampNs }, fps)
+
+    fun presentationTimesUs(ts: LongArray, fps: Int = 24): LongArray {
         val frameUs = 1_000_000L / fps
-        val out = LongArray(frames.size)
-        for (i in 1 until frames.size) {
-            var dt = (frames[i].timestampNs - frames[i - 1].timestampNs) / 1000
+        val out = LongArray(ts.size)
+        for (i in 1 until ts.size) {
+            var dt = (ts[i] - ts[i - 1]) / 1000
             if (dt <= 0 || dt > frameUs * 5 / 2) dt = frameUs
             out[i] = out[i - 1] + dt
         }
@@ -139,43 +244,150 @@ object LiveStabilizer {
     }
 }
 
-object LiveEncoder {
-    /**
-     * Estabiliza (opcional), codifica em H.264 e devolve o MP4 + o instante da foto (µs).
-     */
-    fun encode(clip: LiveClip, stabilize: Boolean, rotationDeg: Int, tmp: File): Pair<ByteArray, Long>? {
+/**
+ * Revela o clipe da Live com o MESMO pipeline da foto, quadro a quadro:
+ *  1) mede o movimento entre quadros (alinhamento global) e o brilho de cada um;
+ *  2) estabiliza (recorte que anda contra o tremor);
+ *  3) cada quadro é fundido com os vizinhos alinhados (redução de ruído temporal,
+ *     anti-fantasma igual ao da foto);
+ *  4) tone mapping local, cor e nitidez da foto; brilho uniformizado entre quadros;
+ *  5) H.264 em alta taxa de bits.
+ */
+object LiveProcessor {
+    private val lin = FloatArray(256) { (it / 255f).pow(2.2f) }
+
+    private fun meanLinear(f: YuvFrame): Float {
+        var s = 0f; var n = 0
+        var i = 0
+        val y = f.y
+        while (i < y.size) { s += lin[y[i].toInt() and 0xFF]; n++; i += 37 }
+        return s / max(n, 1)
+    }
+
+    /** Tudo o que se mede no clipe antes de revelar. */
+    class Plan(
+        val dx: IntArray, val dy: IntArray, val gain: FloatArray,
+        val origins: List<IntArray>, val pts: LongArray, val keyIdx: Int, val cw: Int, val ch: Int,
+    )
+
+    fun plan(clip: LiveClip, stabilize: Boolean): Plan? {
         val frames = clip.frames
-        if (frames.size < 6) return null
+        val n = frames.size
+        if (n < 6) return null
         val w = frames[0].width
         val h = frames[0].height
+
+        // ---- 1) movimento + brilho
+        val dx = IntArray(n)
+        val dy = IntArray(n)
+        val bright = FloatArray(n)
+        var prev = frames[0].toYuv()
+        bright[0] = meanLinear(prev)
+        for (i in 1 until n) {
+            val cur = frames[i].toYuv()
+            val g = Aligner.global(prev, cur, 6)
+            dx[i] = g[0]; dy[i] = g[1]
+            bright[i] = meanLinear(cur)
+            prev = cur
+        }
+        // brilho uniforme: corrige saltos (ex.: quando o AE trava para o HDR da foto)
+        val target = bright.sorted()[n / 2]
+        val rawGain = FloatArray(n) { (target / max(bright[it], 1e-4f)).coerceIn(0.6f, 4f) }
+        val gain = FloatArray(n) { i ->
+            val a = rawGain[max(i - 1, 0)]; val b = rawGain[i]; val c = rawGain[min(i + 1, n - 1)]
+            maxOf(minOf(a, b), minOf(maxOf(a, b), c))   // mediana de 3
+        }
+
+        // ---- 2) recorte de estabilização
         val margin = if (stabilize) ((min(w, h) * 0.09f).toInt() and 1.inv()) else 0
         val cw = (w - 2 * margin) and 15.inv()
         val ch = (h - 2 * margin) and 15.inv()
-        val origins = if (stabilize) LiveStabilizer.cropOrigins(frames, margin)
-        else List(frames.size) { intArrayOf(((w - cw) / 2) and 1.inv(), ((h - ch) / 2) and 1.inv()) }
-        val pts = LiveStabilizer.presentationTimesUs(frames)
+        val origins = if (stabilize) LiveStabilizer.cropOriginsFromSteps(dx, dy, margin)
+        else List(n) { intArrayOf(((w - cw) / 2) and 1.inv(), ((h - ch) / 2) and 1.inv()) }
+        val pts = LiveStabilizer.presentationTimesUs(LongArray(n) { frames[it].timestampNs })
         val keyIdx = frames.indices.minByOrNull { abs(frames[it].timestampNs - clip.keyTimestampNs) } ?: 0
+        return Plan(dx, dy, gain, origins, pts, keyIdx, cw, ch)
+    }
+
+    /**
+     * Revelador quadro a quadro (janela deslizante de 3 quadros). Deve ser chamado com
+     * índices crescentes 0, 1, 2…; o quadro devolvido é reaproveitado na chamada seguinte.
+     */
+    fun developer(clip: LiveClip, plan: Plan, base: FinishParams): (Int) -> YuvFrame {
+        val frames = clip.frames
+        val n = frames.size
+        val w = frames[0].width
+        val h = frames[0].height
+        val out = YuvFrame(w, h, ByteArray(w * h), ByteArray(w * h / 4), ByteArray(w * h / 4), 0)
+        var pPrev: YuvFrame? = null
+        var pCur = frames[0].toYuv()
+        var pNext: YuvFrame? = if (n > 1) frames[1].toYuv() else null
+        var produced = 0
+        return { i: Int ->
+            while (produced < i) {
+                pPrev = pCur; pCur = pNext!!; pNext = if (produced + 2 < n) frames[produced + 2].toYuv() else null
+                produced++
+            }
+            val m = Merger(pCur, 1f)
+            pPrev?.let { m.add(it, uniformAlignment(w, h, -plan.dx[i], -plan.dy[i])) }
+            pNext?.let { m.add(it, uniformAlignment(w, h, plan.dx[i + 1], plan.dy[i + 1])) }
+            val params = base.copy(
+                exposureGain = plan.gain[i], minKey = 0f, maxAutoGain = 1f,
+                sharpen = base.sharpen * 0.8f,   // um pouco menos: evita "cintilar" no vídeo
+            )
+            Finisher.renderYuv(m.result(), params, out)
+            out
+        }
+    }
+
+    fun process(
+        clip: LiveClip, stabilize: Boolean, rotationDeg: Int, base: FinishParams,
+        tmp: File, progress: (Int, Int) -> Unit,
+    ): Pair<ByteArray, Long>? {
+        val plan = plan(clip, stabilize) ?: return null
+        val dev = developer(clip, plan, base)
+        val n = clip.frames.size
+        val provider = { i: Int -> dev(i).also { progress(i + 1, n) } }
+        val bitrate = (plan.cw.toLong() * plan.ch * 24 * 0.55).toInt().coerceIn(8_000_000, 24_000_000)
         return try {
-            encodeMp4(frames, origins, cw, ch, pts, rotationDeg, tmp)
-            tmp.readBytes() to pts[keyIdx]
+            LiveEncoder.encodeMp4(n, provider, plan.origins, plan.cw, plan.ch, plan.pts, rotationDeg, tmp, bitrate)
+            tmp.readBytes() to plan.pts[plan.keyIdx]
         } catch (e: Exception) {
-            Log.e("AuroraCam", "Live: falha ao codificar", e)
+            Log.e("AuroraCam", "Live: falha ao revelar/codificar", e)
             null
         } finally { tmp.delete() }
     }
+}
 
-    private fun encodeMp4(
-        frames: List<YuvFrame>, origins: List<IntArray>, cw: Int, ch: Int,
-        pts: LongArray, rotation: Int, out: File,
+object LiveEncoder {
+    fun encodeMp4(
+        count: Int, frame: (Int) -> YuvFrame, origins: List<IntArray>, cw: Int, ch: Int,
+        pts: LongArray, rotation: Int, out: File, bitrate: Int,
     ) {
-        val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, cw, ch).apply {
+        val mime = MediaFormat.MIMETYPE_VIDEO_AVC
+        val codec = MediaCodec.createEncoderByType(mime)
+        val fmt = MediaFormat.createVideoFormat(mime, cw, ch).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-            setInteger(MediaFormat.KEY_BIT_RATE, 10_000_000)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
             setInteger(MediaFormat.KEY_FRAME_RATE, 24)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            // perfil High quando o codificador suporta (mais qualidade pelo mesmo tamanho)
+            try {
+                val caps = codec.codecInfo.getCapabilitiesForType(mime)
+                val high = caps.profileLevels.filter { it.profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh }
+                if (high.isNotEmpty()) {
+                    setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+                    setInteger(MediaFormat.KEY_LEVEL, high.maxOf { it.level })
+                }
+            } catch (_: Exception) {}
         }
-        val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        try {
+            codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        } catch (e: Exception) {
+            // alguns codificadores recusam perfil/nível explícito: tenta o padrão
+            fmt.removeKey(MediaFormat.KEY_PROFILE); fmt.removeKey(MediaFormat.KEY_LEVEL)
+            codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        }
         codec.start()
         val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         muxer.setOrientationHint(rotation)
@@ -185,15 +397,16 @@ object LiveEncoder {
         var next = 0
         var eosSent = false
         var done = false
-        val deadline = System.currentTimeMillis() + 15_000
+        val deadline = System.currentTimeMillis() + 120_000
         try {
             while (!done && System.currentTimeMillis() < deadline) {
                 if (!eosSent) {
                     val i = codec.dequeueInputBuffer(10_000)
                     if (i >= 0) {
-                        if (next < frames.size) {
+                        if (next < count) {
+                            val f = frame(next)
                             val img = codec.getInputImage(i)!!
-                            fill(img, frames[next], origins[next], cw, ch)
+                            fill(img, f, origins[next], cw, ch)
                             codec.queueInputBuffer(i, 0, cw * ch * 3 / 2, pts[next], 0)
                             next++
                         } else {

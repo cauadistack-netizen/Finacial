@@ -19,6 +19,12 @@ junta 1,5 s antes + 1,5 s depois. Salva como **Motion Photo** (`AUR_….MP.jpg`,
 que a galeria da Xiaomi e o Google Fotos reproduzem; outros apps veem uma foto normal. O instante da foto é marcado no vídeo.
 Com o estabilizador ligado, o clipe é estabilizado (trajetória suavizada + corte de ~9%): no teste, tremor de 20 px/quadro caiu para 1,8 px.
 
+O vídeo da Live é **revelado com o mesmo pipeline da foto**: ~1080p (1440x1080 em 4:3), cada quadro fundido com os vizinhos
+alinhados (anti-fantasma igual ao da foto; +4,7 dB de redução de ruído no teste, o máximo teórico para 3 quadros),
+tone mapping local, cor e nitidez da foto, brilho uniformizado entre quadros (corrige o "apagão" quando o AE trava para o HDR),
+H.264 High até 24 Mbps. Os quadros ficam em memória nativa, então isso não tira memória do HDR da foto.
+A foto é salva na hora; o vídeo é revelado em segundo plano (~15–25 s) e anexado ao mesmo arquivo.
+
 **Estabilizador forte** (ligado por padrão, para quem treme muito):
 1. Ao tocar, o app espera o momento mais firme (giroscópio, máx. ~1,2 s) antes de disparar.
 2. O tempo de cada quadro é limitado pelo tremor medido — com a Live ativa, medido na própria imagem (já descontando o OIS), senão pelo giroscópio (≈1,5 px de borrão no máximo), compensado com ISO maior e mais quadros.

@@ -96,4 +96,69 @@ class LivePhotoTest {
         assertEquals(0xD9.toByte(), out[start - 1]); assertEquals(0xFF.toByte(), out[start - 2])
         for (i in mp4.indices) assertEquals(mp4[i], out[start + i])
     }
+
+    private fun liveFrame(sx: Int, sy: Int, ts: Long, rnd: Random, sigma: Double, dim: Double): Pair<LiveFrame, ByteArray> {
+        val lf = LiveFrame(W, H)
+        val truth = ByteArray(W * H)
+        val y = ByteArray(W * H)
+        for (yy in 0 until H) for (xx in 0 until W) {
+            val t = scene(xx + sx + 500, yy + sy + 500)
+            truth[yy * W + xx] = t.toByte()
+            y[yy * W + xx] = (t * dim + rnd.nextGaussian() * sigma).toInt().coerceIn(0, 255).toByte()
+        }
+        lf.buf.position(0)
+        lf.buf.put(y)
+        val c = ByteArray(W * H / 4)
+        for (i in c.indices) c[i] = (128 + rnd.nextGaussian() * sigma).toInt().coerceIn(0, 255).toByte()
+        lf.buf.put(c); lf.buf.put(c.copyOf())
+        lf.timestampNs = ts
+        return lf to truth
+    }
+
+    @Test
+    fun liveVideoGetsPhotoGradeDevelopment() {
+        val rnd = Random(11)
+        val n = 30
+        val frames = ArrayList<LiveFrame>()
+        val truths = ArrayList<ByteArray>()
+        for (i in 0 until n) {
+            val sx = (rnd.nextGaussian() * 6).toInt(); val sy = (rnd.nextGaussian() * 6).toInt()
+            // quadros 12..15 mais escuros (AE travado para o HDR da foto)
+            val dim = if (i in 12..15) 0.6 else 1.0
+            val (lf, t) = liveFrame(sx, sy, i * 41_666_667L, rnd, 12.0, dim)
+            frames += lf; truths += t
+        }
+        val clip = LiveClip(frames, frames[15].timestampNs)
+        val plan = LiveProcessor.plan(clip, true)!!
+        val neutral = FinishParams(1f, 0f, 1f, 0f, 1f, 0f, 0, 1f, 1f)
+        val dev = LiveProcessor.developer(clip, plan, neutral)
+
+        fun psnr(a: ByteArray, b: ByteArray): Double {
+            var se = 0.0; var c = 0
+            for (yy in 40 until H - 40) for (xx in 40 until W - 40) {
+                val d = (a[yy * W + xx].toInt() and 0xFF) - (b[yy * W + xx].toInt() and 0xFF); se += d * d; c++
+            }
+            return 10 * kotlin.math.log10(255.0 * 255 / (se / c))
+        }
+        fun mean(a: ByteArray) = a.sumOf { it.toInt() and 0xFF } / a.size.toDouble()
+
+        var rawP = 0.0; var devP = 0.0; var k = 0
+        var darkMean = 0.0; var normalMean = 0.0
+        val t0 = System.nanoTime()
+        for (i in 0 until n) {
+            val out = dev(i)
+            if (i in 3..9) {
+                rawP += psnr(frames[i].toYuv().y, truths[i]); devP += psnr(out.y, truths[i]); k++
+                normalMean += mean(out.y)
+            }
+            if (i == 13) darkMean = mean(out.y)
+        }
+        val msPerFrame = (System.nanoTime() - t0) / 1e6 / n
+        println("Live: revelação ${"%.0f".format(msPerFrame)} ms/quadro em ${W}x$H (inclui medições de PSNR)")
+        rawP /= k; devP /= k; normalMean /= k
+        println("Live: PSNR quadro cru ${"%.2f".format(rawP)} dB -> revelado ${"%.2f".format(devP)} dB")
+        println("Live: brilho quadro escurecido ${"%.1f".format(darkMean)} vs normais ${"%.1f".format(normalMean)}")
+        assertTrue("revelação deve reduzir ruído (>= 3 dB)", devP - rawP >= 3.0)
+        assertTrue("brilho uniformizado", kotlin.math.abs(darkMean - normalMean) < normalMean * 0.08)
+    }
 }

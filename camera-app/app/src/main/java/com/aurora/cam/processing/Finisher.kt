@@ -49,7 +49,16 @@ object Finisher {
     }
 
     /** Renderiza em faixas de linhas ARGB; [sink] recebe (primeira linha, nº de linhas, pixels). */
-    fun render(img: MergedImage, p: FinishParams, sink: (Int, Int, IntArray) -> Unit) {
+    fun render(img: MergedImage, p: FinishParams, sink: (Int, Int, IntArray) -> Unit) =
+        renderCore(img, p, sink, null)
+
+    /**
+     * Mesmo acabamento da foto, mas devolvendo YUV 4:2:0 (para os quadros de vídeo da Live).
+     * [out] precisa ter o mesmo tamanho da imagem.
+     */
+    fun renderYuv(img: MergedImage, p: FinishParams, out: YuvFrame) = renderCore(img, p, null, out)
+
+    private fun renderCore(img: MergedImage, p: FinishParams, sink: ((Int, Int, IntArray) -> Unit)?, out: YuvFrame?) {
         val w = img.width
         val h = img.height
         val cw = img.cw
@@ -164,7 +173,10 @@ object Finisher {
         IntStream.range(0, strips).parallel().forEach { s ->
             val y0 = s * strip
             val y1 = min(y0 + strip, h)
-            val px = IntArray(w * (y1 - y0))
+            val px = if (out == null) IntArray(w * (y1 - y0)) else null
+            val oy = out?.y
+            val ou = out?.u
+            val ov = out?.v
             for (yy in y0 until y1) {
                 val up = max(yy - 1, 0) * w
                 val row = yy * w
@@ -187,16 +199,24 @@ object Finisher {
                     val ci = crow + min(xx shr 1, cw - 1)
                     val cu = u[ci]
                     val cv = v[ci]
+                    if (oy != null) {
+                        oy[row + xx] = (lum * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                        if ((yy and 1) == 0 && (xx and 1) == 0 && (yy shr 1) < ch && (xx shr 1) < cw) {
+                            ou!![ci] = (cu * 255f + 128.5f).toInt().coerceIn(0, 255).toByte()
+                            ov!![ci] = (cv * 255f + 128.5f).toInt().coerceIn(0, 255).toByte()
+                        }
+                        continue
+                    }
                     val rr = lum + 1.402f * cv
                     val gg = lum - 0.344136f * cu - 0.714136f * cv
                     val bb = lum + 1.772f * cu
                     val ri = (rr * 255f + 0.5f).toInt().coerceIn(0, 255)
                     val gi = (gg * 255f + 0.5f).toInt().coerceIn(0, 255)
                     val bi = (bb * 255f + 0.5f).toInt().coerceIn(0, 255)
-                    px[(yy - y0) * w + xx] = (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
+                    px!![(yy - y0) * w + xx] = (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
                 }
             }
-            sink(y0, y1 - y0, px)
+            if (px != null) sink!!(y0, y1 - y0, px)
         }
     }
 

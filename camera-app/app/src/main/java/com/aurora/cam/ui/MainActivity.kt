@@ -50,7 +50,11 @@ import com.aurora.cam.processing.BurstJob
 import com.aurora.cam.processing.BurstProcessor
 import com.aurora.cam.processing.CaptureMeta
 import com.aurora.cam.processing.FinishParams
+import com.aurora.cam.processing.LiveClip
+import com.aurora.cam.processing.LiveProcessor
 import com.aurora.cam.processing.LiveRing
+import com.aurora.cam.processing.MediaSaver
+import com.aurora.cam.processing.MotionPhoto
 import com.aurora.cam.processing.LiveStabilizer
 import com.aurora.cam.processing.YuvFrame
 import kotlinx.coroutines.CompletableDeferred
@@ -63,6 +67,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.exifinterface.media.ExifInterface
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ln
@@ -413,7 +420,9 @@ class MainActivity : Activity(), SensorEventListener {
 
     private suspend fun startBurst(c: CameraController) {
         val stable = gyroEnergy < 0.0004f
-        val live = if (mode == Mode.PHOTO && settings.livePhoto && c.liveActive) liveRing.begin() else null
+        val wantLive = mode == Mode.PHOTO && settings.livePhoto && c.liveActive
+        val live = if (wantLive && !liveBusy) liveRing.begin() else null
+        if (wantLive && liveBusy) status("Live anterior ainda revelando: esta sai como foto", 2000)
         val shake = measureShake(c)
         val plan = c.planBurst(stable, shake, settings.stabilizer)
         val frames = Channel<YuvFrame>(Channel.UNLIMITED)
@@ -423,8 +432,6 @@ class MainActivity : Activity(), SensorEventListener {
         val job = BurstJob(
             plan.frames, fp, settings.ghostRobustness / 100f, settings.jpegQuality, metaD, settings.saveOriginal,
             minSharpness = if (settings.stabilizer && !stable) 0.62f else 0f,
-            live = live,
-            stabilizeLive = settings.stabilizer,
         )
 
         capturing = true
@@ -452,6 +459,10 @@ class MainActivity : Activity(), SensorEventListener {
                 shutter.isEnabled = !capturing
                 if (uri != null) { statusText.visibility = View.GONE; onSaved(uri) }
                 else status("Falha ao processar", 2500)
+                if (live != null) {
+                    if (uri != null) developLive(uri, live, metaD, fp)
+                    else scope.launch(Dispatchers.Default) { awaitClip(live)?.let { liveRing.release(it) } }
+                }
             }
         }
         scope.launch {
@@ -466,6 +477,63 @@ class MainActivity : Activity(), SensorEventListener {
             capturing = false
             if (processing) status("Processando…", 0)
             if (!work.isActive) shutter.isEnabled = true
+        }
+    }
+
+    private var liveBusy = false
+
+    private suspend fun awaitClip(d: CompletableDeferred<LiveClip>): LiveClip? =
+        try { withTimeoutOrNull(8000) { d.await() } } catch (_: Exception) { null } ?: run { d.cancel(); null }
+
+    /**
+     * Revela o vídeo da Live com o mesmo pipeline da foto (em segundo plano, a foto já foi
+     * salva) e depois anexa o vídeo ao mesmo arquivo, transformando-o em Motion Photo.
+     */
+    private fun developLive(uri: Uri, live: CompletableDeferred<LiveClip>, metaD: CompletableDeferred<CaptureMeta>, fp: FinishParams) {
+        liveBusy = true
+        scope.launch(Dispatchers.Default) {
+            val clip = awaitClip(live)
+            var ok = false
+            if (clip != null) {
+                try {
+                    val meta = metaD.await()
+                    val rot = when (meta.exifOrientation) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                        else -> 0
+                    }
+                    var lastPct = -1
+                    val res = LiveProcessor.process(
+                        clip, settings.stabilizer, rot, fp.copy(exposureGain = 1f),
+                        File(cacheDir, "live_${System.nanoTime()}.mp4"),
+                    ) { i, n ->
+                        val pct = i * 100 / n
+                        if (pct / 10 != lastPct / 10) {
+                            lastPct = pct
+                            main.post { if (!capturing && !processing) status("Revelando Live $pct%", 0) }
+                        }
+                    }
+                    if (res != null) {
+                        val jpeg = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                        val motion = MotionPhoto.assemble(jpeg, res.first, res.second)
+                        val name = try {
+                            contentResolver.query(uri, arrayOf(android.provider.MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+                                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                        } catch (_: Exception) { null }
+                        MediaSaver.overwrite(contentResolver, uri, motion, name?.replace(Regex("\\.jpg$"), ".MP.jpg"))
+                        ok = true
+                    }
+                } catch (e: Throwable) {
+                    android.util.Log.e("AuroraCam", "Live", e)
+                } finally {
+                    liveRing.release(clip)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                liveBusy = false
+                if (!capturing && !processing) status(if (ok) "Live Photo salva ✓" else "Live não pôde ser salva", 1500)
+            }
         }
     }
 
@@ -1012,7 +1080,7 @@ class MainActivity : Activity(), SensorEventListener {
 
         section("Live Photo")
         toggle("Live Photo (1,5 s antes + 1,5 s depois)", settings.livePhoto) { settings.livePhoto = it; reconfigure() }
-        note("Salva no formato Motion Photo (abre na galeria da Xiaomi e no Google Fotos; em outros apps aparece como foto normal). Com o estabilizador ligado, o vídeo da Live também é estabilizado (corte de ~9% nas bordas). O vídeo contínuo também é usado para medir o tremor real na imagem.")
+        note("Vídeo em ~1080p revelado com o mesmo processamento da foto: redução de ruído juntando quadros vizinhos, HDR local, cor e nitidez da foto, brilho uniforme. A foto aparece na hora; o vídeo é anexado alguns segundos depois (formato Motion Photo). Com o estabilizador ligado, o vídeo também é estabilizado (corte de ~9% nas bordas).")
 
         section("Estabilizador")
         toggle("Estabilizador forte (para mãos que tremem)", settings.stabilizer) { settings.stabilizer = it }
