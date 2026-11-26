@@ -126,9 +126,8 @@ object LiveFaceModel {
         // (o shader corta em 0) — borda nítida no lugar certo, sem vazar para a pele
         val lipW = FloatArray(NV) { -8f }
         val gr = o.lipGradient
-        for (i in LIP_REGION) lipW[i] = (1 - gr) + gr * 0.6f
-        for (i in BeautyEngine.LIPS_IN) lipW[i] = 1f
-        for (i in BeautyEngine.LIPS_OUT) lipW[i] = ((1 - gr) + gr * 0.15f) * 0.85f   // contorno do lábio
+        for (i in LIP_REGION) lipW[i] = 1f                                   // miolo: cor cheia
+        for (i in BeautyEngine.LIPS_OUT) lipW[i] = ((1 - gr) + gr * 0.12f) * 0.85f   // contorno: esfuma no degradê
 
         fun mix(a: Int, b: Int, t: Float) = floatArrayOf(x[a] * t + x[b] * (1 - t), y[a] * t + y[b] * (1 - t))
         val blushW = FloatArray(NV)

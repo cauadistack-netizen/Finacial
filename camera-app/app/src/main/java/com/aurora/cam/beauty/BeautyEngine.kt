@@ -115,7 +115,7 @@ data class BeautyOptions(
             "Pele" to SKIN,
             "Natural" to SKIN.copy(lip = 0.55f, lipColor = "caramelo", gloss = 0.4f, blush = 0.5f, blushColor = "pessego", highlight = 0.8f),
             "Rubor" to SKIN.copy(lip = 0.5f, lipColor = "natural", gloss = 0.6f, blush = 0.6f, blushColor = RUBOR, blushStyle = RUBOR, highlight = 0.8f),
-            "Coreano" to SKIN.copy(smooth = 0.55f, texture = 0.9f, glow = 0.6f, aegyo = 0.5f, lip = 0.75f, lipColor = "cereja",
+            "Coreano" to SKIN.copy(smooth = 0.55f, texture = 0.9f, glow = 0.6f, aegyo = 0.5f, lip = 0.95f, lipColor = "cereja",
                 lipGradient = 1f, gloss = 0.7f, blush = 0.55f, blushColor = "coral", blushLift = 0.7f, highlight = 0.75f),
             "Glow dourado" to SKIN.copy(glow = 0.7f, lip = 0.5f, lipColor = "caramelo", gloss = 0.8f, blush = 0.4f, blushColor = "bronze",
                 highlight = 1f, highlightColor = "dourado"),
@@ -690,10 +690,9 @@ object BeautyEngine {
                 val gr = o.lipGradient
                 var wgt: FloatArray? = null
                 if (gr > 0f) {
-                    val line = gaussOf(c, c.lines(max(2f, (fw * 0.02f).toInt().toFloat()), LIPS_IN to 1f, closed = true), fw * 0.022f)
-                    val cv = core.map { line[it] }.sorted()
-                    val p95 = cv[min(cv.size - 1, (cv.size * 0.95).toInt())] + 1e-6f
-                    wgt = FloatArray(n) { i -> (1f - gr) + gr * (0.15f + 0.85f * (line[i] / p95).coerceIn(0f, 1f).pow(0.8f)) }
+                    // degradê coreano: miolo do lábio com cor cheia, esfumando só perto da borda de fora
+                    val depth = gaussOf(c, lips, fw * 0.022f)
+                    wgt = FloatArray(n) { i -> (1f - gr) + gr * (0.12f + 0.88f * ((depth[i] - 0.45f) / 0.3f).coerceIn(0f, 1f).pow(0.8f)) }
                     lipsF = gaussOf(c, lips, fw * 0.012f)
                 }
                 for (i in 0 until n) {
