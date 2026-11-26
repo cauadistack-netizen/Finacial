@@ -130,6 +130,45 @@ class CameraController(
     var flash = FlashMode.OFF
     val pro = ProParams()
     private var regions: Array<MeteringRectangle>? = null
+    /** Rosto achado pelo próprio sensor: mede a luz/foco nele quando você não tocou na tela. */
+    private var faceRegions: Array<MeteringRectangle>? = null
+    @Volatile private var lastFace: android.graphics.Rect? = null
+    @Volatile private var lastFaceMs = 0L
+    private var faceRegionMs = 0L
+    private val faceMode: Int by lazy {
+        val m = info.chars.get(android.hardware.camera2.CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES) ?: intArrayOf()
+        when { CameraMetadata.STATISTICS_FACE_DETECT_MODE_FULL in m -> CameraMetadata.STATISTICS_FACE_DETECT_MODE_FULL
+            CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE in m -> CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE
+            else -> CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF }
+    }
+
+    /** Rosto normalizado na imagem do sensor (cx, cy, rx, ry), se visto há pouco e sem zoom. */
+    fun faceNorm(): FloatArray? {
+        val f = lastFace ?: return null
+        if (android.os.SystemClock.uptimeMillis() - lastFaceMs > 1500 || zoom > 1.05f) return null
+        val a = info.activeArray
+        return floatArrayOf((f.exactCenterX() - a.left) / a.width(), (f.exactCenterY() - a.top) / a.height(),
+            f.width() / 2f / a.width(), f.height() / 2f / a.height())
+    }
+
+    private fun onFaces(result: TotalCaptureResult) {
+        if (faceMode == CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF) return
+        val faces = result.get(CaptureResult.STATISTICS_FACES) ?: return
+        val f = faces.maxByOrNull { it.bounds.width() * it.bounds.height() } ?: return
+        lastFace = f.bounds; lastFaceMs = android.os.SystemClock.uptimeMillis()
+        if (regions != null || mode == Mode.VIDEO || frameSink != null) return   // não mexe durante a rajada
+        val now = lastFaceMs
+        if (now - faceRegionMs < 700) return
+        val a = info.activeArray
+        val b = f.bounds
+        val r = android.graphics.Rect(max(a.left, b.left - b.width() / 8), max(a.top, b.top - b.height() / 8),
+            min(a.right, b.right + b.width() / 8), min(a.bottom, b.bottom + b.height() / 8))
+        val old = faceRegions?.firstOrNull()?.rect
+        if (old != null && kotlin.math.abs(old.centerX() - r.centerX()) < a.width() / 12 && kotlin.math.abs(old.centerY() - r.centerY()) < a.height() / 12) return
+        faceRegions = arrayOf(MeteringRectangle(r, MeteringRectangle.METERING_WEIGHT_MAX - 1))
+        faceRegionMs = now
+        handler.post { try { refresh() } catch (_: Exception) {} }
+    }
     private var tapAfActive = false
 
     @Volatile var lastResult: TotalCaptureResult? = null
@@ -145,6 +184,7 @@ class CameraController(
     private val repeatingCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
             lastResult = result
+            onFaces(result)
             if (glVideo) {
                 result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { videoParams.iso = it }
                 result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW)?.let { videoParams.rsSkewNs = it }
@@ -280,8 +320,9 @@ class CameraController(
             return
         }
 
-        val beautyNow = settings.beauty
-        if (newMode.burst && settings.beautyLive && (beautyNow.enabled || newMode == Mode.PORTRAIT)) {
+        // captura limpa: a beleza agora é só no editor; ao vivo fica apenas o desfoque do Retrato
+        val beautyNow = settings.beauty.copy(enabled = false)
+        if (newMode == Mode.PORTRAIT) {
             val lp = com.aurora.cam.live.LivePreview(ctx, texture, previewSize.width, previewSize.height, beautyNow)
             if (newMode == Mode.PORTRAIT) { lp.portrait = settings.portraitBlur / 100f; lp.portraitDepth = settings.portraitDepth / 100f }
             lp.onError = { msg -> onError?.invoke("Beleza ao vivo: $msg") }
@@ -456,9 +497,10 @@ class CameraController(
         if (CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON in info.oisModes)
             b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON)
         b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
-        regions?.let {
-            b.set(CaptureRequest.CONTROL_AE_REGIONS, it)
-            b.set(CaptureRequest.CONTROL_AF_REGIONS, it)
+        if (faceMode != CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF) b.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, faceMode)
+        (regions ?: faceRegions)?.let {
+            if (info.maxAeRegions > 0) b.set(CaptureRequest.CONTROL_AE_REGIONS, it)
+            if (regions != null || info.maxAfRegions > 0) b.set(CaptureRequest.CONTROL_AF_REGIONS, it)
         }
 
         // ---- foco

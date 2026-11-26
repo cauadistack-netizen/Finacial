@@ -448,11 +448,11 @@ class MainActivity : Activity(), SensorEventListener {
         val frames = Channel<YuvFrame>(Channel.UNLIMITED)
         val metaD = CompletableDeferred<CaptureMeta>()
         val nightish = mode == Mode.NIGHT
-        val fp = finishParams(plan.exposureGain, plan.frames, nightish, plan.flash, currentEvTenths() / 10f)
+        val fp = finishParams(plan.exposureGain, plan.frames, nightish, plan.flash, currentEvTenths() / 10f).copy(face = c.faceNorm())
         val job = BurstJob(
             plan.frames, fp, settings.ghostRobustness / 100f, settings.jpegQuality, metaD, settings.saveOriginal,
             minSharpness = if (!settings.stabilizer || stable) 0f else if (shake > 0.12f) 0.72f else 0.62f,
-            beauty = settings.beauty.takeIf { it.enabled },
+            beauty = null,   // captura limpa: beleza/make só no editor, com prévia
             portrait = if (mode == Mode.PORTRAIT) settings.portraitBlur / 100f else null,
             portraitDepth = settings.portraitDepth / 100f,
         )
@@ -769,8 +769,9 @@ class MainActivity : Activity(), SensorEventListener {
             btnFlash.text = c.flash.label
             c.refresh()
         }
+        // ✨ = editor (beleza, make, filtros, figurinhas…) com a última foto
         btnBeauty.setOnClickListener {
-            if (beautyPanel.visibility == View.VISIBLE) beautyPanel.visibility = View.GONE else showBeauty()
+            startActivity(Intent(this, com.aurora.cam.studio.StudioActivity::class.java).apply { lastUri?.let { data = it; addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) } })
         }
         updateBeautyButton()
         btnLive.setOnClickListener {
@@ -1021,7 +1022,6 @@ class MainActivity : Activity(), SensorEventListener {
         }
         depthRow?.visibility = if (visible) View.VISIBLE else View.GONE
         blurRow?.visibility = if (visible) View.VISIBLE else View.GONE
-        if (visible && !settings.beautyLive) status("Ative \"Ver ao vivo\" no ✨ para ver o desfoque no preview", 2500)
     }
 
     private fun setupEvRow() {
@@ -1042,7 +1042,7 @@ class MainActivity : Activity(), SensorEventListener {
             override fun onStopTrackingTouch(sb: SeekBar) {}
         })
         val reset = View.OnClickListener {
-            val def = if (mode == Mode.NIGHT) -7 else 0
+            val def = if (mode == Mode.NIGHT) -3 else 0
             evSeek.progress = def + 20
             applyEv(def, refresh = true)
         }

@@ -24,6 +24,15 @@ class Placed(val sticker: Sticker, var x: Float, var y: Float, var size: Float =
 
 class StudioRenderer {
     var scene: Scene3D? = null
+    /** Foto editada (beleza + ajustes + corte) mostrada "plana" quando o 3D está desligado. */
+    @Volatile var flat: android.graphics.Bitmap? = null
+    var use3D = false
+    /** Ajustes: vinheta/grão (sobreposição) e cor dos quadros do vídeo. */
+    var adjust = Adjust()
+    // vídeo: trecho e velocidade
+    var trimA = 0f
+    var trimB = Float.MAX_VALUE
+    var speed = 1f
     var video: VideoSource? = null
     var motion = Scene3D.Motion.ORBIT
     var amount = 1f
@@ -46,11 +55,15 @@ class StudioRenderer {
 
     val isVideo get() = video != null
     /** Proporção (largura/altura) do conteúdo. */
-    val aspect: Float get() = video?.let { it.width.toFloat() / it.height } ?: scene?.let { it.w.toFloat() / it.h } ?: (9f / 16f)
+    val aspect: Float get() = video?.let { it.width.toFloat() / it.height }
+        ?: (if (use3D) scene?.let { it.w.toFloat() / it.h } else null) ?: flat?.let { it.width.toFloat() / it.height }
+        ?: scene?.let { it.w.toFloat() / it.h } ?: (9f / 16f)
+    private val animated get() = isVideo || use3D || partyPhoto
+    private val clipLen get() = video?.let { (min(trimB, it.duration) - trimA).coerceAtLeast(0.2f) } ?: 1f
 
     /** Duração sugerida do MP4 exportado. */
     fun exportSeconds(): Float = if (isVideo) {
-        if (partyOn) music?.let { (60f / it.bpm) * 32f } ?: 12f else video!!.duration
+        if (partyOn) music?.let { (60f / it.bpm) * 32f } ?: 12f else clipLen / speed
     } else if (partyPhoto) music?.let { (60f / it.bpm) * 32f } ?: 12f else period * 2f
 
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -59,7 +72,10 @@ class StudioRenderer {
     fun draw(cv: Canvas, w: Float, h: Float, t: Float, showSelection: Boolean = false) {
         val pf = if (partyActive) PartyFx.frame(lag, effects, t, music, partyIntensity) else null
         aura = if (isVideo) 0f else pf?.aura ?: 0f
-        val base = Looks.scaled(look, lookStrength)
+        val b0 = Looks.scaled(look, lookStrength)
+        val base = if (adjust.vignette == 0 && adjust.grain == 0) b0 else Look(b0.name, b0.matrix,
+            (b0.grain + max(0, adjust.grain) / 100f * 0.6f), b0.glow, b0.glowTint, (b0.vignette + adjust.vignette / 100f * 0.6f).coerceAtLeast(0f),
+            b0.leak, b0.date, b0.vhs, b0.rgbSplit, b0.border)
         val lk = if (pf != null && pf.split > 0f) Look(base.name, base.matrix, base.grain, base.glow, base.glowTint, base.vignette, base.leak, base.date, base.vhs,
             base.rgbSplit + pf.split, base.border) else base
         Looks.draw(cv, lk, w, h, t) { c ->
@@ -71,6 +87,7 @@ class StudioRenderer {
                 if (s != 1f) c.scale(s, s, fcx, fcy)
             }
             if (isVideo) drawVideo(c, w, h, t, pf)
+            else if (!use3D && !partyPhoto || scene == null) drawFlat(c, w, h, t)
             else if (pf == null) drawPhoto(c, w, h, t)
             else for (l in pf.layers) {
                 // cada camada = a cena 3D num "tempo" remapeado (vai, volta, congela) — rastros coloridos por cima
@@ -98,11 +115,43 @@ class StudioRenderer {
         }
     }
 
+    /** Foto plana (editada) + figurinhas/texto por cima. */
+    private fun drawFlat(c: Canvas, w: Float, h: Float, t: Float) {
+        val b = flat ?: return
+        val s = max(w / b.width, h / b.height)
+        val dw = b.width * s; val dh = b.height * s
+        c.drawBitmap(b, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), bmpPaint)
+        for (st in stickers) {
+            if (st.mode == Placed.Mode.RAIN) {
+                val p = ((t / period + st.phase) % 1f)
+                drawSticker(c, st, (st.x + 0.03f * sin(t * 2f + st.phase * 6f)) * w, (-0.1f + 1.2f * p) * h, 1f, 1f, w, t)
+            } else drawSticker(c, st, st.x * w, st.y * h, 1f, 1f, w, t)
+        }
+    }
+
+    // quadros do vídeo com os ajustes de cor (cache pequeno por quadro)
+    private val adjCache = LinkedHashMap<Int, android.graphics.Bitmap>(8, 0.75f, true)
+    private var adjVersion: Adjust? = null
+    private fun videoFrame(v: VideoSource, s: Float): android.graphics.Bitmap {
+        val raw = v.frameAt(s)
+        if (adjust.isIdentity) return raw
+        if (adjVersion != adjust) { adjCache.clear(); adjVersion = adjust }
+        var i = kotlin.math.floor(s * v.fps).toInt() % v.frames.size; if (i < 0) i += v.frames.size
+        adjCache[i]?.let { return it }
+        val a = adjust.apply(raw)
+        adjCache[i] = a
+        while (adjCache.size > 8) adjCache.remove(adjCache.keys.first())
+        return a
+    }
+
     private fun drawVideo(c: Canvas, w: Float, h: Float, t: Float, pf: PartyFx.Frame?) {
         val v = video ?: return
         val layers = pf?.layers ?: listOf(PartyFx.Layer(t, 1f))
+        val len = clipLen
         for (l in layers) {
-            val b = v.frameAt(max(0f, l.src))
+            // trecho escolhido + velocidade (laço dentro do trecho)
+            val local = ((l.src * speed) % len + len) % len
+            val b = videoFrame(v, trimA + local)
             val p = if (l.tint != 0) Paint(bmpPaint).apply {
                 colorFilter = PorterDuffColorFilter(l.tint, PorterDuff.Mode.MULTIPLY); alpha = (255 * l.alpha).toInt().coerceIn(0, 255)
                 blendMode = android.graphics.BlendMode.SCREEN

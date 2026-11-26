@@ -24,6 +24,8 @@ data class FinishParams(
     val chromaDenoise: Int = 1,
     val saturation: Float = 1.08f,
     val contrast: Float = 1.04f,
+    /** Rosto (normalizado na imagem): cx, cy, rx, ry — para clarear rosto contra a luz. */
+    val face: FloatArray? = null,
 )
 
 /**
@@ -105,6 +107,24 @@ object Finisher {
         boxBlur(low, lw, lh, 3)
         boxBlur(low, lw, lh, 3)
 
+        // ---------- luz no rosto: se o rosto está escuro (contra a luz), clareia só a região dele ----------
+        var faceGain = 1f
+        val fc = p.face
+        if (fc != null) {
+            var s = 0f; var n = 0
+            for (ly in 0 until lh) for (lx in 0 until lw) {
+                val dx = ((lx + 0.5f) * bs / w - fc[0]) / fc[2]; val dy = ((ly + 0.5f) * bs / h - fc[1]) / fc[3]
+                if (dx * dx + dy * dy <= 0.6f) { s += low[ly * lw + lx]; n++ }
+            }
+            if (n > 0) {
+                val fm = s / n * e
+                // alvo de pele em luz linear (~meio-tom); no máx. +2 EV, suave
+                faceGain = (0.12f / max(fm, 1e-4f)).coerceIn(1f, 4f).pow(0.85f)
+            }
+        }
+        val fcx = fc?.get(0) ?: 0f; val fcy = fc?.get(1) ?: 0f
+        val frx = (fc?.get(2) ?: 1f) * 1.7f; val fry = (fc?.get(3) ?: 1f) * 1.9f
+
         val target = 0.18f
         val alpha = p.shadowLift
         val maxG = p.maxLocalGain
@@ -130,6 +150,15 @@ object Finisher {
                     (low[iy1 * lw + ix] * (1 - ax) + low[iy1 * lw + ix1] * ax) * ay
                 var gl = if (alpha > 0f) (target / (lb * e + 1e-3f)).pow(alpha) else 1f
                 gl = gl.coerceIn(1f, maxG)
+                if (faceGain > 1.01f) {
+                    // elipse grande (rosto + pescoço), borda bem esfumada
+                    val dx = (px.toFloat() / w - fcx) / frx; val dy = (py.toFloat() / h - fcy + 0.25f * fry * 0.3f) / fry
+                    val d = kotlin.math.sqrt(dx * dx + dy * dy)
+                    val m = (1f - ((d - 0.45f) / 0.55f).coerceIn(0f, 1f)).let { it * it * (3 - 2 * it) }
+                    // só o que está escuro (o rosto contra a luz), nunca a janela/céu ao lado
+                    val dk = 1f - ((lb * e - 0.08f) / 0.25f).coerceIn(0f, 1f)
+                    if (m > 0f) gl *= 1f + (faceGain - 1f) * m * dk
+                }
                 val g = e * gl
 
                 var before = 0f

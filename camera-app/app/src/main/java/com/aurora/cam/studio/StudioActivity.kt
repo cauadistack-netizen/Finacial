@@ -49,7 +49,13 @@ class StudioActivity : Activity() {
     private lateinit var stickerBar: LinearLayout
     private lateinit var busy: TextView
     private var tab = 0
-    private var pack = Stickers.PACKS[0]
+    private var pack = "Brilhos"
+    private var edit: PhotoEdit? = null
+    private var videoUri: Uri? = null
+    private var beautyCat = 0
+    private var origAudio = true
+    private val txt = Stickers3D.TextSpec("babe ♡", 0, 0, Color.WHITE)
+    private lateinit var working: TextView
     private val faceMesh by lazy { FaceMesh(this) }
     private val PICK = 7
 
@@ -57,6 +63,7 @@ class StudioActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Stickers3D.init(this)
         window.statusBarColor = Color.BLACK
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -65,7 +72,9 @@ class StudioActivity : Activity() {
         // barra de cima
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6)) }
         top.addView(btn("←") { finish() })
-        top.addView(TextView(this).apply { text = "Aurora Studio"; setTextColor(Color.WHITE); textSize = 17f; setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(TextView(this).apply { text = "Editor"; setTextColor(Color.WHITE); textSize = 17f; setPadding(dp(8), 0, 0, 0) })
+        working = TextView(this).apply { text = "✨ aplicando…"; setTextColor(Color.rgb(255, 213, 79)); textSize = 12f; setPadding(dp(8), 0, 0, 0); visibility = View.INVISIBLE }
+        top.addView(working, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(btn("📂 Abrir") { pick() })
         top.addView(btn("⬆ Exportar", primary = true) { export() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
         col.addView(top)
@@ -147,21 +156,188 @@ class StudioActivity : Activity() {
 
     // ------------------------------------------------------------------ abas
 
-    private fun tabNames() = if (r.isVideo) listOf("🎧 Festa", "✦ Adesivos", "🎞 Filtros") else listOf("🌀 3D", "✦ Adesivos", "🎞 Filtros", "🎧 Festa")
+    private fun tabNames() = if (r.isVideo) listOf("☀ Ajustes", "🎞 Filtros", "✦ Figurinhas", "Aa Texto", "✂ Trecho", "🎧 Festa")
+        else listOf("✨ Beleza", "☀ Ajustes", "🎞 Filtros", "✦ Figurinhas", "Aa Texto", "▢ Corte", "🌀 3D", "🎧 Festa")
 
     private fun buildTabs() {
         tabs.removeAllViews()
-        tabNames().forEachIndexed { i, s -> tabs.addView(chip(s, i == tab) { tab = i; buildTabs() }, LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(6) }) }
+        val names = tabNames()
+        if (tab >= names.size) tab = 0
+        names.forEachIndexed { i, s -> tabs.addView(chip(s, i == tab) { tab = i; buildTabs() }, LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(6) }) }
         panel.removeAllViews()
-        when (tab) {
-            0 -> if (r.isVideo) partyPanel() else parallaxPanel()
-            1 -> stickerPanel()
-            2 -> filterPanel()
+        when (names[tab]) {
+            "✨ Beleza" -> beautyPanel()
+            "☀ Ajustes" -> adjustPanel()
+            "🎞 Filtros" -> filterPanel()
+            "✦ Figurinhas" -> stickerPanel()
+            "Aa Texto" -> textPanel()
+            "▢ Corte" -> cropPanel()
+            "✂ Trecho" -> trimPanel()
+            "🌀 3D" -> parallaxPanel()
             else -> partyPanel()
         }
     }
 
+    // ------------------------------------------------------------------ recálculo da foto (beleza + ajustes + corte)
+
+    private var renderJob: kotlinx.coroutines.Job? = null
+    private var pending3D = false
+
+    /** Refaz a prévia em segundo plano (com uma pequena espera para não travar os sliders). */
+    private fun recompute(delayMs: Long = 180) {
+        val e = edit ?: return
+        renderJob?.cancel()
+        renderJob = scope.launch {
+            kotlinx.coroutines.delay(delayMs)
+            working.visibility = View.VISIBLE
+            val bmp = withContext(Dispatchers.Default) { try { e.renderPreview() } catch (t: Throwable) { android.util.Log.e("AuroraEditor", "prévia", t); null } }
+            if (bmp != null) {
+                r.flat = bmp
+                if (r.use3D || r.partyPhoto) rebuild3D(bmp)
+            }
+            working.visibility = View.INVISIBLE
+            view.invalidate()
+        }
+    }
+
+    private suspend fun rebuild3D(base: Bitmap) {
+        val sc = withContext(Dispatchers.Default) { try { Scene3D(base, synchronized(faceMesh) { faceMesh.person(base, 0) }) } catch (t: Throwable) { null } }
+        if (sc != null) r.scene = sc
+    }
+
+    // ------------------------------------------------------------------ ✨ beleza / make (prévia na própria foto)
+
+    private fun beautyPanel() {
+        val e = edit ?: return
+        val BO = com.aurora.cam.beauty.BeautyOptions
+        val MC = com.aurora.cam.beauty.MakeupCatalog
+        fun set(nb: com.aurora.cam.beauty.BeautyOptions) { e.beauty = nb; recompute() }
+        if (!e.hasFace) hint(panel, "Não achei um rosto nesta foto (ou ainda estou procurando). A beleza só funciona com rosto visível.")
+        panel.addView(Switch(this).apply {
+            text = "Beleza e make"; setTextColor(Color.WHITE); isChecked = e.beauty.enabled
+            setOnCheckedChangeListener { _, v -> set(if (v && e.beauty == com.aurora.cam.beauty.BeautyOptions()) BO.PRESETS["Pele"]!! else e.beauty.copy(enabled = v)); buildTabs() }
+        })
+        val looks = listOf("Pele") + BO.PRESETS.keys.filter { it != "Pele" } + MC.ART_LOOKS.keys
+        val cur = (BO.PRESETS + MC.ART_LOOKS).entries.firstOrNull { it.value.copy(custom = null) == e.beauty.copy(custom = null) }?.key
+        chipRow(panel, looks, if (e.beauty.enabled) looks.indexOf(cur) else -1) { i ->
+            val name = looks[i]; set((BO.PRESETS[name] ?: MC.ART_LOOKS[name]!!).copy(enabled = true)); buildTabs()
+        }
+        if (!e.beauty.enabled) { hint(panel, "Escolha um look para ver na sua foto. Tudo é aplicado depois da foto tirada, com prévia aqui."); return }
+        val b = e.beauty
+        fun bar(label: String, v: Float, f: (Float) -> com.aurora.cam.beauty.BeautyOptions) = slider(panel, { "$label $it%" }, 100, (v * 100).roundToInt()) { set(f(it / 100f)) }
+        bar("Suavizar", b.smooth) { e.beauty.copy(smooth = it) }
+        bar("Manchas", b.spots) { e.beauty.copy(spots = it) }
+        bar("Olheiras", b.underEye) { e.beauty.copy(underEye = it) }
+        bar("Uniformizar", b.even) { e.beauty.copy(even = it) }
+        bar("Glow", b.glow) { e.beauty.copy(glow = it) }
+        bar("Luz no rosto", b.relight) { e.beauty.copy(relight = it) }
+        // catálogo: 10 categorias x 100
+        val cats = com.aurora.cam.beauty.MakeupCatalog.Cat.values()
+        chipRow(panel, cats.map { it.label + if (MC.amount(b, it) > 0f) " •" else "" }, beautyCat) { beautyCat = it; buildTabs() }
+        val cat = cats[beautyCat]
+        val items = MC.items[cat].orEmpty()
+        val sel = if (MC.amount(b, cat) > 0f) MC.selectedId(b, cat) else null
+        val grid = android.widget.GridLayout(this).apply { rowCount = 2; orientation = android.widget.GridLayout.VERTICAL }
+        fun cell(label: String, color: Int?, on: Boolean, click: () -> Unit) = TextView(this).apply {
+            text = label; textSize = 9f; maxLines = 2; gravity = Gravity.CENTER_HORIZONTAL
+            setTextColor(if (on) Color.rgb(255, 213, 79) else Color.rgb(220, 220, 220))
+            setCompoundDrawablesRelativeWithIntrinsicBounds(null, GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(color ?: Color.TRANSPARENT); setSize(dp(28), dp(28))
+                setStroke(dp(if (on) 3 else 1), if (on) Color.rgb(255, 213, 79) else Color.argb(90, 255, 255, 255)) }, null, null)
+            setOnClickListener { click() }
+        }
+        grid.addView(cell("Nenhum", null, sel == null) { set(MC.setAmount(e.beauty, cat, 0f)); buildTabs() }, android.widget.GridLayout.LayoutParams().apply { width = dp(64); height = dp(60) })
+        for (it in items) grid.addView(cell(it.name, it.rgb or (0xFF shl 24), it.id == sel) { set(MC.apply(e.beauty, it).copy(enabled = true)); buildTabs() },
+            android.widget.GridLayout.LayoutParams().apply { width = dp(64); height = dp(60) })
+        panel.addView(HorizontalScrollView(this).apply { addView(grid) })
+        if (MC.amount(b, cat) > 0f) slider(panel, { "Intensidade ${cat.label} $it%" }, 100, (MC.amount(b, cat) * 100).roundToInt()) { set(MC.setAmount(e.beauty, cat, it / 100f)) }
+    }
+
+    // ------------------------------------------------------------------ ☀ ajustes
+
+    private fun adjustPanel() {
+        panel.addView(chip("↺ Zerar ajustes", false) { setAdjust(Adjust()); buildTabs() }, LinearLayout.LayoutParams(-2, dp(32)).apply { bottomMargin = dp(4) })
+        Adjust.FIELDS.forEachIndexed { i, name ->
+            val cur = currentAdjust().get(i)
+            val pos = i == 11 || i == 13   // nitidez/grão: só para cima
+            if (pos) slider(panel, { "$name $it" }, 100, cur) { setAdjust(currentAdjust().set(i, it)) }
+            else slider(panel, { v -> "$name ${if (v - 100 > 0) "+" else ""}${v - 100}" }, 200, cur + 100) { setAdjust(currentAdjust().set(i, it - 100)) }
+        }
+    }
+    private fun currentAdjust() = edit?.adjust ?: r.adjust
+    private fun setAdjust(a: Adjust) {
+        r.adjust = a
+        edit?.let { it.adjust = a; recompute(120) } ?: view.invalidate()
+    }
+
+    // ------------------------------------------------------------------ Aa texto
+
+    private fun textPanel() {
+        val et = android.widget.EditText(this).apply {
+            setText(txt.text); setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); hint = "Escreva aqui"; textSize = 16f
+            setOnFocusChangeListener { _, _ -> }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(e: android.text.Editable?) { txt.text = e?.toString() ?: "" }
+            })
+        }
+        panel.addView(et)
+        chipRow(panel, Stickers3D.FONTS.map { it.first }, txt.font) { txt.font = it; buildTabs() }
+        chipRow(panel, Stickers3D.STYLES, txt.style) { txt.style = it; buildTabs() }
+        val cr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (c in Stickers3D.COLORS) cr.addView(View(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dp(if (c == txt.color) 3 else 1), if (c == txt.color) Color.rgb(255, 213, 79) else Color.GRAY) }
+            setOnClickListener { txt.color = c; buildTabs() }
+        }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8); topMargin = dp(6) })
+        panel.addView(cr)
+        panel.addView(chip("＋ Adicionar texto", true) {
+            if (txt.text.isBlank()) return@chip
+            val st = Stickers3D.text(Stickers3D.TextSpec(txt.text, txt.font, txt.style, txt.color))
+            val p = Placed(st, 0.5f, 0.2f + 0.1f * (r.stickers.size % 5), size = 0.6f, mode = Placed.Mode.FRONT)
+            r.stickers += p; r.selected = p; showStickerBar(p)
+        }, LinearLayout.LayoutParams(-2, dp(36)).apply { topMargin = dp(8) })
+        hint(panel, "Fontes: Great Vibes, Pacifico, Playfair, Cinzel, Dancing Script e Monoton (Google Fonts, licença livre). Arraste e pince o texto na foto.")
+    }
+
+    // ------------------------------------------------------------------ ▢ corte (foto)
+
+    private fun cropPanel() {
+        val e = edit ?: return
+        val opts = listOf("Original" to null, "4:5 (feed)" to 4f / 5f, "1:1" to 1f, "9:16 (stories)" to 9f / 16f, "3:4" to 3f / 4f, "16:9" to 16f / 9f)
+        chipRow(panel, opts.map { it.first }, opts.indexOfFirst { it.second == e.aspect }) { e.aspect = opts[it].second; recompute(0); buildTabs() }
+        if (e.aspect != null) {
+            slider(panel, { "Enquadrar ↔ $it%" }, 100, (e.panX * 100).roundToInt()) { e.panX = it / 100f; recompute() }
+            slider(panel, { "Enquadrar ↕ $it%" }, 100, (e.panY * 100).roundToInt()) { e.panY = it / 100f; recompute() }
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(chip("⟳ Girar", false) { e.rotation = (e.rotation + 90) % 360; recompute(0) }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
+        row.addView(chip("⇋ Espelhar", e.mirror) { e.mirror = !e.mirror; recompute(0); buildTabs() }, LinearLayout.LayoutParams(-2, dp(34)))
+        panel.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+    }
+
+    // ------------------------------------------------------------------ ✂ trecho (vídeo)
+
+    private fun trimPanel() {
+        val v = r.video ?: return
+        val d = v.duration
+        val tenths = (d * 10).toInt()
+        slider(panel, { "Início %.1fs".format(it / 10f) }, tenths, (r.trimA * 10).roundToInt()) { r.trimA = (it / 10f).coerceAtMost(min(r.trimB, d) - 0.3f).coerceAtLeast(0f); view.restart() }
+        slider(panel, { "Fim %.1fs".format(it / 10f) }, tenths, (min(r.trimB, d) * 10).roundToInt()) { r.trimB = (it / 10f).coerceAtLeast(r.trimA + 0.3f); view.restart() }
+        val sp = listOf(0.5f, 0.75f, 1f, 1.5f, 2f)
+        chipRow(panel, sp.map { "${it}x" }, sp.indexOf(r.speed)) { r.speed = sp[it]; view.restart(); buildTabs() }
+        panel.addView(Switch(this).apply {
+            text = "Manter o som original (velocidade 1x, sem travadas)"; setTextColor(Color.WHITE); isChecked = origAudio
+            setOnCheckedChangeListener { _, x -> origAudio = x }
+        })
+    }
+
     private fun parallaxPanel() {
+        panel.addView(Switch(this).apply {
+            text = "Foto 3D (parallax animado)"; setTextColor(Color.WHITE); isChecked = r.use3D
+            setOnCheckedChangeListener { _, v -> r.use3D = v; if (v) { val b = r.flat; if (b != null) scope.launch { working.visibility = View.VISIBLE; rebuild3D(b); working.visibility = View.INVISIBLE } }; buildTabs() }
+        })
+        if (!r.use3D) { hint(panel, "Liga a câmera 3D: você se descola do fundo, e as figurinhas podem passar por trás de você. Exporta como vídeo."); return }
         val ms = Scene3D.Motion.entries
         chipRow(panel, ms.map { it.label }, ms.indexOf(r.motion)) { r.motion = ms[it]; buildTabs() }
         slider(panel, { "Profundidade ${it}%" }, 200, (r.amount * 100).roundToInt()) { r.amount = it / 100f }
@@ -171,19 +347,21 @@ class StudioActivity : Activity() {
     }
 
     private fun stickerPanel() {
-        chipRow(panel, Stickers.PACKS, Stickers.PACKS.indexOf(pack)) { pack = Stickers.PACKS[it]; buildTabs() }
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (s in Stickers.ALL.filter { it.pack == pack }) {
+        val packs = Stickers3D.PACKS + Stickers.PACKS.map { "✦ $it" }
+        chipRow(panel, packs, packs.indexOf(pack).coerceAtLeast(0)) { pack = packs[it]; buildTabs() }
+        val list = if (pack.startsWith("✦ ")) Stickers.ALL.filter { it.pack == pack.removePrefix("✦ ") } else Stickers3D.ALL.filter { it.pack == pack }
+        val grid = android.widget.GridLayout(this).apply { rowCount = 2; orientation = android.widget.GridLayout.VERTICAL }
+        for (s in list) {
             val iv = ImageView(this).apply {
                 setImageBitmap(thumb(s)); setPadding(dp(4), dp(4), dp(4), dp(4))
-                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.argb(40, 255, 255, 255)) }
+                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.argb(30, 255, 255, 255)) }
                 contentDescription = s.name
                 setOnClickListener { addSticker(s) }
             }
-            row.addView(iv, LinearLayout.LayoutParams(dp(68), dp(68)).apply { marginEnd = dp(6) })
+            grid.addView(iv, android.widget.GridLayout.LayoutParams().apply { width = dp(64); height = dp(64); setMargins(0, 0, dp(6), dp(6)) })
         }
-        panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        hint(panel, "Toque para adicionar. Arraste para mover, pinça com 2 dedos para tamanho e giro. Toque num adesivo para escolher como ele se mexe.")
+        panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(grid) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        hint(panel, "Toque para pôr. Arraste para mover, pince para tamanho e giro. Figurinhas 3D: Microsoft Fluent Emoji (licença MIT).")
     }
 
     private val thumbs = HashMap<String, Bitmap>()
@@ -199,7 +377,7 @@ class StudioActivity : Activity() {
         val sc = r.scene
         val n = r.stickers.size
         val side = if (n % 2 == 0) -1f else 1f
-        val p = if (sc != null && sc.personLayer != null && !r.isVideo)
+        val p = if (sc != null && sc.personLayer != null && !r.isVideo && r.use3D)
             Placed(s, (sc.pcx + side * sc.pw * (0.55f + 0.1f * (n % 3))).coerceIn(0.1f, 0.9f), (sc.pcy - sc.ph * (0.25f - 0.12f * (n % 4))).coerceIn(0.1f, 0.9f))
         else Placed(s, 0.3f + 0.4f * ((n * 0.37f) % 1f), 0.25f + 0.5f * ((n * 0.61f) % 1f), mode = Placed.Mode.FRONT)
         r.stickers += p; r.selected = p; showStickerBar(p)
@@ -209,7 +387,7 @@ class StudioActivity : Activity() {
         stickerBar.removeAllViews()
         if (p == null) { stickerBar.visibility = View.GONE; return }
         stickerBar.visibility = View.VISIBLE
-        val modes = if (r.isVideo) listOf(Placed.Mode.FRONT, Placed.Mode.RAIN) else Placed.Mode.entries
+        val modes = if (r.isVideo || !r.use3D) listOf(Placed.Mode.FRONT, Placed.Mode.RAIN) else Placed.Mode.entries
         for (m in modes) stickerBar.addView(chip(m.label, p.mode == m) { p.mode = m; showStickerBar(p) }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
         stickerBar.addView(chip("⧉ Duplicar", false) {
             val q = Placed(p.sticker, (p.x + 0.08f).coerceAtMost(1f), (p.y + 0.06f).coerceAtMost(1f), p.size, p.rot, p.mode)
@@ -377,61 +555,96 @@ class StudioActivity : Activity() {
         scope.launch {
             if (mime.startsWith("video")) {
                 setBusy("Lendo o vídeo…")
-                val v = withContext(Dispatchers.Default) { VideoSource.load(this@StudioActivity, uri) { p -> runOnUiThread { setBusy("Lendo o vídeo… ${(p * 100).toInt()}%") } } }
+                val v = withContext(Dispatchers.Default) { VideoSource.load(this@StudioActivity, uri, maxSec = 20f) { p -> runOnUiThread { setBusy("Lendo o vídeo… ${(p * 100).toInt()}%") } } }
                 setBusy(null)
                 if (v == null) { Toast.makeText(this@StudioActivity, "Não consegui ler esse vídeo", Toast.LENGTH_LONG).show(); return@launch }
-                r.video = v; r.scene = null; tab = 0
+                r.video = v; r.scene = null; r.flat = null; edit = null; videoUri = uri
+                r.trimA = 0f; r.trimB = v.duration; r.speed = 1f; r.partyOn = false; tab = 0
             } else {
-                setBusy("IA separando você do fundo…")
-                val sc = withContext(Dispatchers.Default) {
-                    try {
-                        val bmp = decode(uri) ?: return@withContext null
-                        Scene3D(bmp, faceMesh.person(bmp, 0))
-                    } catch (e: Throwable) { android.util.Log.e("AuroraStudio", "foto", e); null }
+                setBusy("Abrindo a foto…")
+                val e = withContext(Dispatchers.Default) {
+                    try { PhotoEdit(this@StudioActivity, uri, faceMesh).also { it.warmFace() } } catch (t: Throwable) { android.util.Log.e("AuroraEditor", "foto", t); null }
                 }
                 setBusy(null)
-                if (sc == null) { Toast.makeText(this@StudioActivity, "Não consegui abrir essa foto", Toast.LENGTH_LONG).show(); return@launch }
-                r.scene = sc; r.video = null; tab = 0
+                if (e == null) { Toast.makeText(this@StudioActivity, "Não consegui abrir essa foto", Toast.LENGTH_LONG).show(); return@launch }
+                edit = e; r.video = null; r.scene = null; r.use3D = false; r.partyPhoto = false; videoUri = null; tab = 0
+                r.adjust = Adjust()
+                recompute(0)
             }
             buildTabs(); view.requestLayout(); view.invalidate()
         }
     }
 
-    private fun decode(uri: Uri): Bitmap? {
-        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) }
-        var sample = 1
-        while (max(o.outWidth, o.outHeight) / (sample * 2) >= 1600) sample *= 2
-        val b = contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 })
-        } ?: return null
-        val rot = try { contentResolver.openInputStream(uri)?.use { ExifInterface(it).rotationDegrees } ?: 0 } catch (_: Exception) { 0 }
-        val s = min(1f, 1600f / max(b.width, b.height))
-        if (rot == 0 && s >= 1f) return b
-        val m = Matrix().apply { postScale(s, s); postRotate(rot.toFloat()) }
-        return Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true).also { if (it !== b) b.recycle() }
-    }
-
     // ------------------------------------------------------------------ exportar
 
     private fun export() {
-        if (r.scene == null && r.video == null) { pick(); return }
+        if (edit == null && r.video == null) { pick(); return }
+        if (r.isVideo) { exportVideo(); return }
+        val anim = r.use3D || r.partyPhoto
+        android.app.AlertDialog.Builder(this).setTitle("Salvar como")
+            .setItems(arrayOf("📷 Foto (JPEG, resolução máxima)" + if (anim) " — sem animação" else "", "🎬 Vídeo animado (MP4)")) { _, w ->
+                if (w == 0) exportPhoto() else exportVideo()
+            }.show()
+    }
+
+    private fun share(uri: Uri, mime: String) {
+        val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(send, "Postar em…"))
+    }
+
+    /** Foto final em resolução cheia: beleza + ajustes + corte + figurinhas/texto + filtro. */
+    private fun exportPhoto() {
+        val e = edit ?: return
+        val sel = r.selected; r.selected = null
+        view.playing = false
+        setBusy("Salvando a foto em resolução máxima…")
+        scope.launch {
+            val uri = withContext(Dispatchers.Default) {
+                try {
+                    val full = e.renderFull()
+                    val out = Bitmap.createBitmap(full.width, full.height, Bitmap.Config.ARGB_8888)
+                    val keepFlat = r.flat; val k3 = r.use3D; val kp = r.partyPhoto
+                    r.flat = full; r.use3D = false; r.partyPhoto = false
+                    try { r.draw(Canvas(out), full.width.toFloat(), full.height.toFloat(), 0.6f) }
+                    finally { r.flat = keepFlat; r.use3D = k3; r.partyPhoto = kp }
+                    Looks.softwareGlow(out, Looks.scaled(r.look, r.lookStrength))
+                    full.recycle()
+                    val f = java.io.File(cacheDir, "edit_${System.nanoTime()}.jpg")
+                    f.outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 96, it) }
+                    out.recycle()
+                    Mp4Writer.saveToGallery(contentResolver, f, "image/jpeg", "AUR_EDIT_${System.currentTimeMillis()}.jpg")
+                } catch (t: Throwable) { android.util.Log.e("AuroraEditor", "salvar foto", t); null }
+            }
+            setBusy(null); r.selected = sel; view.playing = true; view.invalidate()
+            if (uri == null) { Toast.makeText(this@StudioActivity, "Falha ao salvar a foto", Toast.LENGTH_LONG).show(); return@launch }
+            Toast.makeText(this@StudioActivity, "Foto salva na galeria ✓", Toast.LENGTH_SHORT).show()
+            share(uri, "image/jpeg")
+        }
+    }
+
+    private fun exportVideo() {
         val a = r.aspect
         var w: Int; var h: Int
         if (a <= 1f) { w = 1080; h = (1080 / a).roundToInt(); if (h > 1920) { h = 1920; w = (1920 * a).roundToInt() } }
         else { h = 1080; w = (1080 * a).roundToInt(); if (w > 1920) { w = 1920; h = (1920 / a).roundToInt() } }
         val fps = 30
-        val frames = (r.exportSeconds() * fps).roundToInt()
+        val secs = r.exportSeconds()
+        val frames = (secs * fps).roundToInt()
         val sel = r.selected; r.selected = null
         view.playing = false
         stopMusic()
         val mUri = if (r.music != null && musicInVideo) musicUri else null
-        val secs = r.exportSeconds()
+        // som original do vídeo: só sem travadas e em 1x (senão ficaria fora de sincronia)
+        val keepOrig = r.isVideo && origAudio && !r.partyOn && r.speed == 1f && mUri == null
         setBusy("Criando o vídeo… 0%")
         scope.launch {
             val uri = withContext(Dispatchers.Default) {
                 try {
-                    val aac = mUri?.let { u -> Music.decode(this@StudioActivity, u, musicStart, secs + 0.5f)?.let { Music.encodeAac(it, secs) } }
+                    val aac = when {
+                        mUri != null -> Music.decode(this@StudioActivity, mUri, musicStart, secs + 0.5f)?.let { Music.encodeAac(it, secs) }
+                        keepOrig -> videoUri?.let { Music.decode(this@StudioActivity, it, r.trimA, secs + 0.3f)?.let { d -> Music.encodeAac(d, secs) } }
+                        else -> null
+                    }
                     Mp4Writer.export(contentResolver, cacheDir, w, h, fps, frames, { p -> runOnUiThread { setBusy("Criando o vídeo… ${(p * 100).toInt()}%") } }, aac) { c, _, t ->
                         c.drawColor(Color.BLACK)
                         c.scale((w / 16 * 16).toFloat() / w, (h / 16 * 16).toFloat() / h)
@@ -441,9 +654,8 @@ class StudioActivity : Activity() {
             }
             setBusy(null); r.selected = sel; view.playing = true; restartPreview(); view.invalidate()
             if (uri == null) { Toast.makeText(this@StudioActivity, "Falha ao criar o vídeo", Toast.LENGTH_LONG).show(); return@launch }
-            Toast.makeText(this@StudioActivity, "Salvo na galeria (DCIM/AuroraCam)", Toast.LENGTH_SHORT).show()
-            val send = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            startActivity(Intent.createChooser(send, "Postar em…"))
+            Toast.makeText(this@StudioActivity, "Vídeo salvo na galeria ✓", Toast.LENGTH_SHORT).show()
+            share(uri, "video/mp4")
         }
     }
 

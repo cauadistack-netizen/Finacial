@@ -145,6 +145,21 @@ object Looks {
         overlays(cv, look, w, h, t)
     }
 
+    /** Brilho difuso em software (para a foto salva): cópia bem reduzida, ampliada suave, somada em "screen". */
+    fun softwareGlow(bmp: android.graphics.Bitmap, look: Look) {
+        if (look.glow <= 0f) return
+        val sw = max(8, bmp.width / 24); val sh = max(8, bmp.height / 24)
+        val small = android.graphics.Bitmap.createScaledBitmap(bmp, sw, sh, true)
+        val mid = android.graphics.Bitmap.createScaledBitmap(small, sw * 3, sh * 3, true)
+        val cv = Canvas(bmp)
+        val p = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            blendMode = BlendMode.SCREEN; alpha = (255 * look.glow * 0.6f).toInt().coerceIn(0, 255)
+            colorFilter = android.graphics.PorterDuffColorFilter(look.glowTint, android.graphics.PorterDuff.Mode.MULTIPLY)
+        }
+        cv.drawBitmap(mid, null, android.graphics.RectF(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat()), p)
+        small.recycle(); mid.recycle()
+    }
+
     private fun overlays(cv: Canvas, look: Look, w: Float, h: Float, t: Float) {
         // vazamento de luz (canto, respira devagar)
         if (look.leak != 0) {

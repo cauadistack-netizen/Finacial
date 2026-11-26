@@ -1,0 +1,123 @@
+package com.aurora.cam.studio
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import kotlin.math.sin
+
+/**
+ * Figurinhas 3D (Microsoft Fluent Emoji, licença MIT — assets/stickers) com animação leve,
+ * e figurinhas de texto com fontes livres (Google Fonts, OFL — assets/fonts).
+ */
+object Stickers3D {
+    private lateinit var appCtx: Context
+    private val cache = HashMap<String, Bitmap>()
+
+    fun init(ctx: Context) { appCtx = ctx.applicationContext }
+
+    private val CATALOG: List<Triple<String, String, String>> = listOf(
+        // pacote, arquivo, nome
+        "Brilhos" to "sparkles:Brilhos,glowing_star:Glow,star:Estrela,dizzy:Estrelinha,shooting_star:Estrela cadente,comet:Cometa,crescent_moon:Lua,sun:Sol,cloud:Nuvem,rainbow:Arco-íris,bubbles:Bolhas,crystal_ball:Bola de cristal",
+        "Corações" to "pink_heart:Rosa,red_heart:Vermelho,sparkling_heart:Brilhante,heart_with_ribbon:Com laço,revolving_hearts:Girando,two_hearts:Dois,white_heart:Branco,purple_heart:Roxo,light_blue_heart:Azul,black_heart:Preto,heart_on_fire:Em chamas,heart_with_arrow:Cupido,love_letter:Carta",
+        "Flores" to "cherry_blossom:Cerejeira,rose:Rosa,tulip:Tulipa,hibiscus:Hibisco,sunflower:Girassol,blossom:Flor,lotus:Lótus,bouquet:Buquê,four_leaf_clover:Trevo,feather:Pena,butterfly:Borboleta,coral:Coral,spiral_shell:Concha",
+        "Glam" to "crown:Coroa,gem_stone:Diamante,ring:Anel,lipstick:Batom,kiss_mark:Beijo,ribbon:Laço,high-heeled_shoe:Salto,handbag:Bolsa,sunglasses:Óculos,camera_with_flash:Câmera,film_frames:Filme",
+        "Festa" to "mirror_ball:Globo,party_popper:Festa,confetti_ball:Confete,balloon:Balão,bottle_with_popping_cork:Champanhe,clinking_glasses:Brinde,cocktail_glass:Drink,tropical_drink:Tropical,musical_notes:Notas,microphone:Microfone,headphone:Fone,guitar:Guitarra",
+        "Fofos" to "teddy_bear:Ursinho,unicorn:Unicórnio,swan:Cisne,dove:Pomba,bubble_tea:Bubble tea,strawberry:Morango,cherries:Cerejas,peach:Pêssego,shortcake:Bolo,ice_cream:Sorvete,lollipop:Pirulito,candy:Bala,ghost:Fantasminha,alien:Alien,flying_saucer:Disco voador",
+        "Vibe" to "fire:Fogo,high_voltage:Raio,collision:Explosão,hundred_points:100,eyes:Olhos,video_game:Videogame,joystick:Joystick,game_die:Dado,smiling_face_with_hearts:Apaixonado,star-struck:Deslumbrado,face_blowing_a_kiss:Beijinho,smiling_face_with_sunglasses:Pose,partying_face:Festeiro",
+    ).flatMap { (pack, items) -> items.split(",").map { val (f, n) = it.split(":"); Triple(pack, f, n) } }
+
+    val PACKS: List<String> = CATALOG.map { it.first }.distinct()
+
+    private fun bmp(file: String): Bitmap? = cache[file] ?: try {
+        appCtx.assets.open("stickers/$file.png").use { BitmapFactory.decodeStream(it) }?.also { cache[file] = it }
+    } catch (_: Exception) { null }
+
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+
+    val ALL: List<Sticker> by lazy {
+        CATALOG.mapIndexed { i, (pack, file, name) ->
+            val sparkly = file in setOf("sparkles", "glowing_star", "star", "dizzy", "shooting_star", "gem_stone", "sparkling_heart", "mirror_ball", "crystal_ball")
+            Sticker("3d:$file", pack, name) { c, t ->
+                val b = bmp(file) ?: return@Sticker
+                // animação leve: flutua, respira e balança (brilhos piscam)
+                val ph = i * 0.7f
+                val bob = 0.025f * sin(t * 2.2f + ph)
+                val rot = 4f * sin(t * 1.6f + ph)
+                val sc = 1f + (if (sparkly) 0.07f * sin(t * 5f + ph) else 0.025f * sin(t * 2.5f + ph))
+                c.save(); c.translate(0f, bob); c.rotate(rot); c.scale(sc, sc)
+                c.drawBitmap(b, null, RectF(-0.5f, -0.5f, 0.5f, 0.5f), paint)
+                c.restore()
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ texto
+
+    val FONTS = listOf("Great Vibes" to "GreatVibes-Regular.ttf", "Pacifico" to "Pacifico-Regular.ttf", "Playfair" to "PlayfairDisplayItalic.ttf",
+        "Cinzel" to "Cinzel.ttf", "Dancing" to "DancingScript.ttf", "Neon" to "Monoton-Regular.ttf", "Simples" to "")
+    val STYLES = listOf("Limpo", "Contorno", "Neon", "Cromado", "Dourado")
+    val COLORS = listOf(Color.WHITE, Color.rgb(255, 182, 213), Color.rgb(255, 92, 170), Color.rgb(255, 214, 120), Color.rgb(170, 210, 255),
+        Color.rgb(200, 170, 255), Color.rgb(20, 20, 24))
+    private val faces = HashMap<String, Typeface>()
+
+    fun typeface(i: Int): Typeface {
+        val f = FONTS[i.coerceIn(0, FONTS.size - 1)].second
+        if (f.isEmpty()) return Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        return faces.getOrPut(f) { try { Typeface.createFromAsset(appCtx.assets, "fonts/$f") } catch (_: Exception) { Typeface.DEFAULT_BOLD } }
+    }
+
+    class TextSpec(var text: String, var font: Int, var style: Int, var color: Int)
+
+    /** Texto como figurinha: cabe na largura da caixa unitária; altura proporcional. */
+    fun text(spec: TextSpec): Sticker = Sticker("txt:${System.nanoTime()}", "Texto", spec.text) { c, t ->
+        val lines = spec.text.split("\n")
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = typeface(spec.font); textAlign = Paint.Align.CENTER; textSize = 100f }
+        val wMax = lines.maxOf { p.measureText(it) }.coerceAtLeast(1f)
+        val lh = p.fontSpacing
+        val s = 0.95f / wMax          // 100 px de fonte -> unidade
+        c.save(); c.scale(s, s)
+        val total = lh * lines.size
+        val y0 = -total / 2 - p.ascent() * 0.85f
+        for ((k, line) in lines.withIndex()) {
+            val y = y0 + k * lh
+            // contorno único por letra: fontes cursivas têm traços sobrepostos que viravam
+            // "linhas por dentro" no contorno/cromado
+            val raw = android.graphics.Path(); p.getTextPath(line, 0, line.length, 0f, y, raw)
+            raw.fillType = android.graphics.Path.FillType.WINDING
+            val path = android.graphics.Path().apply { op(raw, android.graphics.Path(), android.graphics.Path.Op.UNION) }
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+            when (spec.style) {
+                1 -> {
+                    c.drawPath(path, Paint(fill).apply { style = Paint.Style.STROKE; strokeWidth = 10f; strokeJoin = Paint.Join.ROUND
+                        color = if (Color.luminance(spec.color) > 0.5f) Color.rgb(30, 20, 40) else Color.WHITE })
+                    c.drawPath(path, Paint(fill).apply { color = spec.color })
+                }
+                2 -> {
+                    val a = 0.75f + 0.25f * sin(t * 6f)
+                    for ((w, al) in listOf(26f to 40, 16f to 70, 8f to 120)) c.drawPath(path, Paint(fill).apply {
+                        style = Paint.Style.STROKE; strokeWidth = w; strokeJoin = Paint.Join.ROUND; color = spec.color; alpha = (al * a).toInt() })
+                    c.drawPath(path, Paint(fill).apply { color = Color.WHITE })
+                }
+                3, 4 -> {
+                    val cols = if (spec.style == 3) intArrayOf(Color.WHITE, Color.rgb(170, 180, 205), Color.rgb(250, 250, 255), Color.rgb(95, 105, 135), Color.rgb(225, 230, 245))
+                        else intArrayOf(Color.rgb(255, 245, 200), Color.rgb(230, 180, 80), Color.rgb(255, 236, 160), Color.rgb(170, 120, 40), Color.rgb(250, 215, 130))
+                    val shift = (t * 30f) % 200f
+                    c.save(); c.translate(3f, 4f); c.drawPath(path, Paint(fill).apply { color = Color.argb(90, 0, 0, 0) }); c.restore()
+                    c.drawPath(path, Paint(fill).apply { shader = LinearGradient(0f, y - lh + shift - 100f, 0f, y + shift, cols, null, Shader.TileMode.MIRROR) })
+                }
+                else -> {
+                    c.save(); c.translate(2f, 3f); c.drawPath(path, Paint(fill).apply { color = Color.argb(70, 0, 0, 0) }); c.restore()
+                    c.drawPath(path, Paint(fill).apply { color = spec.color })
+                }
+            }
+        }
+        c.restore()
+    }
+}

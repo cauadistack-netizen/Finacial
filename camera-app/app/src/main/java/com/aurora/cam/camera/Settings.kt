@@ -86,11 +86,15 @@ class Settings(ctx: Context) {
         get() = sp.getBoolean("r169", false)
         set(v) = sp.edit().putBoolean("r169", v).apply()
     /** Brilho escolhido na tela (décimos de EV). Noite começa um pouco mais escura/natural. */
+    init {
+        // uma vez: brilho volta ao neutro (escurecer de propósito deixava rostos pretos contra a luz)
+        if (!sp.getBoolean("evReset2", false)) sp.edit().putInt("evPhoto", 0).putInt("evNight", -3).putBoolean("evReset2", true).apply()
+    }
     var photoEvTenths: Int
         get() = sp.getInt("evPhoto", 0)
         set(v) = sp.edit().putInt("evPhoto", v).apply()
     var nightEvTenths: Int
-        get() = sp.getInt("evNight", -7)
+        get() = sp.getInt("evNight", -3)
         set(v) = sp.edit().putInt("evNight", v).apply()
     /** Estabilizador forte: espera o momento mais firme, encurta exposição pelo giroscópio e descarta quadros tremidos. */
     var stabilizer: Boolean

@@ -98,6 +98,16 @@ Funciona na foto e no preview.
 verdade; com tremor forte usa 15 quadros, alvo de 1 px de borrão por quadro, referência escolhida entre 6 quadros e
 descarte mais rigoroso dos quadros tremidos.
 
+**Captura limpa + Editor**: a câmera tira a foto normal (fusão multi-quadro, estabilizada, sem beleza na hora —
+com pouca luz a IA do rosto errava e a make caía no lugar errado). A exposição mede pelo **rosto** (detecção do sensor) e a
+revelação faz **"luz no rosto"**: se o rosto está escuro contra a luz, clareia só ele, sem estourar céu/janela
+(`FaceFillTest`: rosto 17 → 33, céu igual). O ✨ abre o **Editor** com a última foto: Beleza/make com prévia na própria foto
+(looks, pele, catálogo 10×100), Ajustes (exposição, contraste, realces, sombras, brancos, pretos, temperatura, matiz,
+saturação, vibração, desbotado, nitidez, vinheta, grão), Filtros, Figurinhas 3D (90, Microsoft Fluent Emoji — MIT) e as
+animadas, Texto (Great Vibes, Pacifico, Playfair, Cinzel, Dancing Script, Monoton — Google Fonts/OFL; estilos limpo,
+contorno, neon, cromado, dourado), Corte (4:5, 1:1, 9:16, 3:4, 16:9, girar, espelhar), 3D e Festa. Salva **foto JPEG em
+resolução máxima** (tudo refeito em resolução cheia) ou **vídeo MP4**. Vídeo: ajustes de cor, trecho, velocidade, som original.
+
 **🎬 Aurora Studio** (botão 🎬 na câmera, toque longo na miniatura, ou "Compartilhar → Aurora Studio" na galeria):
 - **Foto 3D (parallax)**: a IA recorta você, o fundo atrás é reconstruído (extensão da textura a partir da borda) e uma
   câmera virtual se mexe; cada camada é deformada por malha conforme a pseudo-profundidade. Movimentos: Órbita, Zoom 3D,
