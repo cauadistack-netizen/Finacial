@@ -261,7 +261,7 @@ class CameraController(
         val beautyNow = settings.beauty
         if (newMode.burst && settings.beautyLive && (beautyNow.enabled || newMode == Mode.PORTRAIT)) {
             val lp = com.aurora.cam.live.LivePreview(ctx, texture, previewSize.width, previewSize.height, beautyNow)
-            if (newMode == Mode.PORTRAIT) lp.portrait = settings.portraitBlur / 100f
+            if (newMode == Mode.PORTRAIT) { lp.portrait = settings.portraitBlur / 100f; lp.portraitDepth = settings.portraitDepth / 100f }
             lp.onError = { msg -> onError?.invoke("Beleza ao vivo: $msg") }
             val input = try { withTimeoutOrNull(4000) { lp.start().await() } } catch (e: Exception) { Log.e(TAG, "live", e); null }
             if (input != null) { livePreview = lp; previewSurface = input } else lp.release()
@@ -612,7 +612,9 @@ class CameraController(
      */
     fun maxSharpExposureNs(shakeRadS: Float): Long {
         val w = max(shakeRadS.toDouble(), 0.008)
-        val t = 1.5 / (w * focalPx())
+        // tremor forte: alvo de 1 px de borrão (a fusão de mais quadros limpa o ruído do ISO alto)
+        val px = if (w > 0.12) 1.0 else 1.5
+        val t = px / (w * focalPx())
         return (t * 1e9).toLong().coerceIn(1_000_000L, 1_000_000_000L)
     }
 
@@ -676,6 +678,7 @@ class CameraController(
             val (e2, i2, red) = limit(exp, iso, min(50_000_000L, sharpCap))
             exp = e2; iso = i2
             if (red > 1.2) n = (n * min(red, 2.0)).roundToInt()
+            if (stabilize && shakeRadS > 0.12f) n = max(n, 15)
             val realGain = (aeExp.toDouble() * aeIso / (exp.toDouble() * iso)).toFloat().coerceIn(1f, 8f)
             return BurstPlan(min(n, min(15, maxFramesMem)), true, exp, iso, 0, realGain, false)
         }

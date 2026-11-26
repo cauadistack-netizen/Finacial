@@ -67,9 +67,33 @@ data class BeautyOptions(
     val shadow: Float = 0f,
     val shadowColor: String = "marrom",
     val custom: CustomMakeup? = null,
+    // ---- categorias do catálogo (cores = ids "cat:...")
+    val lipLiner: Float = 0f,
+    val lipLinerColor: String = "cat:lipliner:0",
+    val lipLinerStyle: Int = 0,
+    val liner: Float = 0f,
+    val linerColor: String = "cat:liner:0",
+    val linerStyle: Int = 1,
+    val mascara: Float = 0f,
+    val mascaraColor: String = "cat:mascara:0",
+    val mascaraLevel: Int = 5,
+    val brow: Float = 0f,
+    val browColor: String = "cat:brow:0",
+    val browStyle: Int = 0,
+    val contour: Float = 0f,
+    val contourColor: String = "cat:contour:0",
+    val contourStyle: Int = 0,
+    val art: Float = 0f,
+    val artItem: String = "cat:art:0",
+    val highlightSparkle: Float = 0f,
+    val shadowSparkle: Float = 0f,
 ) {
     companion object {
         const val FROM_PHOTO = "foto"
+
+        /** Cor por nome (tabelas antigas) ou id do catálogo ("cat:..."). */
+        fun colorOf(name: String, map: Map<String, LabColor>): LabColor =
+            map[name] ?: MakeupCatalog.lab(name) ?: map.values.first()
         const val SUNBURN = "sunburn"
         const val RUBOR = "rubor"
         /** Cores de blush relativas à própria pele (ΔL, Δa, Δb): "rubor" = vermelho natural de quem bebeu. */
@@ -655,10 +679,74 @@ object BeautyEngine {
             }
         }
 
+        // ---------------- contorno / bronzer (calculado a 1/4 e interpolado) ----------------
+        if (o.contour > 0f) {
+            val T = BeautyOptions.colorOf(o.contourColor, emptyMap<String, LabColor>() + ("x" to LabColor(40f, 12f, 20f)))
+            val lines = MakeupGeometry.contourLines(fx, fy, o.contourStyle)
+            val q = 4; val qw = (cw + q - 1) / q; val qh = (ch + q - 1) / q
+            val wq = FloatArray(qw * qh)
+            IntStream.range(0, qh).parallel().forEach { yy -> for (xx in 0 until qw) wq[yy * qw + xx] = MakeupGeometry.contourWeight(xx * q + q / 2f, yy * q + q / 2f, lines, fw, o.contourStyle) }
+            // escurece multiplicando (mantém textura e subtom); cor muda só um pouco
+            val ratio = (T.l / max(mL, 1f)).coerceIn(0.62f, 1f)
+            val lK = if (o.contourStyle == 2) 0.55f else 0.9f
+            val skinS = gaussOf(c, skin, fw * 0.025f)   // máscara suave: sem borda dura no meio da bochecha
+            for (i in 0 until n) {
+                val xx = i % cw; val yy = i / cw
+                val fxq = ((xx - q / 2f) / q).coerceIn(0f, qw - 1f); val fyq = ((yy - q / 2f) / q).coerceIn(0f, qh - 1f)
+                val ix = fxq.toInt(); val iy = fyq.toInt(); val ix1 = min(ix + 1, qw - 1); val iy1 = min(iy + 1, qh - 1)
+                val ax = fxq - ix; val ay = fyq - iy
+                val w = (wq[iy * qw + ix] * (1 - ax) + wq[iy * qw + ix1] * ax) * (1 - ay) + (wq[iy1 * qw + ix] * (1 - ax) + wq[iy1 * qw + ix1] * ax) * ay
+                // em cima de um ponto de luz (sol na bochecha) o contorno recua: escurecer brilho vira remendo fosco
+                val hiL = ((L[i] - mL - 6f) / 14f).coerceIn(0f, 1f)
+                val k = (w * min(skin[i] * 1.5f, skinS[i]) * o.contour * 1.1f * (1f - 0.65f * hiL)).coerceIn(0f, 0.7f)
+                if (k <= 0f) continue
+                val f = 1f - k * (1f - ratio) * lK
+                oL[i] *= f
+                // sombra de verdade também reduz a cor (senão a pele iluminada fica oliva)
+                val fc = f.pow(0.35f); oA[i] = oA[i] * fc + k * 1.5f; oB[i] *= fc
+                // tom: nunca dessatura (evitava a mancha cinza/esverdeada); só aquece/esfria levemente
+                val ta = T.a - muA; val tb = T.b - muB
+                oA[i] += k * max(ta, -2f) * 0.15f
+                oB[i] += k * max(tb, -2f) * 0.15f
+            }
+        }
+
+        // ---------------- sobrancelha ----------------
+        if (o.brow > 0f) {
+            val T = BeautyOptions.colorOf(o.browColor, emptyMap<String, LabColor>() + ("x" to LabColor(20f, 4f, 6f)))
+            val st = o.browStyle
+            val hull = c.polys(BROW_R, BROW_L)
+            val raw = if (st == 3) {   // laminada: fios penteados para cima
+                val up = c.mc.let { _ ->
+                    val sh = FloatArray(n); val off = (fw * 0.012f).toInt()
+                    for (i in 0 until n) { val yy = i / cw - off; if (yy >= 0) sh[yy * cw + i % cw] = max(sh[yy * cw + i % cw], hull[i]) }
+                    sh
+                }
+                FloatArray(n) { max(hull[it], up[it] * 0.7f) }
+            } else hull
+            val mask = gaussOf(c, raw, fw * when (st) { 2 -> 0.005f; 4 -> 0.013f; 1 -> 0.007f; else -> 0.009f })
+            val strength = when (st) { 0 -> 0.4f; 1 -> 0.6f; 2 -> 0.55f; 3 -> 0.55f; else -> 0.3f }
+            val idx = (0 until n).filter { hull[it] > 0.5f }
+            val browL = if (idx.isNotEmpty()) median(idx.map { L[it] }) else mL - 20f
+            for (i in 0 until n) {
+                val k = (mask[i] * o.brow * strength).coerceIn(0f, 0.95f)
+                if (k <= 0f) continue
+                // multiplica a luminância: os fios continuam visíveis (nada de bloco chapado)
+                val ratio = (T.l / max(browL, 1f)).coerceIn(0.55f, 1.4f)
+                oL[i] *= 1f + k * (ratio - 1f)
+                oA[i] += k * (T.a - oA[i]) * 0.45f
+                oB[i] += k * (T.b - oB[i]) * 0.45f
+            }
+            if (st == 2) {   // definida: luz logo abaixo do arco
+                val below = gaussOf(c, FloatArray(n) { i -> val yy = i / cw - (fw * 0.018f).toInt(); if (yy >= 0) hull[yy * cw + i % cw] else 0f }, fw * 0.008f)
+                for (i in 0 until n) { val k = (below[i] - mask[i]).coerceIn(0f, 1f) * o.brow * 0.25f * skin[i]; if (k > 0f) oL[i] += k * (100f - oL[i]) * 0.3f }
+            }
+        }
+
         // ---------------- sombra ----------------
         if (o.shadow > 0f) {
             val T = if (o.shadowColor == BeautyOptions.FROM_PHOTO && cust?.shadow != null) adapt(cust.shadow)
-            else BeautyOptions.SHADOW_COLORS[o.shadowColor] ?: BeautyOptions.SHADOW_COLORS.values.first()
+            else BeautyOptions.colorOf(o.shadowColor, BeautyOptions.SHADOW_COLORS)
             val lidA = c.polys(LID_R, LID_L)
             val lidH = c.polys(EYE_R, EYE_L, BROW_R, BROW_L)
             val lid = FloatArray(n) { (lidA[it] - lidH[it]).coerceIn(0f, 1f) }
@@ -679,7 +767,7 @@ object BeautyEngine {
         // ---------------- lip tint (cheio ou degradê) + brilho ----------------
         if (o.lip > 0f) {
             val T = if (o.lipColor == BeautyOptions.FROM_PHOTO && cust?.lip != null) adapt(cust.lip)
-            else BeautyOptions.LIP_COLORS[o.lipColor] ?: BeautyOptions.LIP_COLORS.values.first()
+            else BeautyOptions.colorOf(o.lipColor, BeautyOptions.LIP_COLORS)
             val outer = c.polys(LIPS_OUT, hull = false)
             val inner = c.polys(LIPS_IN, hull = false)
             val lips = FloatArray(n) { (outer[it] - inner[it]).coerceIn(0f, 1f) }
@@ -762,7 +850,7 @@ object BeautyEngine {
             val delta: LabColor? = BeautyOptions.BLUSH_DELTAS[o.blushColor]
                 ?: if (o.blushColor == BeautyOptions.FROM_PHOTO) cust?.blush else null
             val useCustom = delta != null
-            val T = BeautyOptions.BLUSH_COLORS[o.blushColor] ?: BeautyOptions.BLUSH_COLORS.values.first()
+            val T = BeautyOptions.colorOf(o.blushColor, BeautyOptions.BLUSH_COLORS)
             val litB = gaussOf(c, oL, fw * 0.02f)
             for (i in 0 until n) {
                 val lit = ((litB[i] - (mL - 2f * sL)) / (1.5f * sL)).coerceIn(0.25f, 1f)   // sombra: menos cor (evita hematoma)
@@ -781,7 +869,7 @@ object BeautyEngine {
 
         // ---------------- iluminador ----------------
         if (o.highlight > 0f) {
-            val T = BeautyOptions.HIGHLIGHT_COLORS[o.highlightColor] ?: BeautyOptions.HIGHLIGHT_COLORS.values.first()
+            val T = BeautyOptions.colorOf(o.highlightColor, BeautyOptions.HIGHLIGHT_COLORS)
             val lw = max(2f, (fw * 0.045f).toInt().toFloat())
             val hm0 = c.lines(lw, intArrayOf(116, 117, 118) to 1f, intArrayOf(345, 346, 347) to 1f,
                 intArrayOf(6, 197, 195) to 0.55f, intArrayOf(151, 9) to 0.35f)
@@ -806,12 +894,68 @@ object BeautyEngine {
             }
         }
 
+        // ---------------- traços e carimbos (delineador, rímel, contorno labial, artístico) ----------------
+        drawGeometry(o, MakeupGeometry.compute(fx, fy, o, tris), cw, ch, oL, oA, oB)
+
         for (i in 0 until n) {
             if (oL[i].isNaN() || oA[i].isNaN() || oB[i].isNaN()) { oL[i] = L[i]; oA[i] = A[i]; oB[i] = B[i] }
         }
         fromLab(oL, oA, oB, c.px)
         bmp.setPixels(c.px, 0, cw, c.x0, c.y0, cw, ch)
         c.mc.bmp.recycle()
+    }
+
+    // ------------------------------------------------------------------ traços e carimbos
+
+    private fun groupColor(o: BeautyOptions, g: Int): Pair<LabColor, Float> = when (g) {
+        MakeupGeometry.G_LINER -> BeautyOptions.colorOf(o.linerColor, mapOf("x" to LabColor(8f, 0f, 0f))) to o.liner
+        MakeupGeometry.G_MASCARA -> BeautyOptions.colorOf(o.mascaraColor, mapOf("x" to LabColor(6f, 0f, 0f))) to o.mascara
+        MakeupGeometry.G_LIPLINER -> BeautyOptions.colorOf(o.lipLinerColor, mapOf("x" to LabColor(30f, 30f, 12f))) to o.lipLiner * 0.85f
+        else -> (MakeupCatalog.byId(o.artItem)?.let { MakeupCatalog.artColor(it, 0) } ?: LabColor(50f, 0f, 0f)) to o.art
+    }
+
+    /** Pinta segmentos (por grupo, com caixa delimitadora) e carimbos no recorte, em Lab. */
+    fun drawGeometry(o: BeautyOptions, g: MakeupGeometry.Result, cw: Int, ch: Int, oL: FloatArray, oA: FloatArray, oB: FloatArray) {
+        for (grp in 0..3) {
+            val segs = g.segs.filter { it.group == grp }
+            if (segs.isEmpty()) continue
+            val (T, amt) = groupColor(o, grp)
+            if (amt <= 0f) continue
+            var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
+            for (sg in segs) {
+                val pad = max(sg.w0, sg.w1) + sg.soft + 2f
+                x0 = min(x0, min(sg.x0, sg.x1) - pad); x1 = max(x1, max(sg.x0, sg.x1) + pad)
+                y0 = min(y0, min(sg.y0, sg.y1) - pad); y1 = max(y1, max(sg.y0, sg.y1) + pad)
+            }
+            val ya = max(0, y0.toInt()); val yb = min(ch - 1, y1.toInt()); val xa = max(0, x0.toInt()); val xb = min(cw - 1, x1.toInt())
+            if (ya > yb || xa > xb) continue
+            IntStream.rangeClosed(ya, yb).parallel().forEach { yy ->
+                for (xx in xa..xb) {
+                    var cov = 0f
+                    for (sg in segs) cov = max(cov, MakeupGeometry.segCoverage(xx + 0.5f, yy + 0.5f, sg))
+                    if (cov <= 0f) continue
+                    val k = (cov * amt).coerceIn(0f, 0.97f)
+                    val i = yy * cw + xx
+                    oL[i] += k * (T.l - oL[i]); oA[i] += k * (T.a - oA[i]); oB[i] += k * (T.b - oB[i])
+                }
+            }
+        }
+        if (o.art <= 0f && o.highlightSparkle <= 0f && o.shadowSparkle <= 0f) return
+        for (st in g.stamps) {
+            val amt = if (st.type == MakeupGeometry.S_SPARKLE && o.art <= 0f) 1f else o.art
+            val r2 = st.r * 2.2f
+            val ya = max(0, (st.y - r2).toInt()); val yb = min(ch - 1, (st.y + r2).toInt())
+            val xa = max(0, (st.x - r2).toInt()); val xb = min(cw - 1, (st.x + r2).toInt())
+            for (yy in ya..yb) for (xx in xa..xb) {
+                val v = MakeupGeometry.stampAt(xx + 0.5f, yy + 0.5f, st)
+                if (v[0] <= 0f && v[1] == 0f) continue
+                val i = yy * cw + xx
+                val kc = (v[0] * amt * if (st.type == MakeupGeometry.S_DOT && st.color.l > 30f) 0.7f else 0.95f).coerceIn(0f, 1f)
+                oL[i] += kc * (st.color.l - oL[i]); oA[i] += kc * (st.color.a - oA[i]); oB[i] += kc * (st.color.b - oB[i])
+                val kb = v[1] * amt
+                if (kb > 0f) oL[i] += kb * (100f - oL[i]) * 0.85f else if (kb < 0f) oL[i] += kb * oL[i]
+            }
+        }
     }
 
     // ------------------------------------------------------------------ estimativa de luz

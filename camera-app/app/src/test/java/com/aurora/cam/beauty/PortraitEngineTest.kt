@@ -25,11 +25,13 @@ class PortraitEngineTest {
             val bb = ByteBuffer.wrap(File(dir, "$base.person.bin").readBytes()).order(ByteOrder.LITTLE_ENDIAN)
             val mw = bb.int; val mh = bb.int
             val m = FloatArray(mw * mh) { bb.float }
-            val bmp = BitmapFactory.decodeFile(f.absolutePath).copy(Bitmap.Config.ARGB_8888, true)
-            val t0 = System.currentTimeMillis()
-            PortraitEngine.apply(bmp, { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] }, 0.6f)
-            println("$base retrato: ${System.currentTimeMillis() - t0} ms")
-            File(dir, "$base.kt_portrait.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            for (depth in listOf(0f, 1f)) {
+                val bmp = BitmapFactory.decodeFile(f.absolutePath).copy(Bitmap.Config.ARGB_8888, true)
+                val t0 = System.currentTimeMillis()
+                PortraitEngine.apply(bmp, { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] }, 0.8f, depth)
+                println("$base retrato prof=$depth: ${System.currentTimeMillis() - t0} ms")
+                File(dir, "$base.kt_portrait_d${depth.toInt()}.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
         }
     }
 }

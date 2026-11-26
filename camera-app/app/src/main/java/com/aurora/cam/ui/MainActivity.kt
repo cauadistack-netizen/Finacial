@@ -135,6 +135,8 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var sensorManager: SensorManager
     private var gyroEnergy = 1f
     private var gyroFast = 1f
+    /** Pico recente (~1 s) do tremor: o disparo espera o instante calmo, mas a mão volta a tremer durante o burst. */
+    private var gyroPeak = 1f
     private var lastInfoUpdate = 0L
 
     // ------------------------------------------------------------------ ciclo de vida
@@ -401,7 +403,7 @@ class MainActivity : Activity(), SensorEventListener {
      * descontando o OIS); senão usa o giroscópio.
      */
     private suspend fun measureShake(c: CameraController): Float {
-        val gyro = sqrt(gyroEnergy)
+        val gyro = max(sqrt(gyroEnergy), sqrt(gyroPeak) * 0.6f)
         if (!c.liveActive) return gyro
         val px = withContext(Dispatchers.Default) { LiveStabilizer.shakePxPerSec(liveRing.recent(8)) } ?: return gyro
         val rad = c.liveShakeToRad(px)
@@ -440,9 +442,10 @@ class MainActivity : Activity(), SensorEventListener {
         val fp = finishParams(plan.exposureGain, plan.frames, nightish, plan.flash, currentEvTenths() / 10f)
         val job = BurstJob(
             plan.frames, fp, settings.ghostRobustness / 100f, settings.jpegQuality, metaD, settings.saveOriginal,
-            minSharpness = if (settings.stabilizer && !stable) 0.62f else 0f,
+            minSharpness = if (!settings.stabilizer || stable) 0f else if (shake > 0.12f) 0.72f else 0.62f,
             beauty = settings.beauty.takeIf { it.enabled },
             portrait = if (mode == Mode.PORTRAIT) settings.portraitBlur / 100f else null,
+            portraitDepth = settings.portraitDepth / 100f,
         )
 
         capturing = true
@@ -678,6 +681,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val m = e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]
                 gyroEnergy = gyroEnergy * 0.95f + m * 0.05f
                 gyroFast = gyroFast * 0.6f + m * 0.4f
+                gyroPeak = max(m, gyroPeak * 0.985f)
             }
             Sensor.TYPE_ACCELEROMETER -> {
                 // nível: ângulo de rolagem em relação à orientação atual
@@ -937,6 +941,9 @@ class MainActivity : Activity(), SensorEventListener {
     // ------------------------------------------------------------------ desfoque (RETRATO)
 
     private var blurRow: LinearLayout? = null
+    private var depthRow: LinearLayout? = null
+    /** Categoria aberta no catálogo de maquiagem. */
+    private var beautyCat = 0
 
     private fun setupBlurRow() {
         val visible = mode == Mode.PORTRAIT
@@ -967,7 +974,35 @@ class MainActivity : Activity(), SensorEventListener {
                 marginStart = dp(24); marginEnd = dp(24); bottomMargin = dp(4)
             })
             blurRow = row
+            // Profundidade: 0 = fundo todo igual; 100 = desfoque cresce com a distância da pessoa
+            val drow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = getDrawable(R.drawable.panel); setPadding(dp(12), 0, dp(12), 0)
+            }
+            val dIcon = TextView(this).apply { text = "⛰"; textSize = 16f; setTextColor(Color.rgb(255, 213, 79)) }
+            val dVal = TextView(this).apply { textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.END }
+            fun dText(p: Int) = "Prof. $p%"
+            dVal.text = dText(settings.portraitDepth)
+            val dsb = SeekBar(this).apply {
+                max = 100; progress = settings.portraitDepth
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar, p: Int, f: Boolean) {
+                        dVal.text = dText(p)
+                        if (f) { settings.portraitDepth = p; controller?.livePreview?.portraitDepth = p / 100f }
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar) {}
+                    override fun onStopTrackingTouch(s: SeekBar) {}
+                })
+            }
+            drow.addView(dIcon)
+            drow.addView(dsb, LinearLayout.LayoutParams(0, dp(40), 1f))
+            drow.addView(dVal, LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT))
+            parent.addView(drow, parent.indexOfChild(row) + 1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply {
+                marginStart = dp(24); marginEnd = dp(24); bottomMargin = dp(4)
+            })
+            depthRow = drow
         }
+        depthRow?.visibility = if (visible) View.VISIBLE else View.GONE
         blurRow?.visibility = if (visible) View.VISIBLE else View.GONE
         if (visible && !settings.beautyLive) status("Ative \"Ver ao vivo\" no ✨ para ver o desfoque no preview", 2500)
     }
@@ -1393,6 +1428,62 @@ class MainActivity : Activity(), SensorEventListener {
             background = getDrawable(R.drawable.chip); isSelected = true
             setOnClickListener { pickMakeupPhoto() }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { topMargin = dp(8) })
+        // ---- looks artísticos
+        title("Looks artísticos")
+        val MC = com.aurora.cam.beauty.MakeupCatalog
+        val curArt = MC.ART_LOOKS.entries.firstOrNull { it.value.copy(custom = null) == b.copy(custom = null) }?.key
+        chipRow(MC.ART_LOOKS.keys.map { it to null }, curArt) { name ->
+            save(MC.ART_LOOKS[name]!!.copy(enabled = true, custom = b.custom)); showBeauty()
+        }
+
+        // ---- catálogo: 10 categorias x 100 opções
+        title("Catálogo · 10 categorias × 100")
+        val cats = com.aurora.cam.beauty.MakeupCatalog.Cat.values()
+        val catSv = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val catRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        cats.forEachIndexed { i, c ->
+            val on = MC.amount(b, c) > 0f
+            catRow.addView(chip(c.label + if (on && b.enabled) " •" else "", i == beautyCat) { beautyCat = i; showBeauty() },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginEnd = dp(6) })
+        }
+        catSv.addView(catRow)
+        beautyContent.addView(catSv)
+        val cat = cats[beautyCat]
+        val items = MC.items[cat].orEmpty()
+        val selId = if (b.enabled && MC.amount(b, cat) > 0f) MC.selectedId(b, cat) else null
+        val selItem = MC.byId(selId)
+        val gridSv = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = true }
+        val grid = android.widget.GridLayout(this).apply { rowCount = 4; orientation = android.widget.GridLayout.VERTICAL }
+        fun cell(label: String, color: Int?, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {
+            text = label; textSize = 9f; maxLines = 2; gravity = Gravity.CENTER_HORIZONTAL
+            setTextColor(if (selected) Color.rgb(255, 213, 79) else Color.rgb(220, 220, 220))
+            val dot = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(color ?: Color.TRANSPARENT); setSize(dp(30), dp(30))
+                setStroke(dp(if (selected) 3 else 1), if (selected) Color.rgb(255, 213, 79) else Color.argb(90, 255, 255, 255))
+            }
+            setCompoundDrawablesRelativeWithIntrinsicBounds(null, dot, null, null)
+            compoundDrawablePadding = dp(2)
+            setOnClickListener { onClick() }
+        }
+        grid.addView(cell("Nenhum", null, selItem == null) {
+            save(MC.setAmount(cur(), cat, 0f)); showBeauty()
+        }, android.widget.GridLayout.LayoutParams().apply { width = dp(66); height = dp(62) })
+        for (it in items) {
+            val isSel = selItem != null && (it.id == selItem.id ||
+                (cat == com.aurora.cam.beauty.MakeupCatalog.Cat.MASCARA && it.color == selItem.color && it.style == cur().mascaraLevel))
+            grid.addView(cell(it.name, it.rgb or (0xFF shl 24), isSel) {
+                val base = if (cur().enabled) cur() else BO.PRESETS["Pele"]!!.copy(custom = cur().custom)
+                save(MC.apply(base, it).copy(enabled = true))
+                status(it.name, 1200)
+                showBeauty()
+            }, android.widget.GridLayout.LayoutParams().apply { width = dp(66); height = dp(62) })
+        }
+        gridSv.addView(grid)
+        beautyContent.addView(gridSv)
+        if (b.enabled && MC.amount(b, cat) > 0f) bar("Intensidade · ${cat.label}", MC.amount(b, cat)) { save(MC.setAmount(cur(), cat, it)) }
+        hint("${items.size} opções em ${cat.label} (arraste para o lado). Combine à vontade: cada categoria guarda a sua escolha.")
+
         if (!b.enabled) {
             hint("Escolha um look ou copie a make de uma foto (print, foto de maquiadora, etc.). Cores calibradas para o seu tom. Barba e bigode são preservados.")
             return

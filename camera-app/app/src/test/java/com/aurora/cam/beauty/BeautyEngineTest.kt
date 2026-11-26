@@ -55,7 +55,20 @@ class BeautyEngineTest {
                 }
                 fn
             }
-            for ((name, opt) in BeautyOptions.PRESETS) {
+            // looks artísticos + uma amostra do catálogo (delineador, rímel, sobrancelha, contorno, contorno labial)
+            val extra = MakeupCatalog.ART_LOOKS.mapKeys { "art_" + it.key } + mapOf(
+                "cat_mix" to listOf(MakeupCatalog.item(MakeupCatalog.Cat.LINER, 0, 1), MakeupCatalog.item(MakeupCatalog.Cat.MASCARA, 0, 7),
+                    MakeupCatalog.item(MakeupCatalog.Cat.BROW, 1, 1), MakeupCatalog.item(MakeupCatalog.Cat.CONTOUR, 2, 1),
+                    MakeupCatalog.item(MakeupCatalog.Cat.LIPLINER, 3, 1), MakeupCatalog.item(MakeupCatalog.Cat.LIP, 5, 1))
+                    .fold(BeautyOptions.PRESETS["Natural"]!!) { acc, i -> MakeupCatalog.apply(acc, i) })
+            if (System.getProperty("aurora.art") == "1") for ((name, opt) in extra) {
+                val b = bmp.copy(Bitmap.Config.ARGB_8888, true)
+                val t0 = System.currentTimeMillis()
+                BeautyEngine.apply(b, BeautyEngine.Face(x, y, facing, up, vn), tris, opt, sampler)
+                println("$base $name: ${System.currentTimeMillis() - t0} ms")
+                File(dir, "$base.kt_$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            if (System.getProperty("aurora.art") != "1") for ((name, opt) in BeautyOptions.PRESETS) {
                 val b = bmp.copy(Bitmap.Config.ARGB_8888, true)
                 val t0 = System.currentTimeMillis()
                 BeautyEngine.apply(b, BeautyEngine.Face(x, y, facing, up, vn), tris, opt, sampler)

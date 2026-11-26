@@ -89,6 +89,8 @@ class LivePreview(
     @Volatile private var cropT: FloatArray? = null
     /** Modo Retrato: força do desfoque do fundo (0 = desligado). */
     @Volatile var portrait = 0f
+    /** Profundidade do Retrato 0..1: o fundo perto da pessoa desfoca menos. */
+    @Volatile var portraitDepth = 0.5f
     private val pfW = 192
     private val pfH = (192f * workH / workW).roundToInt()
     private var texPF = 0; private var fboPF = 0
@@ -465,6 +467,7 @@ class LivePreview(
         bindTex(p, "uPerson", texPerson, 7)
         val pr = if (portrait > 0f && personOn) portrait else 0f
         GLES30.glUniform1f(u(p, "uPortrait"), pr)
+        GLES30.glUniform1f(u(p, "uDepth"), portraitDepth)
         GLES30.glUniform1f(u(p, "uBlurLod"), max(1f, log2(max(2f, workW * 0.5f * 0.03f * (0.4f + pr)))))
         val halfFw = max(fw / 2f, 4f)
         GLES30.glUniform1f(u(p, "uLodMean"), max(0f, log2(halfFw * 0.024f)))
@@ -486,18 +489,18 @@ class LivePreview(
         GLES30.glUniform4f(u(p, "uSkinOpt"), o.smooth, o.spots, o.texture, o.even)
         GLES30.glUniform4f(u(p, "uSkinOpt2"), o.underEye, o.shine, o.glow, 0f)
         val lipT = if (o.lipColor == BeautyOptions.FROM_PHOTO && o.custom?.lip != null) o.custom.lip
-            else BeautyOptions.LIP_COLORS[o.lipColor] ?: BeautyOptions.LIP_COLORS.values.first()
+            else BeautyOptions.colorOf(o.lipColor, BeautyOptions.LIP_COLORS)
         GLES30.glUniform3f(u(p, "uLipT"), lipT.l, lipT.a, lipT.b)
         GLES30.glUniform2f(u(p, "uLipOpt"), o.lip, o.gloss)
         val delta = BeautyOptions.BLUSH_DELTAS[o.blushColor] ?: if (o.blushColor == BeautyOptions.FROM_PHOTO) o.custom?.blush else null
-        val bt = BeautyOptions.BLUSH_COLORS[o.blushColor] ?: BeautyOptions.BLUSH_COLORS.values.first()
+        val bt = BeautyOptions.colorOf(o.blushColor, BeautyOptions.BLUSH_COLORS)
         GLES30.glUniform3f(u(p, "uBlushT"), bt.l, bt.a, bt.b)
         GLES30.glUniform3f(u(p, "uBlushD"), delta?.l ?: 0f, delta?.a ?: 0f, delta?.b ?: 0f)
         GLES30.glUniform3f(u(p, "uBlushOpt"), o.blush, if (delta != null) 1f else 0f, if (o.blushStyle == BeautyOptions.CLASSIC) 1f else 0f)
-        val ht = BeautyOptions.HIGHLIGHT_COLORS[o.highlightColor] ?: BeautyOptions.HIGHLIGHT_COLORS.values.first()
+        val ht = BeautyOptions.colorOf(o.highlightColor, BeautyOptions.HIGHLIGHT_COLORS)
         GLES30.glUniform4f(u(p, "uHl"), ht.l, ht.a, ht.b, o.highlight)
         val sh = if (o.shadowColor == BeautyOptions.FROM_PHOTO && o.custom?.shadow != null) o.custom.shadow
-            else BeautyOptions.SHADOW_COLORS[o.shadowColor] ?: BeautyOptions.SHADOW_COLORS.values.first()
+            else BeautyOptions.colorOf(o.shadowColor, BeautyOptions.SHADOW_COLORS)
         GLES30.glUniform4f(u(p, "uShadow"), sh.l, sh.a, sh.b, o.shadow)
         GLES30.glUniform1f(u(p, "uLidL"), uni.lidL)
         drawQuad()
@@ -733,15 +736,25 @@ uniform float uLidL;
 uniform sampler2D uPerson;
 uniform float uPortrait;
 uniform float uBlurLod;
+uniform float uDepth;
 in vec2 vUv;
 out vec4 o;
 
 // Retrato: fundo desfocado (mipmaps da imagem em meia resolução), pessoa nítida
 vec3 portraitMix(vec3 col) {
     if (uPortrait <= 0.0) return col;
-    float pm = texture(uPerson, vec2(vUv.x, 1.0 - vUv.y)).r;
-    vec3 bg = textureLod(uHalf, vUv, uBlurLod).rgb * 0.5
-            + textureLod(uHalf, vUv, uBlurLod + 0.7).rgb * 0.5;
+    vec2 pu = vec2(vUv.x, 1.0 - vUv.y);
+    float pm = texture(uPerson, pu).r;
+    // pseudo-profundidade: quanto de pessoa há por perto (anel de 8 amostras)
+    float near = 0.0;
+    for (int k = 0; k < 8; k++) {
+        float a = float(k) * 0.785398;
+        near += texture(uPerson, pu + vec2(cos(a), sin(a)) * 0.11).r;
+    }
+    near = clamp(near / 8.0 * 2.2, 0.0, 1.0);
+    float lod = max(0.5, uBlurLod - uDepth * 2.2 * near);
+    vec3 bg = textureLod(uHalf, vUv, lod).rgb * 0.5
+            + textureLod(uHalf, vUv, lod + 0.7).rgb * 0.5;
     return mix(bg, col, pm);
 }
 

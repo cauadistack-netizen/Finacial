@@ -73,8 +73,10 @@ object PortraitEngine {
     /**
      * [person]: amostrador da IA (x, y normalizados -> 0..1 de "é pessoa").
      * [strength]: 0..1, quanto o fundo desfoca.
+     * [depth]: 0..1, profundidade: 0 = fundo todo igualmente desfocado; 1 = o fundo perto da pessoa
+     * fica quase nítido e o desfoque cresce com a distância (pseudo-profundidade a partir da máscara).
      */
-    fun apply(bmp: Bitmap, person: (Float, Float) -> Float, strength: Float) {
+    fun apply(bmp: Bitmap, person: (Float, Float) -> Float, strength: Float, depth: Float = 0f) {
         val w = bmp.width; val h = bmp.height
         // ---- máscara refinada a 1/4
         val w4 = max(8, w / 4); val h4 = max(8, h / 4)
@@ -99,6 +101,20 @@ object PortraitEngine {
         }
         val den = disc(bgw, w4, h4, rad)
         val blur = Array(3) { k -> disc(ch[k], w4, h4, rad).also { a -> for (i in 0 until n4) a[i] = min(a[i] / max(den[i], 1e-4f), 1.5f) } }
+        if (depth > 0.01f) {
+            // pseudo-profundidade: quanto mais longe da pessoa, mais "fundo" (z -> 1)
+            val near = mg.copyOf().also { Finisher.boxBlur(it, w4, h4, max(4, max(w4, h4) / 6)) }
+            val z = FloatArray(n4) { ((1f - near[it] * 2.2f).coerceIn(0f, 1f)).let { v -> v * v * (3 - 2 * v) } }
+            val rs = max(1, rad / 4)
+            val den2 = disc(bgw, w4, h4, rs)
+            for (k in 0..2) {
+                val sm = disc(ch[k], w4, h4, rs)
+                for (i in 0 until n4) {
+                    val t = 1f - depth + depth * z[i]
+                    blur[k][i] = blur[k][i] * t + min(sm[i] / max(den2[i], 1e-4f), 1.5f) * (1f - t)
+                }
+            }
+        }
 
         // ---- composição em resolução cheia, em faixas (amostra as versões 1/4 com interpolação: pouca memória)
         val strip = 256

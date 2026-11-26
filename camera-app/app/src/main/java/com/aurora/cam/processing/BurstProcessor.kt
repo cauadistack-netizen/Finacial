@@ -35,6 +35,8 @@ data class BurstJob(
     val beauty: com.aurora.cam.beauty.BeautyOptions? = null,
     /** Modo Retrato: força do desfoque do fundo (null = desligado). */
     val portrait: Float? = null,
+    /** Profundidade do Retrato 0..1. */
+    val portraitDepth: Float = 0.5f,
 )
 
 /**
@@ -55,7 +57,8 @@ class BurstProcessor(
     ): Uri? {
         val t0 = System.currentTimeMillis()
         val first = ArrayList<YuvFrame>()
-        val nFirst = minOf(4, job.frameCount)
+        // com o estabilizador pedindo rigor, a referência é escolhida entre mais quadros
+        val nFirst = minOf(if (job.minSharpness >= 0.7f) 6 else 4, job.frameCount)
         for (i in 0 until nFirst) first += frames.receiveCatching().getOrNull() ?: break
         // referência = o quadro mais nítido (menos tremido) entre os primeiros
         val scored = first.map { it to it.sharpness() }
@@ -102,7 +105,7 @@ class BurstProcessor(
                 }
                 if (portrait != null) {
                     progress("Retrato…")
-                    faceMesh!!.person(bmp, rotDeg)?.let { com.aurora.cam.beauty.PortraitEngine.apply(bmp, it, portrait) }
+                    faceMesh!!.person(bmp, rotDeg)?.let { com.aurora.cam.beauty.PortraitEngine.apply(bmp, it, portrait, job.portraitDepth) }
                 }
             }
             tmpJpg.outputStream().buffered().use { Finisher.finish(merged, job.finish, it, job.jpegQuality, post) }

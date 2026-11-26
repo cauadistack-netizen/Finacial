@@ -73,6 +73,28 @@ O modelo `face_landmarker.task` é do Google MediaPipe (Apache 2.0).
 - Conferido com um emulador numpy dos shaders nas fotos de calibração (preview ≈ foto final); shaders validados com glslang.
 - A foto salva continua com o processamento completo.
 
+**Catálogo de maquiagem: 10 categorias × 100 opções** (✨ → Catálogo): Batom (25 cores × fosco/cremoso/gloss/degradê coreano),
+Contorno labial, Blush (clássico/coreano/rubor/sunburn), Iluminador (suave/molhado/cintilante/intenso), Sombra, Delineador
+(fino/gatinho/gráfico/esfumado/inferior), Rímel (10 cores × 10 volumes), Sobrancelha (natural/preenchida/definida/laminada/suave),
+Contorno/bronzer (suave/esculpido/bronzeado de sol/nariz) e **Artístico** (sardas, glitter, strass, estrelas, corações,
+lágrimas de glitter, delineado gráfico, pintura, glitter nas maçãs, bolinhas × 10 cores, incluindo arco-íris). Cada categoria
+guarda a sua escolha e a sua intensidade; dá para combinar livremente.
+- 10 **looks artísticos** prontos: Festival, Euphoria, Neon, Sardas, Estrelinha, Boneca, Gótica, Disco, Sereia, Carnaval.
+- Traços (delineador, rímel, contorno labial) e carimbos (glitter, estrelas, corações) são geometria presa à malha do rosto
+  (`MakeupGeometry`), com bordas suaves; posições do glitter são estáveis (sementes fixas por região).
+- Contorno escurece multiplicando (mantém textura e subtom) e recua sobre pontos de luz; sobrancelha preserva os fios.
+- Por enquanto as categorias novas (delineador, rímel, sobrancelha, contorno, artístico) aparecem na **foto salva**; o preview ao vivo mostra pele, batom, blush, iluminador e sombra.
+
+**Retrato com profundidade** (⛰ abaixo do ◐): 0% = fundo todo igualmente desfocado; 100% = o que está perto da pessoa
+fica quase nítido e o desfoque cresce com a distância (pseudo-profundidade a partir da máscara da IA), como numa lente de verdade.
+Funciona na foto e no preview.
+
+**Estabilizador para tremor forte**: o campo de alinhamento é interpolado entre os blocos com amostragem sub-pixel
+(compensa também a rotação da mão: sem "costuras" retangulares; teste `ShakeMergeTest` com quadros girados ±0,7°:
+36,75 → 38,30 dB). O tremor é medido pelo pico recente (não só pela média), então a exposição por quadro encurta de
+verdade; com tremor forte usa 15 quadros, alvo de 1 px de borrão por quadro, referência escolhida entre 6 quadros e
+descarte mais rigoroso dos quadros tremidos.
+
 Extras: zoom por pinça e botões (0.6x/1x/2x…), troca para lentes com ID próprio (ultra-wide/macro quando expostas), toque para focar/medir (toque longo cancela),
 timer 3/10 s, grade 3x3 / 4x4, nível eletrônico, flash/lanterna, 4:3 ou 16:9, volume = disparador,
 opção de salvar a foto original junto para comparar, e uma tela com tudo que cada câmera do aparelho expõe.
@@ -84,6 +106,8 @@ Fotos vão para `DCIM/AuroraCam`.
 2. `Aligner` — pirâmide: global 1/16 → global 1/4 → global exato → tiles 64×64 na escala 1/4 + refinamento em resolução cheia.
 3. `Merger` — fusão por blocos 2×2 com peso pela diferença normalizada pelo ruído medido na própria cena (anti-fantasma). Acumula com mais de 8 bits de precisão.
 4. `Finisher` — tone mapping local em luz linear com "ombro" suave nas altas luzes, saturação, redução de ruído de cor, nitidez com limiar.
+
+3b. Campo de deslocamento contínuo (bilinear entre os centros dos blocos, sub-pixel): sem costuras quando a mão gira.
 
 Teste automatizado (`PipelineTest`): burst sintético com tremor + ruído + objeto móvel → **+8,9 dB de PSNR com 8 quadros** (teórico ≈ 9 dB), sem fantasma.
 

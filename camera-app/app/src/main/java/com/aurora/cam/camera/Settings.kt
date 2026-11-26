@@ -127,6 +127,12 @@ class Settings(ctx: Context) {
             "lip" to v.lip, "lipGradient" to v.lipGradient, "gloss" to v.gloss, "blush" to v.blush, "blushLift" to v.blushLift,
             "highlight" to v.highlight, "shadow" to v.shadow)) j.put(k, x.toDouble())
         j.put("lipColor", v.lipColor); j.put("blushColor", v.blushColor); j.put("blushStyle", v.blushStyle)
+        for ((k, x) in listOf("lipLiner" to v.lipLiner, "liner" to v.liner, "mascara" to v.mascara, "brow" to v.brow,
+            "contour" to v.contour, "art" to v.art, "hlSparkle" to v.highlightSparkle, "shSparkle" to v.shadowSparkle)) j.put(k, x.toDouble())
+        j.put("lipLinerColor", v.lipLinerColor); j.put("linerColor", v.linerColor); j.put("mascaraColor", v.mascaraColor)
+        j.put("browColor", v.browColor); j.put("contourColor", v.contourColor); j.put("artItem", v.artItem)
+        j.put("lipLinerStyle", v.lipLinerStyle); j.put("linerStyle", v.linerStyle); j.put("mascaraLevel", v.mascaraLevel)
+        j.put("browStyle", v.browStyle); j.put("contourStyle", v.contourStyle)
         j.put("highlightColor", v.highlightColor); j.put("shadowColor", v.shadowColor)
         v.custom?.let { c ->
             j.put("custom", org.json.JSONObject().apply {
@@ -158,6 +164,13 @@ class Settings(ctx: Context) {
             blushLift = f("blushLift", d.blushLift), blushStyle = j.optString("blushStyle", d.blushStyle), highlight = f("highlight", d.highlight),
             highlightColor = j.optString("highlightColor", d.highlightColor), shadow = f("shadow", d.shadow),
             shadowColor = j.optString("shadowColor", d.shadowColor), custom = custom,
+            lipLiner = f("lipLiner", d.lipLiner), lipLinerColor = j.optString("lipLinerColor", d.lipLinerColor), lipLinerStyle = j.optInt("lipLinerStyle", d.lipLinerStyle),
+            liner = f("liner", d.liner), linerColor = j.optString("linerColor", d.linerColor), linerStyle = j.optInt("linerStyle", d.linerStyle),
+            mascara = f("mascara", d.mascara), mascaraColor = j.optString("mascaraColor", d.mascaraColor), mascaraLevel = j.optInt("mascaraLevel", d.mascaraLevel),
+            brow = f("brow", d.brow), browColor = j.optString("browColor", d.browColor), browStyle = j.optInt("browStyle", d.browStyle),
+            contour = f("contour", d.contour), contourColor = j.optString("contourColor", d.contourColor), contourStyle = j.optInt("contourStyle", d.contourStyle),
+            art = f("art", d.art), artItem = j.optString("artItem", d.artItem),
+            highlightSparkle = f("hlSparkle", d.highlightSparkle), shadowSparkle = f("shSparkle", d.shadowSparkle),
         )
     }
 
@@ -169,6 +182,10 @@ class Settings(ctx: Context) {
     var portraitBlur: Int
         get() = sp.getInt("pblur", 60)
         set(v) = sp.edit().putInt("pblur", v).apply()
+    /** Profundidade do retrato (0 = desfoque igual no fundo todo; 100 = cresce com a distância). */
+    var portraitDepth: Int
+        get() = sp.getInt("pdepth", 50)
+        set(v) = sp.edit().putInt("pdepth", v).apply()
     var lastCameraId: String?
         get() = sp.getString("camId", null)
         set(v) = sp.edit().putString("camId", v).apply()

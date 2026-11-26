@@ -35,6 +35,7 @@ android {
         unitTests.all {
             it.systemProperty("aurora.beauty", System.getProperty("aurora.beauty") ?: "")
             it.systemProperty("aurora.live", System.getProperty("aurora.live") ?: "")
+            it.systemProperty("aurora.art", System.getProperty("aurora.art") ?: "")
             System.getProperty("robolectric.dependency.repo.url")?.let { url -> it.systemProperty("robolectric.dependency.repo.url", url) }
         }
     }

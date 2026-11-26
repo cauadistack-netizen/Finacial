@@ -78,25 +78,42 @@ class Merger(private val ref: YuvFrame, private val robustness: Float) {
 
         val ru = alt.u
         val rv = alt.v
+        // Campo de deslocamento contínuo: interpola os deslocamentos dos blocos entre os centros
+        // dos blocos (bilinear, sub-pixel). Com tremor forte a mão também gira, e blocos com
+        // deslocamentos inteiros diferentes deixavam "costuras" retangulares e borrão picado.
+        val tilesY = al.tilesY
+        val T = Aligner.TILE.toFloat()
+        val fdx = FloatArray(al.dx.size) { al.dx[it].toFloat() }
+        val fdy = FloatArray(al.dy.size) { al.dy[it].toFloat() }
         IntStream.range(0, ch).parallel().forEach { by ->
-            val ty = (by * 2) / Aligner.TILE
+            val y = by * 2
+            val gy = ((y + 1f - T / 2f) / T).coerceIn(0f, tilesY - 1f)
+            val ty0 = gy.toInt(); val ty1 = minOf(ty0 + 1, tilesY - 1); val wy = gy - ty0
             for (bx in 0 until cw) {
-                val tx = (bx * 2) / Aligner.TILE
-                val ti = ty * tilesX + tx
-                val ox = al.dx[ti]
-                val oy = al.dy[ti]
                 val x = bx * 2
-                val y = by * 2
-                val sx = x + ox
-                val sy = y + oy
-                if (sx < 0 || sy < 0 || sx + 1 >= w || sy + 1 >= h) continue
+                val gx = ((x + 1f - T / 2f) / T).coerceIn(0f, tilesX - 1f)
+                val tx0 = gx.toInt(); val tx1 = minOf(tx0 + 1, tilesX - 1); val wx = gx - tx0
+                val i00 = ty0 * tilesX + tx0; val i01 = ty0 * tilesX + tx1
+                val i10 = ty1 * tilesX + tx0; val i11 = ty1 * tilesX + tx1
+                val ox = (fdx[i00] * (1 - wx) + fdx[i01] * wx) * (1 - wy) + (fdx[i10] * (1 - wx) + fdx[i11] * wx) * wy
+                val oy = (fdy[i00] * (1 - wx) + fdy[i01] * wx) * (1 - wy) + (fdy[i10] * (1 - wx) + fdy[i11] * wx) * wy
+                val sxf = x + ox
+                val syf = y + oy
+                if (sxf < 0f || syf < 0f || sxf + 2f >= w || syf + 2f >= h) continue
+                val sx = sxf.toInt(); val sy = syf.toInt()
+                val fx = sxf - sx; val fy = syf - sy
+                // pesos bilineares em 8 bits
+                val ax = (fx * 256f).toInt(); val ay8 = (fy * 256f).toInt()
+                val w00 = (256 - ax) * (256 - ay8); val w01 = ax * (256 - ay8); val w10 = (256 - ax) * ay8; val w11 = ax * ay8
+                fun samp(q: Int): Int = ((ay[q].toInt() and 0xFF) * w00 + (ay[q + 1].toInt() and 0xFF) * w01 +
+                    (ay[q + w].toInt() and 0xFF) * w10 + (ay[q + w + 1].toInt() and 0xFF) * w11 + 32768) shr 16
+                val q = sy * w + sx
+                val a0 = samp(q)
+                val a1 = samp(q + 1)
+                val a2 = samp(q + w)
+                val a3 = samp(q + w + 1)
 
                 val p = y * w + x
-                val q = sy * w + sx
-                val a0 = ay[q].toInt() and 0xFF
-                val a1 = ay[q + 1].toInt() and 0xFF
-                val a2 = ay[q + w].toInt() and 0xFF
-                val a3 = ay[q + w + 1].toInt() and 0xFF
                 val r = (ry[p].toInt() and 0xFF) + (ry[p + 1].toInt() and 0xFF) +
                     (ry[p + w].toInt() and 0xFF) + (ry[p + w + 1].toInt() and 0xFF)
                 val d = abs(a0 + a1 + a2 + a3 - r).toFloat()
@@ -113,7 +130,7 @@ class Merger(private val ref: YuvFrame, private val robustness: Float) {
                 accY[p + w + 1] += a3 * wgt
 
                 val ci = by * cw + bx
-                val cq = (sy shr 1) * cw + (sx shr 1)
+                val cq = (((syf + 0.5f).toInt()) shr 1).coerceAtMost(ch - 1) * cw + ((((sxf + 0.5f).toInt()) shr 1).coerceAtMost(cw - 1))
                 accU[ci] += (ru[cq].toInt() and 0xFF) * wgt
                 accV[ci] += (rv[cq].toInt() and 0xFF) * wgt
                 wsum[ci] += wgt
