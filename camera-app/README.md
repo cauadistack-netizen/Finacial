@@ -95,6 +95,27 @@ Funciona na foto e no preview.
 verdade; com tremor forte usa 15 quadros, alvo de 1 px de borrão por quadro, referência escolhida entre 6 quadros e
 descarte mais rigoroso dos quadros tremidos.
 
+**🎬 Aurora Studio** (botão 🎬 na câmera, toque longo na miniatura, ou "Compartilhar → Aurora Studio" na galeria):
+- **Foto 3D (parallax)**: a IA recorta você, o fundo atrás é reconstruído (extensão da textura a partir da borda) e uma
+  câmera virtual se mexe; cada camada é deformada por malha conforme a pseudo-profundidade. Movimentos: Órbita, Zoom 3D,
+  Vai e vem, Respirar, Vertigo, Subida; profundidade e duração do ciclo ajustáveis.
+- **42 adesivos animados** vetoriais em 6 coleções (Y2K, Glitch, Pop, Girly, Aesthetic, Festa). No 3D cada adesivo tem
+  profundidade e modo: *Sai de trás* (nasce atrás de você e sai pela frente), *Órbita* (gira em volta, passando por trás),
+  *Atrás de mim*, *Na frente*, *Chuva*. Arrastar, pinçar (tamanho) e girar com dois dedos.
+- **15 filtros aesthetic**: Y2K digicam (data laranja), Filme 35mm, Dreamy, Clean girl, Cyber, VHS 2000, Indie, Golden hour,
+  Noir, Sépia, Lomo, Polaroid, Rosé, Glitter — com grão, brilho difuso (GPU, Android 12+), luz vazando, vinheta, RGB.
+- **Festa (vídeo)**: edição no ritmo (BPM 80–170): Vai e volta (stutter), Rebobina DJ, Velocity, Eco neon, Strobo, Mix festa;
+  zoom de impacto, flash e RGB nas batidas. Sai sem som, para pôr a música no Instagram/TikTok já no ritmo.
+- **Exporta MP4 H.264** (até 1080×1920, 30 qps) salvo em DCIM/AuroraCam e abre "Postar em…" (Instagram, TikTok, WhatsApp…).
+
+**Estabilização de vídeo por giroscópio** (tipo iPhone/Samsung): compensa os 3 giros da mão (inclusive rolagem) e a
+"gelatina" do sensor; opções *Super estável* e *Horizonte travado*. Os eixos/sinais do giroscópio em relação à imagem são
+**auto-calibrados** comparando o giro com o movimento medido na imagem (inteira e metades) — fica salvo por câmera.
+Teste `GyroStabTest` (3 "aparelhos" simulados com eixos trocados): calibração exata, tremor ÷10, giro ÷4–6.
+
+**Correção de travamento**: a câmera/GPU agora fecham fora da thread principal (antes o fechamento esperava a GPU, que
+esperava a tela: ao voltar para o app o preview ficava preso); reabrir espera o fechamento anterior.
+
 Extras: zoom por pinça e botões (0.6x/1x/2x…), troca para lentes com ID próprio (ultra-wide/macro quando expostas), toque para focar/medir (toque longo cancela),
 timer 3/10 s, grade 3x3 / 4x4, nível eletrônico, flash/lanterna, 4:3 ou 16:9, volume = disparador,
 opção de salvar a foto original junto para comparar, e uma tela com tudo que cada câmera do aparelho expõe.

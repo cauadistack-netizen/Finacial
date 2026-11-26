@@ -191,6 +191,7 @@ class MainActivity : Activity(), SensorEventListener {
         orientationListener.disable()
         sound.release()
         scope.cancel()
+        closer.shutdown()
         super.onDestroy()
     }
 
@@ -240,6 +241,9 @@ class MainActivity : Activity(), SensorEventListener {
         liveRing.clear()
         openJob = scope.launch {
             try {
+                // espera o fechamento anterior (sair e voltar rápido) antes de abrir de novo
+                closing?.let { f -> withContext(Dispatchers.IO) { try { f.get(6, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) {} } }
+                if (controller !== c) return@launch
                 c.open()
                 c.configure(mode, preview.surfaceTexture!!) { size -> main.post { applyPreviewSize(size) } }
                 onCameraReady()
@@ -273,13 +277,16 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
+    /** Fechamentos rodam fora da thread principal, um de cada vez. */
+    private val closer = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile private var closing: java.util.concurrent.Future<*>? = null
+
     private fun closeCamera() {
         openJob?.cancel()
-        controller?.let {
-            if (it.recording) { it.stopRecording(); onRecordingStopped() }
-            it.close()
-        }
+        val c = controller ?: return
         controller = null
+        if (c.recording) { c.stopRecording(); onRecordingStopped() }
+        closing = closer.submit { try { c.close() } catch (e: Throwable) { android.util.Log.w("AuroraCam", "close", e) } }
     }
 
     private fun reopen() {
@@ -740,6 +747,13 @@ class MainActivity : Activity(), SensorEventListener {
                     startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                 } catch (_: Exception) {}
             }
+        }
+        thumb.setOnLongClickListener {
+            startActivity(Intent(this, com.aurora.cam.studio.StudioActivity::class.java).apply { lastUri?.let { data = it; addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) } })
+            true
+        }
+        findViewById<View>(R.id.btnStudio).setOnClickListener {
+            startActivity(Intent(this, com.aurora.cam.studio.StudioActivity::class.java))
         }
         btnSwitch.setOnClickListener {
             val cur = cameras.firstOrNull { it.id == currentId } ?: return@setOnClickListener
@@ -1236,6 +1250,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
         toggle("HEVC (H.265) — arquivos menores", settings.videoHevc) { settings.videoHevc = it }
         toggle("Estabilização eletrônica", settings.videoStab) { settings.videoStab = it; if (mode == Mode.VIDEO) reconfigure() }
+        toggle("Super estável (recorte maior, para andar/correr)", settings.superSteady) { settings.superSteady = it; controller?.applyVideoParams() }
+        toggle("Horizonte travado (vídeo sempre reto)", settings.horizonLock) { settings.horizonLock = it; controller?.applyVideoParams() }
+        note("Estabilizador por giroscópio: compensa os 3 giros da mão e a \"gelatina\". Ele se calibra sozinho no primeiro segundo de cada câmera (fica salvo).")
 
         section("Geral")
         slider("Qualidade JPEG", 80, 100, settings.jpegQuality, { "$it" }) { settings.jpegQuality = it }

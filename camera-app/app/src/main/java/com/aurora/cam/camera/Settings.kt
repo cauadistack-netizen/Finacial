@@ -70,6 +70,12 @@ class Settings(ctx: Context) {
     var videoHevc: Boolean
         get() = sp.getBoolean("hevc", true)
         set(v) = sp.edit().putBoolean("hevc", v).apply()
+    var superSteady: Boolean
+        get() = sp.getBoolean("vsuper", false)
+        set(v) = sp.edit().putBoolean("vsuper", v).apply()
+    var horizonLock: Boolean
+        get() = sp.getBoolean("vhorizon", false)
+        set(v) = sp.edit().putBoolean("vhorizon", v).apply()
     var videoStab: Boolean
         get() = sp.getBoolean("vstab", true)
         set(v) = sp.edit().putBoolean("vstab", v).apply()

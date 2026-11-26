@@ -36,6 +36,11 @@ class VideoParams {
     @Volatile var denoise = 0.65f        // peso do histórico na redução de ruído temporal
     @Volatile var eis = true             // estabilizador digital
     @Volatile var iso = 400
+    /** Estabilizador por giroscópio (null = só pela imagem). */
+    @Volatile var gyro: GyroStab? = null
+    @Volatile var rsSkewNs = 0L
+    @Volatile var superSteady = false
+    @Volatile var horizonLock = false
 }
 
 /**
@@ -97,8 +102,16 @@ class VideoPipeline(
     private var prevLum: ByteArray? = null
     private var toneBytes = ByteArray(0)
     private val toneBuf by lazy { ByteBuffer.allocateDirect(lw * lh).order(ByteOrder.nativeOrder()) }
-    private val margin = 0.08f
-    private val eisSmoother = EisSmoother(0.06f, margin * lw, margin * lh)
+    private val margin get() = if (params.superSteady) 0.12f else 0.07f
+    private val eisSmoother = EisSmoother(0.06f, 0.07f * lw, 0.07f * lh)
+    private val halfW = 88
+    private var prevL: ByteArray? = null
+    private var prevR: ByteArray? = null
+    private var warpRot = 0f
+    private var warpRS = floatArrayOf(0f, 0f)
+    /** Giro máximo corrigível (rad): ~2,5° normal, ~8° com horizonte travado. */
+    private val maxRot get() = if (params.horizonLock) 0.14f else if (params.superSteady) 0.06f else 0.044f
+    private fun half(src: ByteArray, x0: Int) = ByteArray(halfW * lh).also { o -> for (y in 0 until lh) System.arraycopy(src, y * lw + x0, o, y * halfW, halfW) }
     @Volatile private var released = false
     var onError: ((String) -> Unit)? = null
 
@@ -316,7 +329,23 @@ class VideoPipeline(
             d = VideoMotion.estimate(pl, lum, lw, lh)
             if (abs(d[0]) > 13f || abs(d[1]) > 13f) valid = false   // corte de cena / movimento enorme
         } else valid = false
-        val corr = if (params.eis) eisSmoother.update(d[0], d[1]) else { eisSmoother.reset(); floatArrayOf(0f, 0f) }
+        // ---- estabilizador: giroscópio (auto-calibrado pela imagem) ou, enquanto calibra, só pela imagem
+        val curL = half(lum, 0); val curR = half(lum, lw - halfW)
+        val dL = if (pl != null && valid) prevL?.let { VideoMotion.estimate(it, curL, halfW, lh) } else null
+        val dR = if (pl != null && valid) prevR?.let { VideoMotion.estimate(it, curR, halfW, lh) } else null
+        prevL = curL; prevR = curR
+        val g = params.gyro
+        val w = if (params.eis && g != null) g.frame(st.timestamp, params.rsSkewNs, if (pl != null && valid) d else null, dL, dR,
+            (lw - halfW).toFloat(), margin * lw, maxRot, params.horizonLock) else null
+        val corr: FloatArray
+        if (w != null) {
+            corr = floatArrayOf(w.sx.coerceIn(-margin * lw, margin * lw), w.sy.coerceIn(-margin * lh, margin * lh))
+            warpRot = w.rot; warpRS = floatArrayOf(w.rsx, w.rsy)
+            eisSmoother.reset()
+        } else {
+            corr = if (params.eis) eisSmoother.update(d[0], d[1]) else { eisSmoother.reset(); floatArrayOf(0f, 0f) }
+            warpRot = 0f; warpRS = floatArrayOf(0f, 0f)
+        }
         VideoMotion.toneMap(lum, lw, lh, toneBytes)
         toneBuf.position(0); toneBuf.put(toneBytes); toneBuf.position(0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, toneTex)
@@ -344,7 +373,9 @@ class VideoPipeline(
         historyValid = true
 
         // ---- F: acabamento -> preview
-        val zoom = if (params.eis) 1f / (1f - 2f * margin) else 1f
+        // recorte: margem para o deslocamento + o necessário para o giro máximo não mostrar borda
+        val rotK = kotlin.math.cos(maxRot) + (workH.toFloat() / workW) * kotlin.math.sin(maxRot)
+        val zoom = if (params.eis) rotK / (1f - 2f * margin) else 1f
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, prevW, prevH)
         finish(corr, zoom, false, sigma)
@@ -373,6 +404,9 @@ class VideoPipeline(
         GLES30.glUniform2f(u(p, "uTexel"), 1f / workW, 1f / workH)
         GLES30.glUniform2f(u(p, "uShift"), corr[0] / lw, corr[1] / lh)
         GLES30.glUniform1f(u(p, "uZoom"), zoom)
+        GLES30.glUniform1f(u(p, "uRotA"), warpRot)
+        GLES30.glUniform1f(u(p, "uAspect"), workW.toFloat() / workH)
+        GLES30.glUniform2f(u(p, "uRS"), warpRS[0] / lw, warpRS[1] / lh)
         GLES30.glUniform1f(u(p, "uRot"), if (rotate) 1f else 0f)
         GLES30.glUniform1f(u(p, "uExp"), params.exposureGain)
         GLES30.glUniform1f(u(p, "uAlpha"), params.shadowLift)
@@ -445,6 +479,9 @@ uniform vec2 uTexel;
 uniform vec2 uShift;
 uniform float uZoom;
 uniform float uRot;
+uniform float uRotA;
+uniform float uAspect;
+uniform vec2 uRS;
 uniform float uExp;
 uniform float uAlpha;
 uniform float uMaxG;
@@ -456,7 +493,12 @@ in vec2 vUv;
 out vec4 o;
 void main() {
     vec2 uv = uRot > 0.5 ? vec2(1.0 - vUv.y, vUv.x) : vUv;
-    vec2 s = vec2(0.5) + (uv - 0.5) / uZoom + uShift;
+    // recorte estabilizado: zoom, giro (em espaço com proporção correta), deslocamento e
+    // correção da "gelatina" (cada coluna do sensor é lida num instante diferente)
+    vec2 q = (uv - 0.5) / uZoom * vec2(uAspect, 1.0);
+    float cr = cos(uRotA), sr = sin(uRotA);
+    q = vec2(cr * q.x - sr * q.y, sr * q.x + cr * q.y) / vec2(uAspect, 1.0);
+    vec2 s = vec2(0.5) + q + uShift + uRS * (uv.x - 0.5);
     vec3 c = texture(uSrc, s).rgb;
     vec3 n = texture(uSrc, s + vec2(uTexel.x, 0.0)).rgb + texture(uSrc, s - vec2(uTexel.x, 0.0)).rgb
            + texture(uSrc, s + vec2(0.0, uTexel.y)).rgb + texture(uSrc, s - vec2(0.0, uTexel.y)).rgb;

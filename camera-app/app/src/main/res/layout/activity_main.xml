@@ -71,6 +71,7 @@
         <TextView android:id="@+id/btnTimer" style="@style/TopBtn" android:text="⏱ Off" />
         <TextView android:id="@+id/btnGrid" style="@style/TopBtn" android:text="▦ Off" />
         <TextView android:id="@+id/btnRatio" style="@style/TopBtn" android:text="4:3" />
+        <TextView android:id="@+id/btnStudio" style="@style/TopBtn" android:text="🎬" android:textSize="17sp" />
         <TextView android:id="@+id/btnBeauty" style="@style/TopBtn" android:text="✨" android:textSize="18sp" />
         <TextView android:id="@+id/btnSettings" style="@style/TopBtn" android:text="⚙" android:textSize="20sp" />
     </LinearLayout>

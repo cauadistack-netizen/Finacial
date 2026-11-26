@@ -145,7 +145,10 @@ class CameraController(
     private val repeatingCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
             lastResult = result
-            if (glVideo) result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { videoParams.iso = it }
+            if (glVideo) {
+                result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { videoParams.iso = it }
+                result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW)?.let { videoParams.rsSkewNs = it }
+            }
             if (result.get(CaptureResult.CONTROL_AE_MODE) != CameraMetadata.CONTROL_AE_MODE_OFF) {
                 result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { lastAeExposure = it }
                 result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { lastAeIso = it }
@@ -161,16 +164,25 @@ class CameraController(
     // ------------------------------------------------------------------ abrir / fechar
 
     @SuppressLint("MissingPermission")
+    @Volatile private var closed = false
+    /** Abertura em andamento: o fechamento espera ela responder para não deixar a câmera "órfã". */
+    private val openSettled = java.util.concurrent.CountDownLatch(1)
+
     suspend fun open() {
         device = suspendCancellableCoroutine { cont ->
             cm.openCamera(info.id, object : CameraDevice.StateCallback() {
-                override fun onOpened(d: CameraDevice) { if (cont.isActive) cont.resume(d) else d.close() }
+                override fun onOpened(d: CameraDevice) {
+                    openSettled.countDown()
+                    if (cont.isActive && !closed) cont.resume(d) else d.close()
+                }
                 override fun onDisconnected(d: CameraDevice) {
+                    openSettled.countDown()
                     d.close()
                     if (cont.isActive) cont.resumeWithException(RuntimeException("Câmera desconectada"))
                     else onError?.invoke("Câmera desconectada")
                 }
                 override fun onError(d: CameraDevice, error: Int) {
+                    openSettled.countDown()
                     d.close()
                     if (cont.isActive) cont.resumeWithException(RuntimeException("Erro ao abrir câmera ($error)"))
                     else onError?.invoke("Erro da câmera ($error)")
@@ -179,14 +191,23 @@ class CameraController(
         }
     }
 
+    /**
+     * Fecha tudo. NÃO chamar na thread principal: o preview da GPU precisa da thread principal
+     * livre para entregar o último quadro ao TextureView (senão os dois esperam um pelo outro e,
+     * ao voltar para o app, o preview fica preso à superfície antiga = app travado).
+     */
     fun close() {
+        closed = true
         try { if (recording) stopRecording() } catch (_: Exception) {}
+        try { session?.stopRepeating(); session?.abortCaptures() } catch (_: Exception) {}
         try { session?.close() } catch (_: Exception) {}
         session = null
         try { device?.close() } catch (_: Exception) {}
         device = null
         releasePipeline()
         releaseOutputs()
+        // se a abertura ainda não respondeu, espera (a callback fecha o aparelho) antes de matar a thread
+        if (device == null) openSettled.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
         camThread.quitSafely()
         imgThread.quitSafely()
         liveThread.quitSafely()
@@ -201,6 +222,7 @@ class CameraController(
         livePreview = null
         pipeline?.release()
         pipeline = null
+        videoParams.gyro?.stop(); videoParams.gyro = null
         glVideo = false
     }
 
@@ -327,6 +349,11 @@ class CameraController(
             .filter { kotlin.math.abs(it.width.toFloat() / it.height - vs.width.toFloat() / vs.height) < 0.02f && it.width <= vs.width }
             .maxByOrNull { it.width.toLong() * it.height } ?: return false
         applyVideoParams()
+        videoParams.gyro?.stop()
+        videoParams.gyro = if (settings.stabilizer) try {
+            val realtime = info.chars.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+            com.aurora.cam.video.GyroStab(ctx, "cam${info.id}_${inSize.width}x${inSize.height}", realtime).start()
+        } catch (e: Exception) { Log.w(TAG, "giroscópio", e); null } else null
         val p = VideoPipeline(texture, inSize.width, inSize.height, videoParams)
         p.onError = { msg -> onError?.invoke("Vídeo (GPU): $msg") }
         val input = try {
@@ -351,6 +378,8 @@ class CameraController(
         videoParams.saturation = settings.saturation / 100f
         videoParams.denoise = settings.videoDenoise / 100f
         videoParams.eis = settings.stabilizer
+        videoParams.superSteady = settings.superSteady
+        videoParams.horizonLock = settings.horizonLock
         videoParams.exposureGain = if (settings.videoHdr) 2f.pow(videoHdrSteps() * info.evStep) else 1f
     }
 

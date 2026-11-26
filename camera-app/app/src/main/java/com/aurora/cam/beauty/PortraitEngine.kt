@@ -18,9 +18,9 @@ object PortraitEngine {
     private val toLin = FloatArray(256) { (it / 255f).pow(2.2f) }
     private val toGam = FloatArray(4097) { (it / 4096f).pow(1f / 2.2f) }
 
-    private fun box(src: FloatArray, w: Int, h: Int, r: Int) = src.copyOf().also { Finisher.boxBlur(it, w, h, r) }
+    internal fun box(src: FloatArray, w: Int, h: Int, r: Int) = src.copyOf().also { Finisher.boxBlur(it, w, h, r) }
 
-    private fun guided(I: FloatArray, p: FloatArray, w: Int, h: Int, r: Int, eps: Float): FloatArray {
+    internal fun guided(I: FloatArray, p: FloatArray, w: Int, h: Int, r: Int, eps: Float): FloatArray {
         val n = I.size
         val mI = box(I, w, h, r); val mP = box(p, w, h, r)
         val mIP = box(FloatArray(n) { I[it] * p[it] }, w, h, r)
