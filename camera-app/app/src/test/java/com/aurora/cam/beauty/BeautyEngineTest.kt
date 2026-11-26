@@ -44,7 +44,7 @@ class BeautyEngineTest {
                 }
             }
             // máscara da IA exportada do Python (float32, mesmo tamanho da foto)
-            val fsFile = File(dir, "$base.faceskin.bin")
+            val fsFile = File(dir, "$base.aiskin.bin")
             val sampler: ((Float, Float) -> Float)? = if (!fsFile.exists()) null else {
                 val bb = java.nio.ByteBuffer.wrap(fsFile.readBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
                 val arr = FloatArray(bb.remaining()); bb.get(arr)

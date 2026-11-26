@@ -67,6 +67,9 @@ data class BeautyOptions(
     companion object {
         const val FROM_PHOTO = "foto"
         const val SUNBURN = "sunburn"
+        const val RUBOR = "rubor"
+        /** Cores de blush relativas à própria pele (ΔL, Δa, Δb): "rubor" = vermelho natural de quem bebeu. */
+        val BLUSH_DELTAS = linkedMapOf("rubor" to LabColor(-3f, 10f, -1f))
         const val CLASSIC = "classico"
         val LIP_COLORS = linkedMapOf(
             "natural" to LabColor(40f, 30f, 14f),
@@ -80,6 +83,7 @@ data class BeautyOptions(
             "berry" to LabColor(30f, 34f, 12f),
         )
         val BLUSH_COLORS = linkedMapOf(
+            "rubor" to LabColor(50f, 32f, 16f),        // só para a amostra; o efeito usa BLUSH_DELTAS
             "vinho" to LabColor(38f, 26f, 14f),
             "terracota" to LabColor(52f, 30f, 28f),
             "pessego" to LabColor(66f, 24f, 30f),
@@ -106,14 +110,14 @@ data class BeautyOptions(
         val PRESETS = linkedMapOf(
             "Pele" to SKIN,
             "Natural" to SKIN.copy(lip = 0.55f, lipColor = "caramelo", gloss = 0.4f, blush = 0.5f, blushColor = "pessego", highlight = 0.8f),
-            "Sunburn" to SKIN.copy(lip = 0.6f, lipColor = "vinho", gloss = 0.5f, blush = 0.65f, blushColor = "vinho", blushStyle = SUNBURN, highlight = 0.8f),
+            "Rubor" to SKIN.copy(lip = 0.5f, lipColor = "natural", gloss = 0.6f, blush = 0.6f, blushColor = RUBOR, blushStyle = RUBOR, highlight = 0.8f),
             "Coreano" to SKIN.copy(smooth = 0.7f, spots = 0.95f, glow = 0.6f, aegyo = 0.5f, lip = 0.75f, lipColor = "cereja",
                 lipGradient = 1f, gloss = 0.7f, blush = 0.55f, blushColor = "coral", blushLift = 0.7f, highlight = 0.75f),
             "Glow dourado" to SKIN.copy(glow = 0.7f, lip = 0.5f, lipColor = "caramelo", gloss = 0.8f, blush = 0.4f, blushColor = "bronze",
                 highlight = 1f, highlightColor = "dourado"),
             "Terracota" to SKIN.copy(lip = 0.65f, lipColor = "tijolo", blush = 0.6f, blushColor = "terracota", highlight = 0.85f,
                 highlightColor = "dourado", shadow = 0.45f, shadowColor = "bronze"),
-            "Vinho" to SKIN.copy(lip = 0.85f, lipColor = "vinho", gloss = 0.3f, blush = 0.5f, blushColor = "vinho", blushStyle = SUNBURN,
+            "Vinho" to SKIN.copy(lip = 0.85f, lipColor = "vinho", gloss = 0.3f, blush = 0.6f, blushColor = RUBOR, blushStyle = RUBOR,
                 highlight = 0.8f, highlightColor = "bronze", shadow = 0.5f, shadowColor = "vinho"),
             "Marcante" to SKIN.copy(lip = 0.75f, lipColor = "vermelho", blush = 0.5f, blushColor = "terracota", highlight = 0.9f,
                 highlightColor = "dourado", shadow = 0.55f, shadowColor = "marrom"),
@@ -400,23 +404,36 @@ object BeautyEngine {
         // (sombra lisa e manchinhas isoladas NÃO são pelo)
         val Lb = gaussOf(c, L, fw * 0.01f)
         val L2b = gaussOf(c, FloatArray(n) { L[it] * L[it] }, fw * 0.01f)
-        val faceF = gaussOf(c, FloatArray(n) { faceM[it] * (1f - holes[it]) }, fw * 0.01f)
         val ai: FloatArray? = faceSkin?.let { sampler ->
             val raw = FloatArray(n) { i -> sampler((c.x0 + i % cw + 0.5f) / c.W, (c.y0 + i / cw + 0.5f) / c.H) }
-            gaussOf(c, raw, fw * 0.004f)
+            gaussOf(c, raw, fw * 0.012f)
         }
-        val dark = FloatArray(n)
-        val skin = FloatArray(n)
+        // zona de barba (bigode, cantos da boca, cavanhaque): pelos ralos também contam
+        val lipsM = c.polys(LIPS_OUT)
+        val zoneA = rankFilter(lipsM, cw, ch, max(1, (fw * 0.07f).toInt()), true)
+        val zoneB = c.polys(LIPS_OUT + intArrayOf(152, 148, 377, 176, 400))
+        val beardZone = gaussOf(c, FloatArray(n) { (zoneA[it] + zoneB[it]).coerceIn(0f, 1f) }, fw * 0.02f)
+        val dark0 = FloatArray(n)
+        val pcA = FloatArray(n)
         for (i in 0 until n) {
             val da = A[i] - muA; val db = B[i] - muB
-            val pc = exp(-(da * da * iAA + 2f * da * db * iAB + db * db * iBB) / 18f)
+            pcA[i] = exp(-(da * da * iAA + 2f * da * db * iAB + db * db * iBB) / 18f)
             val std = sqrt(max(0f, L2b[i] - Lb[i] * Lb[i]))
             val tex = ((std - 0.6f * sL) / (0.6f * sL)).coerceIn(0f, 1f)
             val very = ((mL - 4f * sL - Lb[i]) / (1.2f * sL)).coerceIn(0f, 1f)
             val mod = ((mL - 2.6f * sL - Lb[i]) / (1.2f * sL)).coerceIn(0f, 1f)
-            dark[i] = max(very, mod * tex)
-            var sk = (faceF[i] * pc * (1f - dark[i])).coerceIn(0f, 1f)
-            if (ai != null) sk *= (ai[i] * 1.25f).coerceIn(0f, 1f)   // IA: tira cabelo, fone, mão, fundo
+            val mod2 = ((mL - 1.5f * sL - Lb[i]) / sL).coerceIn(0f, 1f)
+            dark0[i] = max(max(very, mod * tex), beardZone[i] * mod2)
+        }
+        val dark = dark0
+        val darkF = gaussOf(c, dark0, fw * 0.004f)
+        // transição suave: o efeito vai sumindo numa faixa larga depois do contorno do rosto
+        val ovalSoft = gaussOf(c, rankFilter(faceM, cw, ch, max(1, (fw * 0.03f).toInt()), true), fw * 0.05f)
+        val holesF = gaussOf(c, holes, fw * 0.01f)
+        val skin = FloatArray(n)
+        for (i in 0 until n) {
+            var sk = (ovalSoft[i] * (1f - holesF[i]) * pcA[i] * (1f - darkF[i])).coerceIn(0f, 1f)
+            if (ai != null) sk *= (ai[i] * 1.25f).coerceIn(0f, 1f)   // IA: pele do rosto + pescoço
             skin[i] = sk
         }
         val cheeksWide = gaussOf(c, c.polys(CHEEK_R, CHEEK_L, FOREHEAD_PT), fw * 0.03f)
@@ -457,6 +474,11 @@ object BeautyEngine {
             val noseLow = c.polys(NOSE_LOW)
             for (i in 0 until n) if (noseLow[i] > 0.5f) innerBin[i] = 0f      // narinas não são manchas
             val inner = gaussOf(c, innerBin, fw * 0.01f)
+            val faceIn = gaussOf(c, rankFilter(faceM, cw, ch, max(1, (fw * 0.03f).toInt()), false), fw * 0.015f)
+            for (i in 0 until n) {
+                inner[i] *= (1f - (beardZone[i] * 1.5f).coerceIn(0f, 1f))   // pontos na barba são fios
+                inner[i] *= faceIn[i]                                       // sombra do maxilar não é mancha
+            }
             val bm = gaussOf(c, spot, fw * 0.004f)
             val g2 = gaussOf(c, oL, fw * 0.0018f)
             val delta = FloatArray(n)
@@ -660,7 +682,22 @@ object BeautyEngine {
                 c.mc.canvas.restore()
             }
             val bm: FloatArray
-            if (o.blushStyle == BeautyOptions.SUNBURN) {
+            if (o.blushStyle == BeautyOptions.RUBOR) {
+                // rubor de quem bebeu: alto nas bochechas, ponte e um pouco da ponta do nariz
+                c.mc.clear()
+                fun mix(a: Int, b: Int, t: Float) = floatArrayOf(fx[a] * t + fx[b] * (1 - t), fy[a] * t + fy[b] * (1 - t))
+                val uR = mix(118, 50, 0.5f); val uL = mix(347, 280, 0.5f)
+                val oR = mix(234, 117, 0.3f); val oLft = mix(454, 346, 0.3f)
+                val st = Paint(c.mc.paint).apply { style = Paint.Style.STROKE; strokeWidth = max(2f, (fw * 0.13f).toInt().toFloat()); strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
+                val path = Path().apply { moveTo(oR[0], oR[1]); lineTo(uR[0], uR[1]); lineTo(fx[195], fy[195]); lineTo(uL[0], uL[1]); lineTo(oLft[0], oLft[1]) }
+                c.mc.canvas.drawPath(path, st)
+                for (p0 in listOf(uR, uL)) c.mc.canvas.drawOval(RectF(p0[0] - fw * 0.11f, p0[1] - fw * 0.08f, p0[0] + fw * 0.11f, p0[1] + fw * 0.08f), c.mc.paint)
+                val half = Paint(c.mc.paint).apply { alpha = 128; xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC) }
+                c.mc.canvas.drawCircle(fx[4], fy[4], (fw * 0.035f).toInt().toFloat(), half)
+                val band = gaussOf(c, c.mc.toFloat(), fw * 0.07f)
+                val nose = gaussOf(c, c.polys(NOSE_BRIDGE), fw * 0.02f)
+                bm = FloatArray(n) { i -> band[i] * (skin[i] + nose[i] * 0.8f).coerceIn(0f, 1f) }
+            } else if (o.blushStyle == BeautyOptions.SUNBURN) {
                 // "W": maçãs do rosto passando pela ponte do nariz (sem a ponta)
                 c.mc.clear()
                 fun mix(a: Int, b: Int, t: Float) = floatArrayOf(fx[a] * t + fx[b] * (1 - t), fy[a] * t + fy[b] * (1 - t))
@@ -677,13 +714,15 @@ object BeautyEngine {
             } else {
                 bm = gaussOf(c, c.mc.toFloat(), fw * (0.05f + 0.02f * lift))
             }
-            val useCustom = o.blushColor == BeautyOptions.FROM_PHOTO && cust?.blush != null
+            val delta: LabColor? = BeautyOptions.BLUSH_DELTAS[o.blushColor]
+                ?: if (o.blushColor == BeautyOptions.FROM_PHOTO) cust?.blush else null
+            val useCustom = delta != null
             val T = BeautyOptions.BLUSH_COLORS[o.blushColor] ?: BeautyOptions.BLUSH_COLORS.values.first()
             for (i in 0 until n) {
-                val k = (bm[i] * (if (o.blushStyle == BeautyOptions.SUNBURN) 1f else skin[i]) * o.blush * 1.4f).coerceIn(0f, 0.7f)
+                val k = (bm[i] * (if (o.blushStyle == BeautyOptions.SUNBURN || o.blushStyle == BeautyOptions.RUBOR) 1f else skin[i]) * o.blush * 1.4f).coerceIn(0f, 0.7f)
                 if (k <= 0f) continue
                 if (useCustom) {
-                    val d = cust!!.blush!!
+                    val d = delta!!
                     oA[i] += k * d.a / 0.7f; oB[i] += k * d.b / 0.7f; oL[i] += k * d.l / 0.7f
                 } else {
                     oA[i] += k * (T.a - muA) * 0.8f

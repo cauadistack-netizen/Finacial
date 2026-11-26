@@ -1258,7 +1258,8 @@ class MainActivity : Activity(), SensorEventListener {
                 val label = when (name) {
                     BO.FROM_PHOTO -> "📷 da foto"
                     "classico" -> "Clássico"
-                    "sunburn" -> "Sunburn (nariz)"
+                    "sunburn" -> "Sunburn (W)"
+                    "rubor" -> "Rubor (de quem bebeu)"
                     else -> name
                 }
                 val tv = chip(label, name == selected) { onPick(name) }
@@ -1338,11 +1339,11 @@ class MainActivity : Activity(), SensorEventListener {
         chipRow(colors(BO.BLUSH_COLORS, null) + (if (cust?.blush != null) listOf(BO.FROM_PHOTO to null) else emptyList()), b.blushColor) {
             save(cur().copy(blushColor = it, blush = if (cur().blush == 0f) 0.5f else cur().blush)); showBeauty()
         }
-        chipRow(listOf("classico" to null, "sunburn" to null), b.blushStyle) {
+        chipRow(listOf("rubor" to null, "classico" to null, "sunburn" to null), b.blushStyle) {
             save(cur().copy(blushStyle = it, blush = if (cur().blush == 0f) 0.6f else cur().blush)); showBeauty()
         }
         bar("Intensidade", b.blush) { save(cur().copy(blush = it)) }
-        if (b.blushStyle != BO.SUNBURN) bar("Mais alto (coreano)", b.blushLift) { save(cur().copy(blushLift = it)) }
+        if (b.blushStyle == BO.CLASSIC) bar("Mais alto (coreano)", b.blushLift) { save(cur().copy(blushLift = it)) }
 
         title("Iluminador")
         chipRow(colors(BO.HIGHLIGHT_COLORS, null), b.highlightColor) {

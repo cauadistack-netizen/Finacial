@@ -106,10 +106,14 @@ class FaceMesh(private val ctx: Context) {
         small.recycle()
         val masks = res.confidenceMasks().orElse(null)
         if (masks == null || masks.size < 4) null else {
-            val mp = masks[3]   // 0 fundo, 1 cabelo, 2 pele do corpo, 3 pele do rosto, 4 roupa, 5 outros
-            val mw = mp.width; val mh = mp.height
-            val buf = com.google.mediapipe.framework.image.ByteBufferExtractor.extract(mp).order(ByteOrder.nativeOrder()).asFloatBuffer()
-            val arr = FloatArray(mw * mh); buf.get(arr)
+            // 0 fundo, 1 cabelo, 2 pele do corpo, 3 pele do rosto, 4 roupa, 5 outros -> rosto + pescoço
+            fun read(i: Int): FloatArray {
+                val b = com.google.mediapipe.framework.image.ByteBufferExtractor.extract(masks[i]).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                return FloatArray(b.remaining()).also { b.get(it) }
+            }
+            val mw = masks[3].width; val mh = masks[3].height
+            val face = read(3); val body = read(2)
+            val arr = FloatArray(mw * mh) { (face[it] + body[it]).coerceIn(0f, 1f) }
             val rot = ((rotationDeg % 360) + 360) % 360
             val fn: (Float, Float) -> Float = { x, y ->
                 // original -> "em pé" (mesma rotação aplicada na imagem)
