@@ -57,6 +57,7 @@ class LivePreview(
     private val halfW = workW / 2; private val halfH = workH / 2
     private val qW = workW / 4; private val qH = workH / 4
     private val aW = 270; private val aH = (270f * workH / workW).roundToInt()
+    private val cS = 320   // recorte quadrado do rosto para a IA (2ª passada, mais precisa)
 
     private val glThread = HandlerThread("live-gl").apply { start() }
     private val gl = Handler(glThread.looper)
@@ -78,11 +79,20 @@ class LivePreview(
     private var texBilB = 0; private var fboBilB = 0
     private val texM = IntArray(3); private var fboMask = 0
     private var texAna = 0; private var fboAna = 0
+    private var texCrop = 0; private var fboCrop = 0
+    private var pCrop = 0
+    /** Região do rosto (normalizada, origem em cima à esquerda): x0, y0, largura, altura. null = procurar na imagem toda. */
+    @Volatile private var cropRect: FloatArray? = null
+    private var lost = 0
+    private val euro = OneEuro(LiveFaceModel.NV * 3)
+    @Volatile private var pendingSegRect = floatArrayOf(0f, 0f, 1f, 1f)
+    private var segRect = floatArrayOf(0f, 0f, 1f, 1f)
+    private var segW = 1; private var segH = 1
     private var texSeg = 0
     private var vbo = 0; private var ibo = 0; private var nIdx = 0
     private lateinit var quad: FloatBuffer
     private val stM = FloatArray(16)
-    private val readBuf by lazy { ByteBuffer.allocateDirect(aW * aH * 4).order(ByteOrder.nativeOrder()) }
+    private val readBuf by lazy { ByteBuffer.allocateDirect(max(aW * aH, cS * cS) * 4).order(ByteOrder.nativeOrder()) }
 
     @Volatile private var aiBusy = false
     @Volatile private var pending: LiveFaceModel.Result? = null
@@ -99,7 +109,6 @@ class LivePreview(
     @Volatile private var landmarker: FaceLandmarker? = null
     @Volatile private var segmenter: ImageSegmenter? = null
     private var aiCount = 0
-    private var smX: FloatArray? = null; private var smY: FloatArray? = null; private var smZ: FloatArray? = null
     private val tris by lazy { ctx.assets.open("face_tris.txt").bufferedReader().readText().trim().split(" ").map { it.toInt() }.toIntArray() }
     var onError: ((String) -> Unit)? = null
 
@@ -113,7 +122,7 @@ class LivePreview(
             try {
                 landmarker = FaceLandmarker.createFromOptions(ctx, FaceLandmarker.FaceLandmarkerOptions.builder()
                     .setBaseOptions(BaseOptions.builder().setModelAssetPath("face_landmarker.task").build())
-                    .setRunningMode(RunningMode.VIDEO).setNumFaces(1).build())
+                    .setRunningMode(RunningMode.IMAGE).setNumFaces(1).build())   // o rastreio é nosso (recorte do rosto)
                 segmenter = ImageSegmenter.createFromOptions(ctx, ImageSegmenter.ImageSegmenterOptions.builder()
                     .setBaseOptions(BaseOptions.builder().setModelAssetPath("selfie_multiclass.tflite").build())
                     .setRunningMode(RunningMode.IMAGE).setOutputConfidenceMasks(true).setOutputCategoryMask(false).build())
@@ -217,6 +226,7 @@ class LivePreview(
         inputSurface = Surface(st)
 
         pCopy = program(VS, FS_COPY, listOf("aPos"))
+        pCrop = program(VS, FS_CROP, listOf("aPos"))
         pBil = program(VS, FS_BIL, listOf("aPos"))
         pMesh = program(VS_MESH, FS_MESH, listOf("aPos", "aN", "aW0", "aW1"))
         pFinal = program(VS, FS_FINAL, listOf("aPos"))
@@ -227,6 +237,7 @@ class LivePreview(
         for (i in 0..2) texM[i] = tex2d(qW, qH, GLES30.GL_RGBA8, GLES30.GL_RGBA, true)
         fboMask = fbo(*texM)
         texAna = tex2d(aW, aH, GLES30.GL_RGBA8, GLES30.GL_RGBA, false); fboAna = fbo(texAna)
+        texCrop = tex2d(cS, cS, GLES30.GL_RGBA8, GLES30.GL_RGBA, false); fboCrop = fbo(texCrop)
         texSeg = tex2d(1, 1, GLES30.GL_R8, GLES30.GL_RED, false)
 
         val b = IntArray(2); GLES30.glGenBuffers(2, b, 0); vbo = b[0]; ibo = b[1]
@@ -286,31 +297,36 @@ class LivePreview(
         GLES30.glUseProgram(pCopy); bindOes(pCopy, 0); drawQuad()
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texHalf); GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
 
-        // 2) imagem para a IA (quando ela estiver livre)
+        // 2) imagem para a IA (quando ela estiver livre): recorte do rosto ou a imagem toda
         if (!aiBusy && landmarker != null) {
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fboAna)
-            GLES30.glViewport(0, 0, aW, aH)
-            GLES30.glUseProgram(pCopy); bindOes(pCopy, 0); drawQuad()
+            val cr = cropRect
+            val rw = if (cr != null) cS else aW; val rh = if (cr != null) cS else aH
+            val rect = cr ?: floatArrayOf(0f, 0f, 1f, 1f)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, if (cr != null) fboCrop else fboAna)
+            GLES30.glViewport(0, 0, rw, rh)
+            GLES30.glUseProgram(pCrop); bindOes(pCrop, 0)
+            GLES30.glUniform4f(u(pCrop, "uCrop"), rect[0], rect[1], rect[2], rect[3])
+            drawQuad()
             readBuf.position(0)
-            GLES30.glReadPixels(0, 0, aW, aH, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, readBuf)
-            val px = IntArray(aW * aH)
-            for (yy in 0 until aH) {
-                val src = (aH - 1 - yy) * aW * 4   // GL lê de baixo para cima
-                for (xx in 0 until aW) {
+            GLES30.glReadPixels(0, 0, rw, rh, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, readBuf)
+            val px = IntArray(rw * rh)
+            for (yy in 0 until rh) {
+                val src = (rh - 1 - yy) * rw * 4   // GL lê de baixo para cima
+                for (xx in 0 until rw) {
                     val i = src + xx * 4
                     val r = readBuf.get(i).toInt() and 255; val g = readBuf.get(i + 1).toInt() and 255; val b = readBuf.get(i + 2).toInt() and 255
-                    px[yy * aW + xx] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    px[yy * rw + xx] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
                 }
             }
             aiBusy = true
-            val ts = SystemClock.uptimeMillis()
-            ai.post { analyze(px, ts, o) }
+            val ts = System.nanoTime()
+            ai.post { analyze(px, rw, rh, rect, ts, o) }
         }
 
         // 3) novos dados da IA -> máscaras da malha
         pending?.let { res ->
             pending = null
-            fw = res.fw * workW / aW
+            fw = res.fw * pendingScale
             if (!uniInit) { uni.blendFrom(res.u, 1f); uniInit = true } else uni.blendFrom(res.u, 0.35f)
             val fb = ByteBuffer.allocateDirect(res.vbo.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(res.vbo).also { it.position(0) }
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
@@ -336,12 +352,13 @@ class LivePreview(
         }
         pendingSeg?.let { m ->
             pendingSeg = null
-            val bb = ByteBuffer.allocateDirect(aW * aH).order(ByteOrder.nativeOrder())
+            val sw = pendingSegW; val sh = m.size / max(1, sw)
+            val bb = ByteBuffer.allocateDirect(m.size).order(ByteOrder.nativeOrder())
             for (v in m) bb.put((v.coerceIn(0f, 1f) * 255f).toInt().toByte())
             bb.position(0)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texSeg)
-            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, aW, aH, 0, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, bb)
-            segOn = true
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, sw, sh, 0, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, bb)
+            segRect = pendingSegRect; segOn = true
         }
         val faceNow = o.enabled && meshReady && SystemClock.uptimeMillis() - faceSeen < 400
         faceAlpha += ((if (faceNow) 1f else 0f) - faceAlpha) * 0.25f
@@ -376,6 +393,7 @@ class LivePreview(
         GLES30.glUniform2f(u(p, "uPx"), 1f / workW, 1f / workH)
         GLES30.glUniform1f(u(p, "uFace"), faceAlpha)
         GLES30.glUniform1f(u(p, "uSegOn"), if (segOn) 1f else 0f)
+        GLES30.glUniform4f(u(p, "uSegR"), segRect[0], segRect[1], segRect[2], segRect[3])
         GLES30.glUniform4f(u(p, "uSkinStats"), uni.mL, uni.sL, uni.muA, uni.muB)
         GLES30.glUniform1f(u(p, "uSat"), uni.sat)
         GLES30.glUniform3f(u(p, "uLipC"), uni.lipL, uni.lipA, uni.lipB)
@@ -403,43 +421,64 @@ class LivePreview(
 
     // ------------------------------------------------------------------ IA (outra thread)
 
-    private fun analyze(px: IntArray, ts: Long, o: BeautyOptions) {
+    @Volatile private var pendingScale = 1f
+    @Volatile private var pendingSegW = 1
+
+    /** [rect]: região analisada (normalizada, em cima à esquerda) — a imagem [w]×[h] é esse recorte. */
+    private fun analyze(px: IntArray, w: Int, h: Int, rect: FloatArray, ts: Long, o: BeautyOptions) {
         try {
             val lm = landmarker ?: return
-            val bmp = Bitmap.createBitmap(px, aW, aH, Bitmap.Config.ARGB_8888)
+            val bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
             val mp = BitmapImageBuilder(bmp).build()
-            val res = lm.detectForVideo(mp, ts)
-            val face = res.faceLandmarks().firstOrNull()
-            if (face != null && face.size >= LiveFaceModel.NV) {
-                val n = LiveFaceModel.NV
-                val nx = FloatArray(n) { face[it].x() * aW }; val ny = FloatArray(n) { face[it].y() * aH }; val nz = FloatArray(n) { face[it].z() * aW }
-                // suavização temporal (menos tremor da maquiagem)
-                val sx = smX; val sy = smY; val sz = smZ
-                if (sx != null && sy != null && sz != null && System.nanoTime() - lastAiNs < 300_000_000L) {
-                    var move = 0f
-                    for (i in 0 until n) move = max(move, kotlin.math.abs(nx[i] - sx[i]) + kotlin.math.abs(ny[i] - sy[i]))
-                    val k = if (move > 6f) 0.85f else 0.55f   // movimento grande: segue rápido
-                    for (i in 0 until n) { sx[i] += (nx[i] - sx[i]) * k; sy[i] += (ny[i] - sy[i]) * k; sz[i] += (nz[i] - sz[i]) * k }
-                } else { smX = nx; smY = ny; smZ = nz }
-                lastAiNs = System.nanoTime()
+            val face = lm.detect(mp).faceLandmarks().firstOrNull()
+            val n = LiveFaceModel.NV
+            if (face != null && face.size >= n) {
+                lost = 0
+                // pontos na imagem inteira (pixels do preview) -> filtro One Euro
+                val raw = FloatArray(n * 3)
+                for (i in 0 until n) {
+                    raw[i * 3] = (rect[0] + face[i].x() * rect[2]) * workW
+                    raw[i * 3 + 1] = (rect[1] + face[i].y() * rect[3]) * workH
+                    raw[i * 3 + 2] = face[i].z() * rect[2] * workW
+                }
+                val f = euro.filter(raw, ts)
+                // próximo recorte: quadrado de 1,7× o rosto, centrado
+                var mnx = Float.MAX_VALUE; var mxx = -Float.MAX_VALUE; var mny = Float.MAX_VALUE; var mxy = -Float.MAX_VALUE
+                for (i in 0 until n) { mnx = min(mnx, f[i * 3]); mxx = max(mxx, f[i * 3]); mny = min(mny, f[i * 3 + 1]); mxy = max(mxy, f[i * 3 + 1]) }
+                val side = max(max(mxx - mnx, mxy - mny) * 1.7f, 64f)
+                val cx = (mnx + mxx) / 2f; val cy = (mny + mxy) / 2f
+                cropRect = floatArrayOf((cx - side / 2) / workW, (cy - side / 2) / workH, side / workW, side / workH)
+                // coordenadas no recorte atual (para medir cor da pele/boca nesta imagem)
+                val xs = FloatArray(n) { (f[it * 3] / workW - rect[0]) / rect[2] * w }
+                val ys = FloatArray(n) { (f[it * 3 + 1] / workH - rect[1]) / rect[3] * h }
+                val zs = FloatArray(n) { f[it * 3 + 2] / (rect[2] * workW) * w }
                 val L = FloatArray(px.size); val A = FloatArray(px.size); val B = FloatArray(px.size)
                 BeautyEngine.toLab(px, L, A, B)
-                LiveFaceModel.compute(smX!!, smY!!, smZ!!, aW, aH, L, A, B, o, tris)?.let {
-                    pending = it
+                LiveFaceModel.compute(xs, ys, zs, w, h, L, A, B, o, tris)?.let { r ->
+                    // posições da malha na tela inteira
+                    for (i in 0 until n) {
+                        val k = i * LiveFaceModel.STRIDE
+                        r.vbo[k] = f[i * 3] / workW * 2f - 1f
+                        r.vbo[k + 1] = 1f - f[i * 3 + 1] / workH * 2f
+                    }
+                    pendingScale = rect[2] * workW / w
+                    pending = r
                     faceSeen = SystemClock.uptimeMillis()
                 }
-            }
+            } else if (++lost >= 2) { cropRect = null; euro.reset() }   // perdeu o rosto: procura na imagem toda
             // segmentação pele/cabelo: a cada 3 análises
             if (aiCount++ % 3 == 0) segmenter?.let { sg ->
                 val r = sg.segment(mp)
                 val masks = r.confidenceMasks().orElse(null)
-                if (masks != null && masks.size >= 4 && masks[3].width == aW && masks[3].height == aH) {
+                if (masks != null && masks.size >= 4) {
                     fun read(i: Int): FloatArray {
                         val b = ByteBufferExtractor.extract(masks[i]).order(ByteOrder.nativeOrder()).asFloatBuffer()
                         return FloatArray(b.remaining()).also { b.get(it) }
                     }
-                    val f = read(3); val b2 = read(2)
-                    pendingSeg = FloatArray(f.size) { f[it] + b2[it] }
+                    val fm = read(3); val b2 = read(2)
+                    pendingSegW = masks[3].width
+                    pendingSegRect = rect.copyOf()
+                    pendingSeg = FloatArray(fm.size) { fm[it] + b2[it] }
                 }
             }
             bmp.recycle()
@@ -469,6 +508,20 @@ uniform mat4 uTex;
 in vec2 vUv;
 out vec4 o;
 void main() { o = vec4(texture(uOes, (uTex * vec4(vUv, 0.0, 1.0)).xy).rgb, 1.0); }
+"""
+
+        private const val FS_CROP = """#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision mediump float;
+uniform samplerExternalOES uOes;
+uniform mat4 uTex;
+uniform vec4 uCrop;
+in vec2 vUv;
+out vec4 o;
+void main() {
+    vec2 s = vec2(uCrop.x + vUv.x * uCrop.z, 1.0 - (uCrop.y + (1.0 - vUv.y) * uCrop.w));
+    o = vec4(texture(uOes, (uTex * vec4(s, 0.0, 1.0)).xy).rgb, 1.0);
+}
 """
 
         /** Bilateral separável: média ponderada pela distância e pela diferença de brilho (preserva bordas). */
@@ -537,6 +590,7 @@ uniform float uLodMask;
 uniform vec2 uPx;
 uniform float uFace;
 uniform float uSegOn;
+uniform vec4 uSegR;
 uniform vec4 uSkinStats;
 uniform float uSat;
 uniform vec3 uLipC;
@@ -589,7 +643,9 @@ void main() {
     float cov = m1.a;
     vec3 lb = lab(c);
     float L = lb.x; float A = lb.y; float B = lb.z;
-    float seg = uSegOn > 0.5 ? clamp(texture(uSeg, vec2(vUv.x, 1.0 - vUv.y)).r * 1.25, 0.0, 1.0) : 1.0;
+    vec2 su = vec2((vUv.x - uSegR.x) / uSegR.z, (1.0 - vUv.y - uSegR.y) / uSegR.w);
+    float inS = step(0.0, su.x) * step(su.x, 1.0) * step(0.0, su.y) * step(su.y, 1.0);
+    float seg = uSegOn > 0.5 ? clamp(texture(uSeg, su).r * 1.25, 0.0, 1.0) * inS : 1.0;
     vec3 meanLab = lab(textureLod(uHalf, vUv, uLodMean).rgb);
     vec3 wideLab = lab(textureLod(uHalf, vUv, uLodWide).rgb);
 

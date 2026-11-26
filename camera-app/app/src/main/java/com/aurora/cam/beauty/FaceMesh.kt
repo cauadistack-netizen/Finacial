@@ -11,6 +11,7 @@ import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
 import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter
 import java.nio.ByteOrder
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -40,7 +41,30 @@ class FaceMesh(private val ctx: Context) {
      * para ficar em pé (a orientação EXIF): o detector funciona com o rosto em pé.
      * Devolve os pontos já nas coordenadas (pixels) de [bmp].
      */
-    fun detect(bmp: Bitmap, rotationDeg: Int): BeautyEngine.Face? = try {
+    /**
+     * Duas passadas: acha o rosto na imagem reduzida e roda de novo num recorte quadrado só do
+     * rosto (1,7× o tamanho) em 640 px — os pontos ficam ~2× mais precisos (boca e olhos).
+     */
+    fun detect(bmp: Bitmap, rotationDeg: Int): BeautyEngine.Face? {
+        val first = detectOnce(bmp, rotationDeg) ?: return null
+        return try {
+            var mnx = Float.MAX_VALUE; var mxx = -Float.MAX_VALUE; var mny = Float.MAX_VALUE; var mxy = -Float.MAX_VALUE
+            for (i in 0 until min(468, first.x.size)) { mnx = min(mnx, first.x[i]); mxx = max(mxx, first.x[i]); mny = min(mny, first.y[i]); mxy = max(mxy, first.y[i]) }
+            val side = (max(mxx - mnx, mxy - mny) * 1.7f).toInt()
+            val cx = (mnx + mxx) / 2f; val cy = (mny + mxy) / 2f
+            val x0 = (cx - side / 2f).toInt().coerceIn(0, bmp.width - 1); val y0 = (cy - side / 2f).toInt().coerceIn(0, bmp.height - 1)
+            val sw = min(side, bmp.width - x0); val sh = min(side, bmp.height - y0)
+            if (sw < 64 || sh < 64 || side < 64) return first
+            val crop = Bitmap.createBitmap(bmp, x0, y0, sw, sh)
+            val second = detectOnce(crop, rotationDeg)
+            crop.recycle()
+            if (second == null) first
+            else BeautyEngine.Face(FloatArray(second.x.size) { second.x[it] + x0 }, FloatArray(second.y.size) { second.y[it] + y0 },
+                second.facing, second.up, second.normals)
+        } catch (e: Throwable) { Log.w("AuroraBeauty", "2ª passada", e); first }
+    }
+
+    private fun detectOnce(bmp: Bitmap, rotationDeg: Int): BeautyEngine.Face? = try {
         val s = 640f / max(bmp.width, bmp.height)
         val m = Matrix().apply { postScale(s, s); postRotate(rotationDeg.toFloat()) }
         val small = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)

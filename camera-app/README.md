@@ -47,6 +47,7 @@ O mesmo processamento aparece no preview. Se a GPU falhar, o app volta sozinho p
 - Preservação do tom: a cor média da pele depois do efeito é forçada a ser igual à original (não clareia).
 - Barba/bigode/sobrancelhas detectados e excluídos automaticamente.
 - Lip tint (natural, berry, coral, tijolo, cacau), blush (terracota, pêssego, rosado, bronze) e iluminador (dourado, champagne, bronze), com intensidade; o iluminador fica mais forte onde a superfície encara a luz.
+- Na foto, a malha também roda em duas passadas (recorte do rosto em alta resolução).
 - Pele forte mas natural: além da suavização, remove pontualmente espinhas, manchinhas e vermelhidão (fechamento morfológico), devolvendo só textura do tamanho de poro.
 - Glow (aspecto úmido sem clarear), aegyo-sal, sombra, lip tint em degradê (coreano) com brilho labial, blush mais alto (coreano).
 - IA de segmentação (MediaPipe Selfie Multiclass, Apache 2.0) separa pele do rosto de cabelo, fone, mão e fundo pixel a pixel.
@@ -64,6 +65,7 @@ O modelo `face_landmarker.task` é do Google MediaPipe (Apache 2.0).
   a cada 3 análises, medição da cor da pele/boca e estimativa da direção/dureza da luz.
 - GPU a cada quadro: a malha é desenhada com "pesos" por vértice (pele, lábio, blush, iluminador, olheira, glow, barba)
   → máscaras suaves; filtro bilateral separável + mipmaps; composição final em Lab com as mesmas fórmulas da foto.
+- Rastreio do rosto em duas passadas: depois de achar o rosto, a IA analisa um recorte 320×320 só dele (erro médio cai de 0,64% para 0,33% do rosto; boca de 0,65% para 0,33%), com filtro One Euro (tremor parado −70%, sem atraso perceptível).
 - Conferido com um emulador numpy dos shaders nas fotos de calibração (preview ≈ foto final); shaders validados com glslang.
 - A foto salva continua com o processamento completo.
 
