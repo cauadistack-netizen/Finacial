@@ -116,10 +116,10 @@ class Settings(ctx: Context) {
 
     private fun beautyToJson(v: com.aurora.cam.beauty.BeautyOptions): org.json.JSONObject {
         val j = org.json.JSONObject()
-        j.put("v", 2)
+        j.put("v", 3)
         j.put("enabled", v.enabled)
         for ((k, x) in listOf("smooth" to v.smooth, "spots" to v.spots, "texture" to v.texture, "even" to v.even,
-            "underEye" to v.underEye, "shine" to v.shine, "softLight" to v.softLight, "glow" to v.glow, "aegyo" to v.aegyo,
+            "underEye" to v.underEye, "shine" to v.shine, "softLight" to v.softLight, "relight" to v.relight, "glow" to v.glow, "aegyo" to v.aegyo,
             "lip" to v.lip, "lipGradient" to v.lipGradient, "gloss" to v.gloss, "blush" to v.blush, "blushLift" to v.blushLift,
             "highlight" to v.highlight, "shadow" to v.shadow)) j.put(k, x.toDouble())
         j.put("lipColor", v.lipColor); j.put("blushColor", v.blushColor); j.put("blushStyle", v.blushStyle)
@@ -148,7 +148,7 @@ class Settings(ctx: Context) {
             smooth = if (old) min(f("smooth", d.smooth), d.smooth) else f("smooth", d.smooth),
             spots = if (old) d.spots else f("spots", d.spots),
             texture = if (old) d.texture else f("texture", d.texture), even = f("even", d.even), underEye = f("underEye", d.underEye),
-            shine = f("shine", d.shine), softLight = f("softLight", d.softLight), glow = f("glow", d.glow), aegyo = f("aegyo", d.aegyo),
+            shine = f("shine", d.shine), softLight = if (j.optInt("v", 1) < 3) 0f else f("softLight", d.softLight), relight = f("relight", d.relight), glow = f("glow", d.glow), aegyo = f("aegyo", d.aegyo),
             lip = f("lip", d.lip), lipColor = j.optString("lipColor", d.lipColor), lipGradient = f("lipGradient", d.lipGradient),
             gloss = f("gloss", d.gloss), blush = f("blush", d.blush), blushColor = j.optString("blushColor", d.blushColor),
             blushLift = f("blushLift", d.blushLift), blushStyle = j.optString("blushStyle", d.blushStyle), highlight = f("highlight", d.highlight),

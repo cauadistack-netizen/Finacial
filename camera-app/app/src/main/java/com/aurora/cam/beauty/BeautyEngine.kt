@@ -50,6 +50,8 @@ data class BeautyOptions(
     val underEye: Float = 0.5f,
     val shine: Float = 0.5f,
     val softLight: Float = 0.3f,
+    /** Luz automática: estima direção/dureza da luz pela malha 3D e suaviza sombras duras. */
+    val relight: Float = 0.6f,
     val glow: Float = 0.3f,
     val aegyo: Float = 0f,
     val lip: Float = 0f,
@@ -106,7 +108,7 @@ data class BeautyOptions(
             "vinho" to LabColor(32f, 24f, 8f),
         )
 
-        private val SKIN = BeautyOptions(true, smooth = 0.35f, underEye = 0.55f, shine = 0.5f, softLight = 0.2f, glow = 0.35f)
+        private val SKIN = BeautyOptions(true, smooth = 0.35f, underEye = 0.55f, shine = 0.5f, softLight = 0f, relight = 0.6f, glow = 0.35f)
 
         /** Looks prontos — cores pela orientação para pele morena de subtom quente. */
         val PRESETS = linkedMapOf(
@@ -154,7 +156,9 @@ object BeautyEngine {
     val NOSE_LOW = intArrayOf(48,64,98,97,2,326,327,294,278,344,440,275,4,45,220,115)
     val NOSE_BRIDGE = intArrayOf(168,197,195,5,4,45,275)
 
-    class Face(val x: FloatArray, val y: FloatArray, val facing: FloatArray, val up: FloatArray)
+    class Face(val x: FloatArray, val y: FloatArray, val facing: FloatArray, val up: FloatArray,
+               /** normais unitárias por vértice [nx, ny, nz] (para estimar a luz) */
+               val normals: Array<FloatArray>? = null)
 
     // ------------------------------------------------------------------ Lab
 
@@ -388,21 +392,37 @@ object BeautyEngine {
         val cheeks = c.polys(CHEEK_R, CHEEK_L)
         val st = c.stats(cheeks)
         val mL = st[0]; val sL = st[1]; val muA = st[2]; val muB = st[3]
-        var saa = 0.0; var sbb = 0.0; var sab = 0.0; var cnt = 0
+        // cor da pele independente da luz: croma relativo ao brilho (pele na sombra mantém a proporção)
+        val Lsm = gaussOf(c, L, fw * 0.004f)
+        val Asm = gaussOf(c, A, fw * 0.004f); val Bsm = gaussOf(c, B, fw * 0.004f)
+        val nA = FloatArray(n) { Asm[it] / (Lsm[it] + 5f) }
+        val nB = FloatArray(n) { Bsm[it] / (Lsm[it] + 5f) }
+        val refIdx = ArrayList<Int>()
         run {
             val vals = ArrayList<Float>(); for (i in 0 until n) if (cheeks[i] > 0.5f) vals += L[i]
             vals.sort()
             val lo = vals[vals.size / 10]; val hi = vals[vals.size * 9 / 10]
-            for (i in 0 until n) if (cheeks[i] > 0.5f && L[i] > lo && L[i] < hi) {
-                val da = A[i] - muA; val db = B[i] - muB
-                saa += da * da; sbb += db * db; sab += da * db; cnt++
-            }
+            for (i in 0 until n) if (cheeks[i] > 0.5f && L[i] > lo && L[i] < hi) refIdx += i
         }
+        val sc = mL + 5f
+        var muNA = 0.0; var muNB = 0.0
+        for (i in refIdx) { muNA += nA[i]; muNB += nB[i] }
+        muNA /= refIdx.size; muNB /= refIdx.size
+        var saa = 0.0; var sbb = 0.0; var sab = 0.0
+        for (i in refIdx) {
+            val da = (nA[i] - muNA) * sc; val db = (nB[i] - muNB) * sc
+            saa += da * da; sbb += db * db; sab += da * db
+        }
+        val cnt = refIdx.size
         val cAA = (saa / max(cnt - 1, 1)).toFloat() + 4f
         val cBB = (sbb / max(cnt - 1, 1)).toFloat() + 4f
         val cAB = (sab / max(cnt - 1, 1)).toFloat()
         val det = cAA * cBB - cAB * cAB
         val iAA = cBB / det; val iBB = cAA / det; val iAB = -cAB / det
+        // pelo preto/escuro é quase sem cor; a pele na sombra continua colorida
+        val A6 = gaussOf(c, A, fw * 0.006f); val B6 = gaussOf(c, B, fw * 0.006f); val L6 = gaussOf(c, L, fw * 0.006f)
+        val satR = FloatArray(n) { hypot(A6[it], B6[it]) / (L6[it] + 5f) }
+        val satSkin = median(refIdx.map { satR[it] })
 
         // pelos: muito escuro = pelo; moderadamente escuro só com textura de fios
         // (sombra lisa e manchinhas isoladas NÃO são pelo)
@@ -424,15 +444,16 @@ object BeautyEngine {
         val dark0 = FloatArray(n)
         val pcA = FloatArray(n)
         for (i in 0 until n) {
-            val da = A[i] - muA; val db = B[i] - muB
+            val da = ((nA[i] - muNA) * sc).toFloat(); val db = ((nB[i] - muNB) * sc).toFloat()
             pcA[i] = exp(-(da * da * iAA + 2f * da * db * iAB + db * db * iBB) / 18f)
+            val hairness = ((0.8f * satSkin - satR[i]) / (0.35f * satSkin)).coerceIn(0f, 1f)
             val std = sqrt(max(0f, L2b[i] - Lb[i] * Lb[i]))
             val tex = ((std - 0.6f * sL) / (0.6f * sL)).coerceIn(0f, 1f)
             val very = ((mL - 4f * sL - Lb[i]) / (1.2f * sL)).coerceIn(0f, 1f)
             val mod = ((mL - 2.6f * sL - Lb[i]) / (1.2f * sL)).coerceIn(0f, 1f)
             val mod2 = ((mL - 1.5f * sL - Lb[i]) / sL).coerceIn(0f, 1f)
             val lowFace = ((0.6f - tAxis[i]) / 0.15f).coerceIn(0f, 1f)   // barba não cresce na testa
-            dark0[i] = max(max(very, mod * tex * lowFace), beardZone[i] * mod2)
+            dark0[i] = max(max(very, mod * tex * lowFace) * hairness, beardZone[i] * mod2)
         }
         val dark = dark0
         val darkF = gaussOf(c, dark0, fw * 0.004f)
@@ -553,6 +574,18 @@ object BeautyEngine {
             umap = gaussOf(c, read(bmpU), fw * 0.02f).also { for (i in it.indices) it[i] = it[i].coerceIn(0f, 1f) }
             bmpF.recycle(); bmpU.recycle()
         }
+        // ---------------- luz automática: estima de onde vem a luz e para onde reflete ----------------
+        val LT: LightResult? = if (face.normals != null && (o.relight > 0f || o.highlight > 0f || o.glow > 0f))
+            estimateLight(c, L, skin, face.normals, tris, o.relight) else null
+        if (LT != null && o.relight > 0f) {
+            for (i in 0 until n) {
+                val f0 = LT.factor[i]
+                if (f0 == 1f) continue
+                val t0 = (oL[i].coerceIn(0f, 100f) + 16f) / 116f
+                val y = (t0 * t0 * t0 * f0).coerceIn(0f, 1f)
+                oL[i] = 116f * cbrt(y) - 16f
+            }
+        }
         if (o.softLight > 0f) {
             val lb = gaussOf(c, oL, fw * 0.05f)
             for (i in 0 until n) {
@@ -605,7 +638,8 @@ object BeautyEngine {
             val gm0 = gaussOf(c, c.mc.toFloat(), fw * 0.06f)
             val lb = gaussOf(c, oL, fw * 0.03f)
             for (i in 0 until n) {
-                val gm = gm0[i] * skin[i] * (0.3f + 0.7f * fmap[i])
+                val where = if (LT != null) 0.5f * fmap[i] + 0.5f * (LT.spec[i] * 1.5f).coerceIn(0f, 1f) else fmap[i]
+                val gm = gm0[i] * skin[i] * (0.3f + 0.7f * where)
                 if (gm <= 0f) continue
                 oL[i] += o.glow * gm * max(0f, oL[i] - lb[i] + 0.25f * sL) * 0.9f
             }
@@ -762,7 +796,9 @@ object BeautyEngine {
             }
             val hm = gaussOf(c, hm0, fw * 0.035f)
             for (i in 0 until n) {
-                val sheen = (0.3f + 0.7f * (0.6f * fmap[i] + 0.4f * umap[i])).coerceIn(0f, 1f)
+                // brilho onde a luz bate (n·l) e onde ela reflete de volta para a câmera
+                val sheen = if (LT != null) (0.3f + 0.7f * (0.55f * LT.ndl[i] + 0.45f * (LT.spec[i] * 1.5f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
+                    else (0.3f + 0.7f * (0.6f * fmap[i] + 0.4f * umap[i])).coerceIn(0f, 1f)
                 val k = (hm[i] * skin[i] * o.highlight * sheen * 1.6f).coerceIn(0f, 0.95f)
                 if (k <= 0f) continue
                 oL[i] += k * oL[i].coerceIn(0f, 100f) * 0.28f * (T.l / 88f)
@@ -777,6 +813,125 @@ object BeautyEngine {
         fromLab(oL, oA, oB, c.px)
         bmp.setPixels(c.px, 0, cw, c.x0, c.y0, cw, ch)
         c.mc.bmp.recycle()
+    }
+
+    // ------------------------------------------------------------------ estimativa de luz
+
+    class LightResult(val factor: FloatArray, val ndl: FloatArray, val spec: FloatArray,
+                      val dir: FloatArray, val hardness: Float, val quality: Float)
+
+    /** Preenche um triângulo com [v] (rasterização simples por centro de pixel). */
+    private fun fillTri(dst: FloatArray, w: Int, h: Int, x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, v: Float) {
+        val minX = max(0, kotlin.math.floor(min(x0, min(x1, x2))).toInt()); val maxX = min(w - 1, kotlin.math.ceil(max(x0, max(x1, x2))).toInt())
+        val minY = max(0, kotlin.math.floor(min(y0, min(y1, y2))).toInt()); val maxY = min(h - 1, kotlin.math.ceil(max(y0, max(y1, y2))).toInt())
+        val area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+        if (abs(area) < 1e-6f) return
+        for (yy in minY..maxY) for (xx in minX..maxX) {
+            val px = xx.toFloat(); val py = yy.toFloat()
+            val w0 = (x1 - px) * (y2 - py) - (y1 - py) * (x2 - px)
+            val w1 = (x2 - px) * (y0 - py) - (y2 - py) * (x0 - px)
+            val w2 = (x0 - px) * (y1 - py) - (y0 - py) * (x1 - px)
+            if ((w0 >= 0 && w1 >= 0 && w2 >= 0) || (w0 <= 0 && w1 <= 0 && w2 <= 0)) dst[yy * w + xx] = v
+        }
+    }
+
+    /**
+     * Ajusta Y ≈ a + b·n (iluminação de 1ª ordem) nos vértices de pele, com mínimos quadrados
+     * robustos. b aponta para a luz; |b|/a é a "dureza". Depois:
+     *  - fator de luz: atenua a parte direcional (sombras duras) mantendo volume e brilho médio;
+     *  - n·l: onde a luz bate; reflexo: onde a luz volta para a câmera (vetor meio-caminho).
+     */
+    private fun estimateLight(c: Ctx, L: FloatArray, skin: FloatArray, nv: Array<FloatArray>, tris: IntArray, strength: Float): LightResult? {
+        val cw = c.cw; val ch = c.ch; val n = c.n; val fw = c.fw
+        val Lb = gaussOf(c, L, fw * 0.01f)
+        val rows = ArrayList<FloatArray>(); val ys = ArrayList<Float>(); val ws0 = ArrayList<Float>()
+        for (i in nv[0].indices) {
+            val x = c.fx[i].toInt(); val y = c.fy[i].toInt()
+            if (x < 0 || y < 0 || x >= cw || y >= ch) continue
+            val sk = skin[y * cw + x]
+            if (sk <= 0.6f) continue
+            val t0 = (Lb[y * cw + x].coerceIn(0f, 100f) + 16f) / 116f
+            rows += floatArrayOf(1f, nv[0][i], nv[1][i], nv[2][i]); ys += t0 * t0 * t0; ws0 += sk
+        }
+        if (ys.size < 40) return null
+        val m = ys.size
+        val w = DoubleArray(m) { ws0[it].toDouble() }
+        var coef = DoubleArray(4)
+        repeat(3) {
+            val M = Array(4) { DoubleArray(4) }; val v = DoubleArray(4)
+            for (k in 0 until m) { val r = rows[k]; for (a in 0..3) { v[a] += w[k] * r[a] * ys[k]; for (b in 0..3) M[a][b] += w[k] * r[a] * r[b] } }
+            coef = solve4(M, v) ?: return null
+            var s2 = 0.0; var s = 0.0
+            val res = DoubleArray(m) { k -> ys[k] - (0..3).sumOf { coef[it] * rows[k][it] } }
+            for (k in 0 until m) { s += res[k]; s2 += res[k] * res[k] }
+            val sd = sqrt(max(0.0, s2 / m - (s / m) * (s / m))) + 1e-6
+            for (k in 0 until m) if (abs(res[k]) > 2.2 * sd) w[k] *= 0.1
+        }
+        var sw = 0.0; var sy = 0.0
+        for (k in 0 until m) { sw += w[k]; sy += w[k] * ys[k] }
+        val ym = sy / sw
+        var ssr = 0.0; var sst = 0.0
+        for (k in 0 until m) {
+            val pred = (0..3).sumOf { coef[it] * rows[k][it] }
+            ssr += w[k] * (ys[k] - pred) * (ys[k] - pred); sst += w[k] * (ys[k] - ym) * (ys[k] - ym)
+        }
+        val r2 = (1 - ssr / max(sst, 1e-12)).toFloat()
+        val a = coef[0].toFloat(); val b = floatArrayOf(coef[1].toFloat(), coef[2].toFloat(), coef[3].toFloat())
+        val bn = sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2])
+        if (bn < 1e-5f || r2 < 0.25f) return null
+        val hard = bn / max(a, 1e-4f)
+        val ld = floatArrayOf(b[0] / bn, b[1] / bn, b[2] / bn)
+
+        // mapas de normais por pixel (média por triângulo, suavizada e renormalizada)
+        val mx = FloatArray(n); val my = FloatArray(n); val mz = FloatArray(n); val cov = FloatArray(n)
+        var t = 0
+        while (t + 2 < tris.size) {
+            val i0 = tris[t]; val i1 = tris[t + 1]; val i2 = tris[t + 2]; t += 3
+            val X0 = c.fx[i0]; val Y0 = c.fy[i0]; val X1 = c.fx[i1]; val Y1 = c.fy[i1]; val X2 = c.fx[i2]; val Y2 = c.fy[i2]
+            fillTri(mx, cw, ch, X0, Y0, X1, Y1, X2, Y2, (nv[0][i0] + nv[0][i1] + nv[0][i2]) / 3f)
+            fillTri(my, cw, ch, X0, Y0, X1, Y1, X2, Y2, (nv[1][i0] + nv[1][i1] + nv[1][i2]) / 3f)
+            fillTri(mz, cw, ch, X0, Y0, X1, Y1, X2, Y2, (nv[2][i0] + nv[2][i1] + nv[2][i2]) / 3f)
+            fillTri(cov, cw, ch, X0, Y0, X1, Y1, X2, Y2, 1f)
+        }
+        val sg = fw * 0.02f
+        val gx = gaussOf(c, mx, sg); val gy = gaussOf(c, my, sg); val gz = gaussOf(c, mz, sg); val gc = gaussOf(c, cov, sg)
+        val lam = 1f - strength * 0.85f * ((hard - 0.2f) / 0.6f).coerceIn(0f, 1f)
+        val ratio = FloatArray(n); val wv = FloatArray(n)
+        val ndl = FloatArray(n); val spec = FloatArray(n)
+        var hx = ld[0]; var hy = ld[1]; var hz = ld[2] - 1f
+        val hl = sqrt(hx * hx + hy * hy + hz * hz) + 1e-6f; hx /= hl; hy /= hl; hz /= hl
+        var num = 0.0; var den = 0.0
+        for (i in 0 until n) {
+            val cv = max(gc[i], 1e-3f)
+            var nx = gx[i] / cv; var ny = gy[i] / cv; var nz = gz[i] / cv
+            val nl = sqrt(nx * nx + ny * ny + nz * nz) + 1e-6f; nx /= nl; ny /= nl; nz /= nl
+            val covc = gc[i].coerceIn(0f, 1f)
+            val S = a + b[0] * nx + b[1] * ny + b[2] * nz
+            val T = a + lam * (S - a)
+            ratio[i] = (T / max(S, a * 0.15f)).coerceIn(0.8f, 2.2f)
+            wv[i] = skin[i] * (covc * 1.2f).coerceIn(0f, 1f)
+            num += ratio[i] * wv[i]; den += wv[i]
+            ndl[i] = (nx * ld[0] + ny * ld[1] + nz * ld[2]).coerceIn(0f, 1f) * covc
+            spec[i] = (nx * hx + ny * hy + nz * hz).coerceIn(0f, 1f).pow(12) * covc
+        }
+        val mean = (num / max(den, 1e-6)).toFloat()
+        val factor = FloatArray(n) { i -> 1f + wv[i] * (ratio[i] / mean - 1f) }
+        return LightResult(factor, ndl, spec, ld, hard, r2)
+    }
+
+    private fun solve4(M: Array<DoubleArray>, v: DoubleArray): DoubleArray? {
+        val a = Array(4) { r -> DoubleArray(5) { c -> if (c < 4) M[r][c] else v[r] } }
+        for (col in 0..3) {
+            var piv = col
+            for (r in col + 1..3) if (abs(a[r][col]) > abs(a[piv][col])) piv = r
+            if (abs(a[piv][col]) < 1e-12) return null
+            val tmp = a[col]; a[col] = a[piv]; a[piv] = tmp
+            for (r in 0..3) if (r != col) {
+                val f = a[r][col] / a[col][col]
+                for (c in col..4) a[r][c] -= f * a[col][c]
+            }
+        }
+        return DoubleArray(4) { a[it][4] / a[it][it] }
     }
 
     // ------------------------------------------------------------------ copiar make de uma foto

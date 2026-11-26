@@ -1323,6 +1323,7 @@ class MainActivity : Activity(), SensorEventListener {
         bar("Textura (poros)", b.texture) { save(cur().copy(texture = it)) }
         bar("Olheiras", b.underEye) { save(cur().copy(underEye = it)) }
         bar("Oleosidade", b.shine) { save(cur().copy(shine = it)) }
+        bar("Luz automática (IA)", b.relight) { save(cur().copy(relight = it)) }
         bar("Luz suave 3D", b.softLight) { save(cur().copy(softLight = it)) }
         bar("Glow", b.glow) { save(cur().copy(glow = it)) }
         bar("Aegyo-sal", b.aegyo) { save(cur().copy(aegyo = it)) }

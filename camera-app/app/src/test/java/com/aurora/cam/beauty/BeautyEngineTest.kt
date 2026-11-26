@@ -33,13 +33,14 @@ class BeautyEngineTest {
             val y = FloatArray(n) { lmTxt[it * 3 + 1] * bmp.height }
             val z = FloatArray(n) { lmTxt[it * 3 + 2] * bmp.width }
             val (facing, up) = FaceMesh.computeNormals(x, y, z, tris)
+            val vn = FaceMesh.vertexNormals(x, y, z, tris)
             if (base == "b552abcb") {
                 // ida e volta da cópia de make
                 for (look in listOf("Coreano", "Marcante")) {
                     val p = BeautyOptions.PRESETS[look]!!.copy(smooth = 0f, spots = 0f, underEye = 0f, shine = 0f, softLight = 0f, glow = 0f, aegyo = 0f)
                     val r = bmp.copy(Bitmap.Config.ARGB_8888, true)
-                    BeautyEngine.apply(r, BeautyEngine.Face(x, y, facing, up), tris, p)
-                    val (o, found) = BeautyEngine.extract(r, BeautyEngine.Face(x, y, facing, up), BeautyOptions())
+                    BeautyEngine.apply(r, BeautyEngine.Face(x, y, facing, up, vn), tris, p)
+                    val (o, found) = BeautyEngine.extract(r, BeautyEngine.Face(x, y, facing, up, vn), BeautyOptions())
                     println("EXTRAI $look: $found lip=${o.custom?.lip} grad=${o.lipGradient} blush=${o.custom?.blush}")
                 }
             }
@@ -57,7 +58,7 @@ class BeautyEngineTest {
             for ((name, opt) in BeautyOptions.PRESETS) {
                 val b = bmp.copy(Bitmap.Config.ARGB_8888, true)
                 val t0 = System.currentTimeMillis()
-                BeautyEngine.apply(b, BeautyEngine.Face(x, y, facing, up), tris, opt, sampler)
+                BeautyEngine.apply(b, BeautyEngine.Face(x, y, facing, up, vn), tris, opt, sampler)
                 println("$base $name: ${System.currentTimeMillis() - t0} ms (${b.width}x${b.height})")
                 File(dir, "$base.kt_$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }

@@ -58,6 +58,7 @@ class FaceMesh(private val ctx: Context) {
             val py = FloatArray(n) { uy[it] * sh }
             val pz = FloatArray(n) { lms[it].z() * sw }
             val (facing, up) = computeNormals(px, py, pz, tris)
+            val vn = vertexNormals(px, py, pz, tris)
             // volta para as coordenadas do bitmap original
             val W = bmp.width.toFloat()
             val H = bmp.height.toFloat()
@@ -73,7 +74,7 @@ class FaceMesh(private val ctx: Context) {
                 }
                 x[i] = nx * W; y[i] = ny * H
             }
-            BeautyEngine.Face(x, y, facing, up)
+            BeautyEngine.Face(x, y, facing, up, vn)
         }
     } catch (e: Throwable) {
         Log.e("AuroraBeauty", "detecção de rosto", e)
@@ -138,6 +139,15 @@ class FaceMesh(private val ctx: Context) {
     companion object {
     /** Normais por vértice: quanto cada ponto encara a câmera e quanto aponta para cima. */
     fun computeNormals(x: FloatArray, y: FloatArray, z: FloatArray, t: IntArray): Pair<FloatArray, FloatArray> {
+        val v = vertexNormals(x, y, z, t)
+        val n = x.size
+        val facing = FloatArray(n) { (-v[2][it]).coerceIn(0f, 1f) }
+        val up = FloatArray(n) { (-v[1][it]).coerceIn(0f, 1f) }
+        return facing to up
+    }
+
+    /** Normais unitárias por vértice [nx, ny, nz] (z negativo = encara a câmera). */
+    fun vertexNormals(x: FloatArray, y: FloatArray, z: FloatArray, t: IntArray): Array<FloatArray> {
         val n = x.size
         val nx = FloatArray(n); val ny = FloatArray(n); val nz = FloatArray(n)
         var k = 0
@@ -153,14 +163,11 @@ class FaceMesh(private val ctx: Context) {
             if (cz > 0) { cx = -cx; cy = -cy; cz = -cz }   // normal apontando para a câmera
             for (v in intArrayOf(a, b, c)) { nx[v] += cx; ny[v] += cy; nz[v] += cz }
         }
-        val facing = FloatArray(n)
-        val up = FloatArray(n)
         for (i in 0 until n) {
             val len = sqrt(nx[i] * nx[i] + ny[i] * ny[i] + nz[i] * nz[i]) + 1e-6f
-            facing[i] = (-nz[i] / len).coerceIn(0f, 1f)
-            up[i] = (-ny[i] / len).coerceIn(0f, 1f)
+            nx[i] /= len; ny[i] /= len; nz[i] /= len
         }
-        return facing to up
+        return arrayOf(nx, ny, nz)
     }
     }
 }
