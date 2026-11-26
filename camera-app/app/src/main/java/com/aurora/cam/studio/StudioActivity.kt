@@ -147,7 +147,7 @@ class StudioActivity : Activity() {
 
     // ------------------------------------------------------------------ abas
 
-    private fun tabNames() = if (r.isVideo) listOf("🎧 Festa", "✦ Adesivos", "🎞 Filtros") else listOf("🌀 3D", "✦ Adesivos", "🎞 Filtros")
+    private fun tabNames() = if (r.isVideo) listOf("🎧 Festa", "✦ Adesivos", "🎞 Filtros") else listOf("🌀 3D", "✦ Adesivos", "🎞 Filtros", "🎧 Festa")
 
     private fun buildTabs() {
         tabs.removeAllViews()
@@ -156,7 +156,8 @@ class StudioActivity : Activity() {
         when (tab) {
             0 -> if (r.isVideo) partyPanel() else parallaxPanel()
             1 -> stickerPanel()
-            else -> filterPanel()
+            2 -> filterPanel()
+            else -> partyPanel()
         }
     }
 
@@ -226,10 +227,11 @@ class StudioActivity : Activity() {
     private fun partyPanel() {
         val st = PartyFx.Style.entries
         panel.addView(Switch(this).apply {
-            text = "Edição de festa no ritmo"; setTextColor(Color.WHITE); isChecked = r.partyOn
-            setOnCheckedChangeListener { _, v -> r.partyOn = v }
+            text = if (r.isVideo) "Edição de festa no ritmo" else "Festa no 3D (parallax no ritmo)"
+            setTextColor(Color.WHITE); isChecked = if (r.isVideo) r.partyOn else r.partyPhoto
+            setOnCheckedChangeListener { _, v -> if (r.isVideo) r.partyOn = v else r.partyPhoto = v }
         })
-        chipRow(panel, st.map { it.label }, st.indexOf(r.party)) { r.party = st[it]; buildTabs() }
+        chipRow(panel, st.map { it.label }, st.indexOf(r.party)) { r.party = st[it]; if (!r.isVideo) r.partyPhoto = true; buildTabs() }
         slider(panel, { "BPM ${80 + it}" }, 90, (r.bpm - 80).roundToInt()) { r.bpm = 80f + it }
         slider(panel, { "Intensidade ${it}%" }, 150, (r.partyIntensity * 100).roundToInt()) { r.partyIntensity = it / 100f }
         hint(panel, "Escolha o BPM da música que você vai pôr no post (funk/pop ~128–130). O vídeo sai sem som para você colocar a música no Instagram/TikTok, já no ritmo.")

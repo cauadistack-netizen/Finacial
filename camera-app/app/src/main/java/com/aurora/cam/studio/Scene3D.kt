@@ -239,7 +239,7 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?) {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
     /** Desenha uma camada com a malha deformada pela profundidade. Saída em [ow, oh] com sobra [over]. */
-    private fun drawLayer(cv: Canvas, bmp: Bitmap, ow: Float, oh: Float, over: Float, c: Cam, depth: (Float, Float) -> Float) {
+    private fun drawLayer(cv: Canvas, bmp: Bitmap, ow: Float, oh: Float, over: Float, c: Cam, depth: (Float, Float) -> Float, p: Paint = paint) {
         var k = 0
         val bw = bmp.width.toFloat(); val bh = bmp.height.toFloat()
         for (j in 0..GY) for (i in 0..GX) {
@@ -251,7 +251,7 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?) {
         }
         cv.save()
         cv.scale(1f, 1f)
-        cv.drawBitmapMesh(bmp, GX, GY, verts, 0, null, 0, paint)
+        cv.drawBitmapMesh(bmp, GX, GY, verts, 0, null, 0, p)
         cv.restore()
     }
 
@@ -259,8 +259,8 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?) {
     fun overscan(amount: Float) = 1.06f + 0.07f * amount
 
     fun drawBg(cv: Canvas, ow: Float, oh: Float, c: Cam, amount: Float) = drawLayer(cv, plate, ow, oh, overscan(amount), c, ::depthBg)
-    fun drawPerson(cv: Canvas, ow: Float, oh: Float, c: Cam, amount: Float) {
-        personLayer?.let { drawLayer(cv, it, ow, oh, overscan(amount), c, ::depthPerson) }
+    fun drawPerson(cv: Canvas, ow: Float, oh: Float, c: Cam, amount: Float, p: Paint? = null) {
+        personLayer?.let { drawLayer(cv, it, ow, oh, overscan(amount), c, ::depthPerson, p ?: paint) }
     }
     fun toScreen(x: Float, y: Float, d: Float, c: Cam, amount: Float, ow: Float, oh: Float): FloatArray {
         val p = project(x, y, d, c); val o = overscan(amount)

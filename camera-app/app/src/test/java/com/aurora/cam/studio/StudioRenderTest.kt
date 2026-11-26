@@ -78,6 +78,35 @@ class StudioRenderTest {
         }
     }
 
+    /** Diva no parallax: quadros de uma frase de 8 batidas (para montar GIF de conferência). */
+    @Test
+    fun divaFrames() {
+        val dir = File(System.getProperty("aurora.beauty") ?: "")
+        assumeTrue(dir.isDirectory)
+        val base = "13aeeaa8"
+        val bb = ByteBuffer.wrap(File(dir, "$base.person.bin").readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        val mw = bb.int; val mh = bb.int
+        val m = FloatArray(mw * mh) { bb.float }
+        val photo = BitmapFactory.decodeFile(File(dir, "$base.in.png").absolutePath).copy(Bitmap.Config.ARGB_8888, false)
+        val sc = Scene3D(photo) { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] }
+        val r = StudioRenderer().apply {
+            scene = sc; motion = Scene3D.Motion.ORBIT; amount = 1.2f; partyPhoto = true; party = PartyFx.Style.DIVA; bpm = 128f
+            look = Looks.ALL.first { it.name == "Rosé" }
+        }
+        fun st(name: String) = Stickers.ALL.first { it.name == name }
+        r.stickers += Placed(st("Estrela cromada"), sc.pcx - sc.pw * 0.6f, sc.pcy - sc.ph * 0.3f, mode = Placed.Mode.ORBIT)
+        r.stickers += Placed(st("Borboleta"), sc.pcx + sc.pw * 0.6f, sc.pcy - sc.ph * 0.15f, mode = Placed.Mode.PASS)
+        val out = File(dir, "diva"); out.mkdirs()
+        val W = 300; val H = (W / r.aspect).toInt()
+        val fps = 20; val n = (8 * 60f / 128f * fps).toInt()
+        for (i in 0 until n) {
+            val b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+            r.draw(Canvas(b), W.toFloat(), H.toFloat(), i / fps.toFloat())
+            File(out, "f%03d.png".format(i)).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        println("diva: $n quadros")
+    }
+
     /** Remapeamento de tempo da festa: sem saltos absurdos e avançando no geral. */
     @Test
     fun partyTimeline() {

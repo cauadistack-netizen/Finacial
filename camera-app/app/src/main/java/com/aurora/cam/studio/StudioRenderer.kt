@@ -33,10 +33,13 @@ class StudioRenderer {
     var lookStrength = 0.7f
     val stickers = ArrayList<Placed>()
     var selected: Placed? = null
-    var party = PartyFx.Style.MIX
+    var party = PartyFx.Style.DIVA
     var bpm = 128f
     var partyIntensity = 1f
     var partyOn = true
+    /** Festa também na foto 3D (parallax no ritmo). */
+    var partyPhoto = false
+    private val partyActive get() = if (isVideo) partyOn else partyPhoto
 
     val isVideo get() = video != null
     /** Proporção (largura/altura) do conteúdo. */
@@ -45,19 +48,38 @@ class StudioRenderer {
     /** Duração sugerida do MP4 exportado. */
     fun exportSeconds(): Float = if (isVideo) {
         if (partyOn) (60f / bpm) * 32f else video!!.duration
-    } else period * 2f
+    } else if (partyPhoto) (60f / bpm) * 32f else period * 2f
 
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
     /** Desenha o quadro do tempo [t] num retângulo 0..w, 0..h. */
     fun draw(cv: Canvas, w: Float, h: Float, t: Float, showSelection: Boolean = false) {
-        val pf = if (isVideo && partyOn) PartyFx.frame(party, t, bpm, partyIntensity) else null
+        val pf = if (partyActive) PartyFx.frame(party, t, bpm, partyIntensity) else null
+        aura = pf?.sparkle ?: 0f
         val base = Looks.scaled(look, lookStrength)
         val lk = if (pf != null && pf.split > 0f) Look(base.name, base.matrix, base.grain, base.glow, base.glowTint, base.vignette, base.leak, base.date, base.vhs,
             base.rgbSplit + pf.split, base.border) else base
         Looks.draw(cv, lk, w, h, t) { c ->
-            if (pf != null && pf.punch > 0f) { val s = 1f + pf.punch; c.scale(s, s, w / 2, h / 2) }
-            if (isVideo) drawVideo(c, w, h, t, pf) else drawPhoto(c, w, h, t)
+            // zoom de impacto/diva mirando o ROSTO (na foto 3D) ou o centro (vídeo)
+            val fcx = scene?.let { it.pcx * w } ?: (w / 2); val fcy = scene?.let { (it.pcy - it.ph * 0.25f) * h } ?: (h / 2)
+            if (pf != null) {
+                c.translate(pf.shakeX * w, pf.shakeY * h)
+                val s = 1f + pf.punch + pf.faceZoom
+                if (s != 1f) c.scale(s, s, fcx, fcy)
+            }
+            if (isVideo) drawVideo(c, w, h, t, pf)
+            else if (pf == null) drawPhoto(c, w, h, t)
+            else for (l in pf.layers) {
+                // cada camada = a cena 3D num "tempo" remapeado (vai, volta, congela) — rastros coloridos por cima
+                if (l.tint != 0 || l.alpha < 0.99f) {
+                    val p = Paint().apply {
+                        alpha = (255 * l.alpha).toInt().coerceIn(0, 255)
+                        if (l.tint != 0) { colorFilter = PorterDuffColorFilter(l.tint, PorterDuff.Mode.MULTIPLY); blendMode = android.graphics.BlendMode.SCREEN }
+                    }
+                    c.saveLayer(0f, 0f, w, h, p); drawPhoto(c, w, h, max(0f, l.src)); c.restore()
+                } else drawPhoto(c, w, h, max(0f, l.src))
+            }
+            if (pf != null && pf.sparkle > 0.02f) drawSparkles(c, fcx, fcy, w, t, pf.sparkle)
         }
         if (pf != null) {
             if (pf.flash > 0f) cv.drawRect(0f, 0f, w, h, Paint().apply { color = Color.argb((255 * pf.flash).toInt().coerceIn(0, 255), 255, 255, 255) })
@@ -89,19 +111,36 @@ class StudioRenderer {
         for (s in stickers) drawSticker(c, s, s.x * w, s.y * h, 1f, 1f, w, t)
     }
 
+    /** Aura da pose (0..1), definida a cada quadro da festa. */
+    private var aura = 0f
+
     private fun drawPhoto(c: Canvas, w: Float, h: Float, t: Float) {
         val sc = scene ?: return
-        val u = (t / period) % 1f
-        val cam = sc.cam(motion, u, amount)
-        sc.drawBg(c, w, h, cam, amount)
+        // na festa a câmera dá uma volta por compasso (4 batidas) e mais ampla: o vai-e-volta aparece
+        val party = partyActive
+        val u = if (party) ((t / (4f * 60f / bpm)) % 1f) else (t / period) % 1f
+        val amt = if (party) amount * 1.5f else amount
+        val cam = sc.cam(motion, u, amt)
+        sc.drawBg(c, w, h, cam, amt)
         val front = ArrayList<() -> Unit>()
         for (s in stickers) {
             val st = stickerState(sc, s, t)
-            val p = sc.toScreen(st[0], st[1], st[3], cam, amount, w, h)
+            val p = sc.toScreen(st[0], st[1], st[3], cam, amt, w, h)
             val draw = { drawSticker(c, s, p[0], p[1], st[2], st[4], w, t) }
             if (st[5] > 0.5f) draw() else front += draw
         }
-        sc.drawPerson(c, w, h, cam, amount)
+        if (aura > 0.02f) {
+            // aura de diva: silhueta rosa/dourada brilhando atrás de você
+            val fx = sc.pcx * w; val fy = (sc.pcy - sc.ph * 0.2f) * h
+            for ((k, col) in listOf(1.06f to Color.rgb(255, 120, 210), 1.03f to Color.rgb(255, 225, 150))) {
+                c.save(); c.scale(k, k, fx, fy)
+                sc.drawPerson(c, w, h, cam, amt, Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                    colorFilter = PorterDuffColorFilter(col, PorterDuff.Mode.SRC_IN); alpha = (200 * aura).toInt().coerceIn(0, 255)
+                })
+                c.restore()
+            }
+        }
+        sc.drawPerson(c, w, h, cam, amt)
         front.forEach { it() }
     }
 
@@ -144,6 +183,25 @@ class StudioRenderer {
         c.translate(px, py); c.rotate(s.rot); c.scale(size, size)
         try { s.sticker.draw(c, t + s.phase * 3f) } catch (_: Exception) {}
         c.restoreToCount(save)
+    }
+
+    /** Explosão de brilhos em volta do rosto (momento "pose" da Diva). */
+    private fun drawSparkles(c: Canvas, cx: Float, cy: Float, w: Float, t: Float, a: Float) {
+        val sc = scene
+        // em volta do ROSTO (≈ 45% da largura da pessoa)
+        val rx = ((sc?.pw ?: 0.4f) * w * 0.42f).coerceAtLeast(w * 0.12f); val ry = rx * 1.25f
+        for (i in 0 until 18) {
+            val ang = i * 2.399f + 0.3f
+            val rr = 0.9f + 0.7f * ((i * 0.618f) % 1f)
+            val x = cx + kotlin.math.cos(ang) * rx * rr; val y = cy + kotlin.math.sin(ang) * ry * rr
+            val tw = 0.5f + 0.5f * sin(t * 9f + i * 1.7f)
+            val size = w * (0.03f + 0.045f * ((i * 0.37f) % 1f)) * (0.6f + 0.6f * tw) * a
+            val col = if (i % 3 == 0) Color.rgb(255, 215, 120) else if (i % 3 == 1) Color.rgb(255, 170, 230) else Color.WHITE
+            c.save(); c.translate(x, y); c.rotate(t * 90f + i * 20f)
+            c.drawPath(Stickers.sparkle(size * 1.8f), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col; alpha = (90 * a).toInt().coerceIn(0, 255) })
+            c.drawPath(Stickers.sparkle(size), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; alpha = (255 * a).toInt().coerceIn(0, 255) })
+            c.restore()
+        }
     }
 
     /** Adesivo sob o dedo (de cima para baixo). */

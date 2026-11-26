@@ -81,11 +81,13 @@ class VideoSource private constructor(val frames: List<ByteArray>, val fps: Floa
  */
 object PartyFx {
     enum class Style(val label: String) {
-        STUTTER("Vai e volta"), REWIND("Rebobina DJ"), VELOCITY("Velocity"), ECHO("Eco neon"), STROBE("Strobo"), MIX("Mix festa")
+        DIVA("Diva ✨"), STUTTER("Vai e volta"), REWIND("Rebobina DJ"), VELOCITY("Velocity"), ECHO("Eco neon"), STROBE("Strobo"), MIX("Mix festa")
     }
 
     class Layer(val src: Float, val alpha: Float, val tint: Int = 0)
-    class Frame(val layers: List<Layer>, val beatU: Float, val beat: Int, val punch: Float, val flash: Float, val split: Float, val dark: Float)
+    class Frame(val layers: List<Layer>, val beatU: Float, val beat: Int, val punch: Float, val flash: Float, val split: Float, val dark: Float,
+                /** zoom extra em direção ao rosto (0..) e explosão de brilhos (0..1). */
+                val faceZoom: Float = 0f, val sparkle: Float = 0f, val shakeX: Float = 0f, val shakeY: Float = 0f)
 
     private fun smooth(u: Float) = u * u * (3 - 2 * u)
 
@@ -93,13 +95,55 @@ object PartyFx {
         val B = 60f / bpm
         val k = floor(t / B).toInt()
         val u = t / B - k
-        val style = if (style0 == Style.MIX) arrayOf(Style.VELOCITY, Style.STUTTER, Style.REWIND, Style.ECHO)[(k / 8) % 4] else style0
+        val style = if (style0 == Style.MIX) arrayOf(Style.DIVA, Style.STUTTER, Style.REWIND, Style.VELOCITY, Style.ECHO)[(k / 8) % 5] else style0
         val hit = exp(-u * 7f)
         var punch = 0.07f * intensity * hit
         var flash = 0f
         var split = 0.004f * intensity * hit
         var dark = 0f
+        var faceZoom = 0f; var sparkle = 0f; var shx = 0f; var shy = 0f
         val layers: List<Layer> = when (style) {
+            Style.DIVA -> {
+                // frase de 8 batidas: ta-ta (stutter) · rebobina brilhando · câmera lenta no rosto · POSE (congela + flash + brilhos) · arranque
+                val ph = k / 8; val b = k % 8; val s0 = ph * 6 * B
+                when (b) {
+                    0, 1, 2 -> {
+                        // cada batida: metade toca, metade repete ("ta-ta")
+                        val half = if (u < 0.5f) u * 2f else (u - 0.5f) * 2f
+                        punch = 0.09f * intensity * (if (u < 0.5f) exp(-u * 12f) else exp(-(u - 0.5f) * 12f))
+                        if (b == 0) flash = 0.35f * intensity * exp(-u * 9f)
+                        listOf(Layer(s0 + (b + 0.5f * half) * B, 1f))
+                    }
+                    3 -> {
+                        val e = smooth(u)
+                        split = 0.012f * intensity * (1f - u)
+                        shx = 0.012f * intensity * kotlin.math.sin(u * 40f) * (1f - u); shy = 0.008f * intensity * kotlin.math.cos(u * 33f) * (1f - u)
+                        val s = s0 + (3f - 2f * e) * B
+                        listOf(Layer(s - 0.12f, 0.35f * intensity, 0xFFFF4FD8.toInt()), Layer(s - 0.06f, 0.45f * intensity, 0xFFFFD36B.toInt()), Layer(s, 1f))
+                    }
+                    4, 5 -> {
+                        // câmera lenta entrando no rosto
+                        val v = (b - 4 + u) / 2f
+                        faceZoom = 0.16f * intensity * smooth(v)
+                        listOf(Layer(s0 + (1f + 0.35f * v) * B, 1f))
+                    }
+                    6 -> {
+                        // POSE: congela, flash forte e brilhos
+                        faceZoom = 0.16f * intensity * (1f - 0.3f * u)
+                        flash = 0.6f * intensity * exp(-u * 7f)
+                        sparkle = exp(-u * 1.5f) * intensity
+                        punch = 0.06f * intensity * exp(-u * 8f)
+                        listOf(Layer(s0 + 1.35f * B, 1f))
+                    }
+                    else -> {
+                        // arranque: rápido, com rastro rosa/dourado
+                        val e = u * u
+                        faceZoom = 0.11f * intensity * (1f - e)
+                        val s = s0 + (1.35f + 4.65f * e) * B
+                        listOf(Layer(s - 0.15f, 0.3f * intensity, 0xFFFFD36B.toInt()), Layer(s - 0.08f, 0.4f * intensity, 0xFFFF4FD8.toInt()), Layer(s, 1f))
+                    }
+                }
+            }
             Style.STUTTER -> {
                 // cada batida de conteúdo toca duas vezes; na 2ª vez, batidas ímpares tocam para trás
                 val cb = k / 2; val rep = k % 2
@@ -135,6 +179,6 @@ object PartyFx {
             }
             Style.MIX -> listOf(Layer(t, 1f))
         }
-        return Frame(layers, u, k, punch, flash, split, dark)
+        return Frame(layers, u, k, punch, flash, split, dark, faceZoom, sparkle, shx, shy)
     }
 }
