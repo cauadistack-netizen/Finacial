@@ -34,6 +34,7 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.systemProperty("aurora.beauty", System.getProperty("aurora.beauty") ?: "")
+            it.systemProperty("aurora.live", System.getProperty("aurora.live") ?: "")
             System.getProperty("robolectric.dependency.repo.url")?.let { url -> it.systemProperty("robolectric.dependency.repo.url", url) }
         }
     }

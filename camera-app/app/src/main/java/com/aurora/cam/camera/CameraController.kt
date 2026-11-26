@@ -192,7 +192,13 @@ class CameraController(
         liveThread.quitSafely()
     }
 
+    /** Preview com beleza ao vivo (GPU + IA), nos modos FOTO e NOITE. */
+    var livePreview: com.aurora.cam.live.LivePreview? = null
+        private set
+
     private fun releasePipeline() {
+        livePreview?.let { previewSurface = null; it.release() }
+        livePreview = null
         pipeline?.release()
         pipeline = null
         glVideo = false
@@ -252,9 +258,18 @@ class CameraController(
             return
         }
 
-        texture.setDefaultBufferSize(previewSize.width, previewSize.height)
-        val prev = Surface(texture)
-        previewSurface = prev
+        val beautyNow = settings.beauty
+        if ((newMode == Mode.PHOTO || newMode == Mode.NIGHT) && beautyNow.enabled && settings.beautyLive) {
+            val lp = com.aurora.cam.live.LivePreview(ctx, texture, previewSize.width, previewSize.height, beautyNow)
+            lp.onError = { msg -> onError?.invoke("Beleza ao vivo: $msg") }
+            val input = try { withTimeoutOrNull(4000) { lp.start().await() } } catch (e: Exception) { Log.e(TAG, "live", e); null }
+            if (input != null) { livePreview = lp; previewSurface = input } else lp.release()
+        }
+        if (previewSurface == null) {
+            texture.setDefaultBufferSize(previewSize.width, previewSize.height)
+            previewSurface = Surface(texture)
+        }
+        val prev = previewSurface!!
 
         when (newMode) {
             Mode.PHOTO, Mode.NIGHT -> {

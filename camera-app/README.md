@@ -59,6 +59,14 @@ O mesmo processamento aparece no preview. Se a GPU falhar, o app volta sozinho p
 - Versão Kotlin validada contra o protótipo (diferença média < 0,2/255).
 O modelo `face_landmarker.task` é do Google MediaPipe (Apache 2.0).
 
+**Beleza ao vivo no preview (IA + GPU)** — modos FOTO/NOITE, ligado no ✨ ("Ver ao vivo no preview"):
+- IA em outra thread (~10–20×/s): malha 3D do rosto (MediaPipe, modo vídeo, suavizada no tempo), segmentação pele/cabelo
+  a cada 3 análises, medição da cor da pele/boca e estimativa da direção/dureza da luz.
+- GPU a cada quadro: a malha é desenhada com "pesos" por vértice (pele, lábio, blush, iluminador, olheira, glow, barba)
+  → máscaras suaves; filtro bilateral separável + mipmaps; composição final em Lab com as mesmas fórmulas da foto.
+- Conferido com um emulador numpy dos shaders nas fotos de calibração (preview ≈ foto final); shaders validados com glslang.
+- A foto salva continua com o processamento completo.
+
 Extras: zoom por pinça e botões (0.6x/1x/2x…), troca para lentes com ID próprio (ultra-wide/macro quando expostas), toque para focar/medir (toque longo cancela),
 timer 3/10 s, grade 3x3 / 4x4, nível eletrônico, flash/lanterna, 4:3 ou 16:9, volume = disparador,
 opção de salvar a foto original junto para comparar, e uma tela com tudo que cada câmera do aparelho expõe.

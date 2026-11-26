@@ -1243,7 +1243,12 @@ class MainActivity : Activity(), SensorEventListener {
         beautyContent.removeAllViews()
         val b = settings.beauty
         val BO = com.aurora.cam.beauty.BeautyOptions
-        fun save(nb: com.aurora.cam.beauty.BeautyOptions) { settings.beauty = nb; updateBeautyButton() }
+        fun save(nb: com.aurora.cam.beauty.BeautyOptions) {
+            val wasOn = settings.beauty.enabled
+            settings.beauty = nb; updateBeautyButton()
+            controller?.livePreview?.options = nb      // preview ao vivo acompanha os sliders
+            if (wasOn != nb.enabled && settings.beautyLive && (mode == Mode.PHOTO || mode == Mode.NIGHT)) reconfigure()
+        }
         fun title(t: String) = beautyContent.addView(TextView(this).apply {
             text = t.uppercase(); textSize = 11f; setTextColor(Color.rgb(255, 213, 79)); letterSpacing = 0.08f
             setPadding(0, dp(12), 0, dp(4))
@@ -1305,6 +1310,12 @@ class MainActivity : Activity(), SensorEventListener {
             save(if (name == "Desligado") b.copy(enabled = false) else BO.PRESETS[name]!!.copy(custom = b.custom))
             showBeauty()
         }
+        val liveSw = Switch(this).apply {
+            text = "Ver ao vivo no preview (IA + GPU)"
+            textSize = 14f; setTextColor(Color.WHITE); isChecked = settings.beautyLive
+            setOnCheckedChangeListener { _, v -> settings.beautyLive = v; if (mode == Mode.PHOTO || mode == Mode.NIGHT) reconfigure() }
+        }
+        beautyContent.addView(liveSw)
         beautyContent.addView(TextView(this).apply {
             text = "📷  Copiar make de uma foto"
             textSize = 14f; setTextColor(Color.BLACK); gravity = Gravity.CENTER
@@ -1359,7 +1370,7 @@ class MainActivity : Activity(), SensorEventListener {
         bar("Intensidade", b.shadow) { save(cur().copy(shadow = it)) }
 
         hint("Dicas para o seu tom (morena média, subtom quente): blush pêssego, coral, terracota ou vinho; iluminador pêssego/dourado (champagne tende a ficar artificial); batom vermelho fechado, tijolo, caramelo ou vinho. Berry e rosa frio podem acinzentar.")
-        hint("Aplicado nas fotos dos modos FOTO e NOITE (o preview ainda mostra sem efeito). Tudo roda no celular, sem internet.")
+        hint("Ao vivo: versão rápida no preview dos modos FOTO e NOITE. A foto salva recebe a versão completa. Tudo roda no celular, sem internet. Se esquentar ou travar, desligue \"Ver ao vivo\".")
     }
 
     // ---- copiar make de uma foto
@@ -1409,7 +1420,7 @@ class MainActivity : Activity(), SensorEventListener {
                 result == null -> status("Não consegui abrir a foto", 2500)
                 result.second == null -> status(if (result.first == "sem rosto") "Não encontrei um rosto nessa foto" else "Falha ao ler a make", 2500)
                 else -> {
-                    settings.beauty = result.second!!
+                    settings.beauty = result.second!!; controller?.livePreview?.options = settings.beauty
                     updateBeautyButton()
                     status("Make copiada: ${result.first}", 3000)
                     showBeauty()

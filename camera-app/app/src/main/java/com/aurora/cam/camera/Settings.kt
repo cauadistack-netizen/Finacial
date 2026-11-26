@@ -157,6 +157,10 @@ class Settings(ctx: Context) {
         )
     }
 
+    /** Mostrar beleza/maquiagem ao vivo no preview (GPU + IA). */
+    var beautyLive: Boolean
+        get() = sp.getBoolean("beautyLive", true)
+        set(v) = sp.edit().putBoolean("beautyLive", v).apply()
     var lastCameraId: String?
         get() = sp.getString("camId", null)
         set(v) = sp.edit().putString("camId", v).apply()
