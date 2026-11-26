@@ -219,6 +219,7 @@ class StudioActivity : Activity() {
 
     private fun filterPanel() {
         chipRow(panel, Looks.ALL.map { it.name }, Looks.ALL.indexOf(r.look)) { r.look = Looks.ALL[it]; buildTabs() }
+        slider(panel, { "Intensidade ${it}%" }, 100, (r.lookStrength * 100).roundToInt()) { r.lookStrength = it / 100f }
         hint(panel, "Filtros com grão de filme, brilho difuso, luz vazando, vinheta, data de câmera digital, VHS e RGB.")
     }
 

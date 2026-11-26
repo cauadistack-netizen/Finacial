@@ -126,7 +126,7 @@ class Settings(ctx: Context) {
 
     private fun beautyToJson(v: com.aurora.cam.beauty.BeautyOptions): org.json.JSONObject {
         val j = org.json.JSONObject()
-        j.put("v", 3)
+        j.put("v", 4)
         j.put("enabled", v.enabled)
         for ((k, x) in listOf("smooth" to v.smooth, "spots" to v.spots, "texture" to v.texture, "even" to v.even,
             "underEye" to v.underEye, "shine" to v.shine, "softLight" to v.softLight, "relight" to v.relight, "glow" to v.glow, "aegyo" to v.aegyo,
@@ -159,12 +159,14 @@ class Settings(ctx: Context) {
         }
         // v1 -> v2: padrão passou a preservar poros (suavização leve, só manchas); atualiza uma vez
         val old = j.optInt("v", 1) < 2
+        // v3 -> v4: estava artificial demais; limita pele/glow/luz ao novo padrão natural (uma vez)
+        val v4 = j.optInt("v", 1) < 4
         return com.aurora.cam.beauty.BeautyOptions(
             enabled = j.optBoolean("enabled", d.enabled),
-            smooth = if (old) min(f("smooth", d.smooth), d.smooth) else f("smooth", d.smooth),
+            smooth = if (old || v4) min(f("smooth", d.smooth), d.smooth) else f("smooth", d.smooth),
             spots = if (old) d.spots else f("spots", d.spots),
-            texture = if (old) d.texture else f("texture", d.texture), even = f("even", d.even), underEye = f("underEye", d.underEye),
-            shine = f("shine", d.shine), softLight = if (j.optInt("v", 1) < 3) 0f else f("softLight", d.softLight), relight = f("relight", d.relight), glow = f("glow", d.glow), aegyo = f("aegyo", d.aegyo),
+            texture = if (old) d.texture else f("texture", d.texture), even = if (v4) min(f("even", d.even), d.even) else f("even", d.even), underEye = f("underEye", d.underEye),
+            shine = f("shine", d.shine), softLight = if (j.optInt("v", 1) < 3) 0f else f("softLight", d.softLight), relight = if (v4) min(f("relight", d.relight), d.relight) else f("relight", d.relight), glow = if (v4) min(f("glow", d.glow), 0.2f) else f("glow", d.glow), aegyo = f("aegyo", d.aegyo),
             lip = f("lip", d.lip), lipColor = j.optString("lipColor", d.lipColor), lipGradient = f("lipGradient", d.lipGradient),
             gloss = f("gloss", d.gloss), blush = f("blush", d.blush), blushColor = j.optString("blushColor", d.blushColor),
             blushLift = f("blushLift", d.blushLift), blushStyle = j.optString("blushStyle", d.blushStyle), highlight = f("highlight", d.highlight),

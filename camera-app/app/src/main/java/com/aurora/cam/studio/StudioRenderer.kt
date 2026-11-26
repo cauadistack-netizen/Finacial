@@ -29,6 +29,8 @@ class StudioRenderer {
     var amount = 1f
     var period = 4f
     var look: Look = Looks.ALL[0]
+    /** Intensidade do filtro (0..1). */
+    var lookStrength = 0.7f
     val stickers = ArrayList<Placed>()
     var selected: Placed? = null
     var party = PartyFx.Style.MIX
@@ -50,8 +52,9 @@ class StudioRenderer {
     /** Desenha o quadro do tempo [t] num retângulo 0..w, 0..h. */
     fun draw(cv: Canvas, w: Float, h: Float, t: Float, showSelection: Boolean = false) {
         val pf = if (isVideo && partyOn) PartyFx.frame(party, t, bpm, partyIntensity) else null
-        val lk = if (pf != null && pf.split > 0f) Look(look.name, look.matrix, look.grain, look.glow, look.glowTint, look.vignette, look.leak, look.date, look.vhs,
-            look.rgbSplit + pf.split, look.border) else look
+        val base = Looks.scaled(look, lookStrength)
+        val lk = if (pf != null && pf.split > 0f) Look(base.name, base.matrix, base.grain, base.glow, base.glowTint, base.vignette, base.leak, base.date, base.vhs,
+            base.rgbSplit + pf.split, base.border) else base
         Looks.draw(cv, lk, w, h, t) { c ->
             if (pf != null && pf.punch > 0f) { val s = 1f + pf.punch; c.scale(s, s, w / 2, h / 2) }
             if (isVideo) drawVideo(c, w, h, t, pf) else drawPhoto(c, w, h, t)

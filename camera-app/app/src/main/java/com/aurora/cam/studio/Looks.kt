@@ -89,6 +89,17 @@ object Looks {
      * Desenha [scene] (que desenha a cena em 0..w, 0..h) com o filtro. Em Android 12+ usa
      * RenderNode + desfoque da GPU para o brilho difuso; antes, sem o brilho.
      */
+    /** Filtro dosado: [s] 0..1 mistura a cor com a original e escala grão/brilho/vinheta/luz. */
+    fun scaled(l: Look, s: Float): Look {
+        if (s >= 0.999f) return l
+        val m = l.matrix?.let { src ->
+            val a = src.array; val id = ColorMatrix().array
+            ColorMatrix(FloatArray(20) { id[it] * (1 - s) + a[it] * s })
+        }
+        return Look(l.name, m, l.grain * s, l.glow * s, l.glowTint, l.vignette * s,
+            if (s < 0.25f) 0 else l.leak, l.date, l.vhs && s > 0.3f, l.rgbSplit * s, l.border)
+    }
+
     fun draw(cv: Canvas, look: Look, w: Float, h: Float, t: Float, scene: (Canvas) -> Unit) {
         if (!cv.isHardwareAccelerated) {
             // caminho em software (testes / aparelhos sem GPU no Canvas): cor + sobreposições, sem brilho difuso

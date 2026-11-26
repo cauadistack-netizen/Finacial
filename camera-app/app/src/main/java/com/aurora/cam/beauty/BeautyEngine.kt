@@ -41,18 +41,18 @@ data class CustomMakeup(
  */
 data class BeautyOptions(
     val enabled: Boolean = false,
-    val smooth: Float = 0.35f,
+    val smooth: Float = 0.2f,
     val spots: Float = 0.95f,
     val texture: Float = 1f,
     /** Tamanho do "poro" preservado (fração da largura do rosto). */
     val poreScale: Float = 0.0035f,
-    val even: Float = 0.55f,
-    val underEye: Float = 0.5f,
+    val even: Float = 0.3f,
+    val underEye: Float = 0.4f,
     val shine: Float = 0.5f,
     val softLight: Float = 0.3f,
     /** Luz automática: estima direção/dureza da luz pela malha 3D e suaviza sombras duras. */
-    val relight: Float = 0.6f,
-    val glow: Float = 0.3f,
+    val relight: Float = 0.3f,
+    val glow: Float = 0.1f,
     val aegyo: Float = 0f,
     val lip: Float = 0f,
     val lipColor: String = "natural",
@@ -132,16 +132,17 @@ data class BeautyOptions(
             "vinho" to LabColor(32f, 24f, 8f),
         )
 
-        private val SKIN = BeautyOptions(true, smooth = 0.35f, underEye = 0.55f, shine = 0.5f, softLight = 0f, relight = 0.6f, glow = 0.35f)
+        // padrão NATURAL: pele com poros e textura, só tira manchas e suaviza de leve
+        private val SKIN = BeautyOptions(true, smooth = 0.2f, even = 0.3f, underEye = 0.4f, shine = 0.45f, softLight = 0f, relight = 0.3f, glow = 0.1f)
 
         /** Looks prontos — cores pela orientação para pele morena de subtom quente. */
         val PRESETS = linkedMapOf(
             "Pele" to SKIN,
             "Natural" to SKIN.copy(lip = 0.55f, lipColor = "caramelo", gloss = 0.4f, blush = 0.5f, blushColor = "pessego", highlight = 0.8f),
             "Rubor" to SKIN.copy(lip = 0.5f, lipColor = "natural", gloss = 0.6f, blush = 0.6f, blushColor = RUBOR, blushStyle = RUBOR, highlight = 0.8f),
-            "Coreano" to SKIN.copy(smooth = 0.55f, texture = 0.9f, glow = 0.6f, aegyo = 0.5f, lip = 0.95f, lipColor = "cereja",
+            "Coreano" to SKIN.copy(smooth = 0.35f, texture = 0.9f, glow = 0.3f, aegyo = 0.5f, lip = 0.95f, lipColor = "cereja",
                 lipGradient = 1f, gloss = 0.7f, blush = 0.55f, blushColor = "coral", blushLift = 0.7f, highlight = 0.75f),
-            "Glow dourado" to SKIN.copy(glow = 0.7f, lip = 0.5f, lipColor = "caramelo", gloss = 0.8f, blush = 0.4f, blushColor = "bronze",
+            "Glow dourado" to SKIN.copy(glow = 0.35f, lip = 0.5f, lipColor = "caramelo", gloss = 0.8f, blush = 0.4f, blushColor = "bronze",
                 highlight = 1f, highlightColor = "dourado"),
             "Terracota" to SKIN.copy(lip = 0.65f, lipColor = "tijolo", blush = 0.6f, blushColor = "terracota", highlight = 0.85f,
                 highlightColor = "dourado", shadow = 0.45f, shadowColor = "bronze"),
@@ -787,9 +788,12 @@ object BeautyEngine {
                     val lf = lipsF[i]
                     if (lf <= 0f) continue
                     val k = (lf * o.lip * (wgt?.get(i) ?: 1f) * 1.15f).coerceIn(0f, 0.95f)
-                    oA[i] += k * (T.a - lipA)
-                    oB[i] += k * (T.b - lipB)
-                    oL[i] += k * (T.l - lipL) * (0.6f + 0.4f * (oL[i] / max(lipL, 1f)).coerceIn(0f, 1.5f))
+                    // tint de verdade: colore e pode escurecer, mas quase não clareia a boca
+                    // (clarear deixava um rosa "leitoso" colado); multiplica = mantém textura/relevo
+                    oA[i] += k * (T.a - lipA) * 0.85f
+                    oB[i] += k * (T.b - lipB) * 0.7f
+                    val rel = ((T.l - lipL) / max(lipL, 1f)).let { if (it > 0f) it * 0.15f else it * 0.7f }.coerceIn(-0.5f, 0.06f)
+                    oL[i] *= 1f + k * rel
                 }
                 if (o.gloss > 0f) {   // boca "suculenta": realça as luzes dos lábios já tingidos
                     val lm = gaussOf(c, oL, fw * 0.01f)
@@ -854,15 +858,16 @@ object BeautyEngine {
             val litB = gaussOf(c, oL, fw * 0.02f)
             for (i in 0 until n) {
                 val lit = ((litB[i] - (mL - 2f * sL)) / (1.5f * sL)).coerceIn(0.25f, 1f)   // sombra: menos cor (evita hematoma)
-                val k = (bm[i] * (if (o.blushStyle == BeautyOptions.SUNBURN || o.blushStyle == BeautyOptions.RUBOR) 1f else skin[i]) * o.blush * 1.4f).coerceIn(0f, 0.7f) * lit
+                // rubor difuso: força máxima menor e pouco amarelo (amarelo + vermelho = laranja "pintado")
+                val k = (bm[i] * (if (o.blushStyle == BeautyOptions.SUNBURN || o.blushStyle == BeautyOptions.RUBOR) 1f else skin[i]) * o.blush * 1.1f).coerceIn(0f, 0.45f) * lit
                 if (k <= 0f) continue
                 if (useCustom) {
                     val d = delta!!
-                    oA[i] += k * d.a / 0.7f; oB[i] += k * d.b / 0.7f; oL[i] += k * d.l / 0.7f
+                    oA[i] += k * d.a / 0.7f * 0.8f; oB[i] += k * d.b / 0.7f * 0.4f; oL[i] *= 1f + k * min(0f, d.l) / 70f
                 } else {
-                    oA[i] += k * (T.a - muA) * 0.8f
-                    oB[i] += k * (T.b - muB) * 0.8f
-                    oL[i] += k * min(0f, T.l - mL) * 0.3f
+                    oA[i] += k * (T.a - muA) * 0.6f
+                    oB[i] += k * (T.b - muB) * 0.25f
+                    oL[i] *= 1f - k * 0.04f
                 }
             }
         }

@@ -967,20 +967,24 @@ void main() {
     if (uLipOpt.x > 0.0) {
         float lw = clamp(m0s.g / max(covSharp, 0.5), 0.0, 1.0) * smoothstep(0.3, 0.7, covSharp) * uFace;
         float k = clamp(lw * uLipOpt.x * 1.15, 0.0, 0.95);
-        oA += k * (uLipT.y - uLipC.y);
-        oB += k * (uLipT.z - uLipC.z);
-        oL += k * (uLipT.x - uLipC.x) * (0.6 + 0.4 * clamp(oL / max(uLipC.x, 1.0), 0.0, 1.5));
+        // tint de verdade: colore e pode escurecer, quase não clareia; multiplica (mantém textura)
+        oA += k * (uLipT.y - uLipC.y) * 0.85;
+        oB += k * (uLipT.z - uLipC.z) * 0.7;
+        float rel = (uLipT.x - uLipC.x) / max(uLipC.x, 1.0);
+        rel = clamp(rel > 0.0 ? rel * 0.15 : rel * 0.7, -0.5, 0.06);
+        oL *= 1.0 + k * rel;
         if (uLipOpt.y > 0.0) oL += uLipOpt.y * lw * max(0.0, oL - meanLab.x) * 1.6;
     }
 
     // blush / rubor / sunburn
     if (uBlushOpt.x > 0.0) {
         float lit = clamp((meanLab.x - (mL - 2.0 * sL)) / (1.5 * sL), 0.25, 1.0);
-        float bw = clamp(m0.b / max(cov, 0.3), 0.0, 1.0);
+        // máscara bem mais esfumada (mipmap mais alto): sem "bolachas" redondas
+        float bw = clamp(textureLod(uM0, mUv, uLodMask + 1.0).b / max(textureLod(uM1, mUv, uLodMask + 1.0).a, 0.3), 0.0, 1.0);
         float base = uBlushOpt.z > 0.5 ? bw * skin : bw * seg * (1.0 - dark) * uFace * hole;
-        float k = clamp(base * uBlushOpt.x * 1.4, 0.0, 0.7) * lit;
-        if (uBlushOpt.y > 0.5) { oA += k * uBlushD.y / 0.7; oB += k * uBlushD.z / 0.7; oL += k * uBlushD.x / 0.7; }
-        else { oA += k * (uBlushT.y - muA) * 0.8; oB += k * (uBlushT.z - muB) * 0.8; oL += k * min(0.0, uBlushT.x - mL) * 0.3; }
+        float k = clamp(base * uBlushOpt.x * 1.1, 0.0, 0.45) * lit;
+        if (uBlushOpt.y > 0.5) { oA += k * uBlushD.y / 0.7 * 0.8; oB += k * uBlushD.z / 0.7 * 0.4; oL *= 1.0 + k * min(0.0, uBlushD.x) / 70.0; }
+        else { oA += k * (uBlushT.y - muA) * 0.6; oB += k * (uBlushT.z - muB) * 0.25; oL *= 1.0 - k * 0.04; }
     }
 
     // iluminador: onde a luz bate (n·l) e onde reflete para a câmera
