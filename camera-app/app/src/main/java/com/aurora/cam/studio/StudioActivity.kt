@@ -162,6 +162,7 @@ class StudioActivity : Activity() {
         else listOf("✨ Beleza", "☀ Ajustes", "🎞 Filtros", "✦ Figurinhas", "🪄 Objetos", "Aa Texto", "▢ Corte", "🌀 3D", "🎧 Festa")
 
     private var builtTab = -1
+    private var liveAsked = false
 
     private fun hScrolls(v: View, out: MutableList<HorizontalScrollView> = ArrayList()): MutableList<HorizontalScrollView> {
         if (v is HorizontalScrollView) out += v
@@ -291,7 +292,7 @@ class StudioActivity : Activity() {
             } catch (t: Throwable) { android.util.Log.e("AuroraEditor", "objetos", t); emptyList() }
         }
         r.objects.removeAll { it.label != "Marcado" }
-        r.objects += tags.filter { it.effect != ObjectFx.Effect.NONE }
+        r.objects += tags.filter { it.effects.isNotEmpty() }
         return tags.size
     }
 
@@ -313,11 +314,32 @@ class StudioActivity : Activity() {
             Toast.makeText(this, "Arraste o dedo sobre o objeto na foto", Toast.LENGTH_SHORT).show(); buildTabs()
         }, LinearLayout.LayoutParams(-2, dp(34)))
         panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
-        val effs = ObjectFx.Effect.entries
+        val effs = ObjectFx.Effect.entries.filter { it != ObjectFx.Effect.NONE }
+        val motions = ObjectFx.Motion.entries
         for (o in r.objects.toList()) {
-            panel.addView(TextView(this).apply { text = "• ${o.label}"; setTextColor(Color.WHITE); textSize = 13f; setPadding(0, dp(8), 0, 0) })
-            chipRow(panel, effs.map { if (it == ObjectFx.Effect.NONE) "🗑 Tirar" else it.label }, effs.indexOf(o.effect)) { i ->
-                if (effs[i] == ObjectFx.Effect.NONE) r.objects.remove(o) else o.effect = effs[i]
+            val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            head.addView(TextView(this).apply { text = "• ${o.label}"; setTextColor(Color.WHITE); textSize = 13f }, LinearLayout.LayoutParams(0, -2, 1f))
+            head.addView(chip("🗑", false) { r.objects.remove(o); buildTabs() }, LinearLayout.LayoutParams(-2, dp(30)))
+            panel.addView(head, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            // efeitos: liga quantos quiser
+            val er = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (e in effs) {
+                val on = e in o.effects
+                er.addView(chip((if (on) "✓ " else "") + e.label, on) { if (on) o.effects.remove(e) else o.effects.add(e); buildTabs() },
+                    LinearLayout.LayoutParams(-2, dp(32)).apply { marginEnd = dp(6) })
+            }
+            panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(er) })
+            // o próprio objeto se mexendo (funciona sem 3D)
+            chipRow(panel, motions.map { "↻ " + it.label }, motions.indexOf(o.motion)) { i ->
+                o.motion = motions[i]
+                val base = r.flat
+                if (o.motion != ObjectFx.Motion.NONE && base != null && o.cutout == null) scope.launch {
+                    working.visibility = View.VISIBLE
+                    withContext(Dispatchers.Default) { try { ObjectFx.prepareMotion(base, o) } catch (t: Throwable) { android.util.Log.e("AuroraEditor", "objeto", t) } }
+                    // "chover por trás de mim" precisa do recorte da pessoa
+                    if (o.motion == ObjectFx.Motion.RAIN_BEHIND && r.scene == null) rebuild3D(base)
+                    working.visibility = View.INVISIBLE; view.invalidate()
+                }
                 buildTabs()
             }
         }
@@ -564,6 +586,8 @@ class StudioActivity : Activity() {
         btns.addView(tapChip, LinearLayout.LayoutParams(-2, dp(34)))
         panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(btns) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         slider(panel, { "BPM ${80 + it}" }, 100, ((r.music?.bpm ?: r.bpm) - 80).roundToInt()) { r.bpm = 80f + it; r.music = MusicSync(r.bpm, r.music?.phase ?: 0f) }
+        val durs = listOf<Float?>(null, 15f, 30f, 60f, 90f)
+        chipRow(panel, listOf("Duração auto", "15s Stories", "30s", "60s", "90s Reels"), durs.indexOf(r.exportOverride)) { r.exportOverride = durs[it]; buildTabs() }
         if (musicUri != null) {
             hint(panel, "🎵 $musicName")
             slider(panel, { "Começa em ${it}s" }, 240, musicStart.roundToInt()) { musicStart = it.toFloat() }
@@ -653,7 +677,21 @@ class StudioActivity : Activity() {
     private fun setBusy(s: String?) { busy.text = s ?: ""; busy.visibility = if (s == null) View.GONE else View.VISIBLE }
 
     private fun load(uri: Uri) {
-        val mime = contentResolver.getType(uri) ?: ""
+        val mime0 = contentResolver.getType(uri) ?: ""
+        // Live Photo: editar a foto ou o vídeo da Live
+        if (mime0.startsWith("image") && !liveAsked && Media.isLive(this, uri)) {
+            liveAsked = true
+            android.app.AlertDialog.Builder(this).setTitle("Live Photo")
+                .setItems(arrayOf("📷 Editar a foto", "🎬 Editar o vídeo da Live")) { _, w ->
+                    if (w == 1) scope.launch {
+                        val f = withContext(Dispatchers.IO) { Media.liveVideo(this@StudioActivity, uri) }
+                        if (f == null) { Toast.makeText(this@StudioActivity, "Não achei o vídeo dentro dessa Live", Toast.LENGTH_LONG).show(); load(uri) }
+                        else load(Uri.fromFile(f))
+                    } else load(uri)
+                }.setOnCancelListener { load(uri) }.show()
+            return
+        }
+        val mime = if (uri.scheme == "file" && uri.path?.endsWith(".mp4") == true) "video/mp4" else mime0
         r.stickers.clear(); r.objects.clear(); r.selected = null; showStickerBar(null)
         scope.launch {
             if (mime.startsWith("video")) {

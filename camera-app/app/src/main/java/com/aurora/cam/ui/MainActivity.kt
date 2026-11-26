@@ -752,13 +752,8 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun setupControls() {
         shutter.setOnClickListener { onShutter() }
-        thumb.setOnClickListener {
-            lastUri?.let { uri ->
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                } catch (_: Exception) {}
-            }
-        }
+        // miniatura = galeria interna (abrir, editar, Live, Reels, meu feed)
+        thumb.setOnClickListener { startActivity(Intent(this, com.aurora.cam.studio.GalleryActivity::class.java)) }
         thumb.setOnLongClickListener {
             startActivity(Intent(this, com.aurora.cam.studio.StudioActivity::class.java).apply { lastUri?.let { data = it; addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) } })
             true

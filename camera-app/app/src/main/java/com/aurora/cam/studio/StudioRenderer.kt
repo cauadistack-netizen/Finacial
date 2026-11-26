@@ -63,8 +63,11 @@ class StudioRenderer {
     private val animated get() = isVideo || use3D || partyPhoto
     private val clipLen get() = video?.let { (min(trimB, it.duration) - trimA).coerceAtLeast(0.2f) } ?: 1f
 
+    /** Duração escolhida para o post (15/30/60/90 s) ou null = automática. */
+    var exportOverride: Float? = null
+
     /** Duração sugerida do MP4 exportado. */
-    fun exportSeconds(): Float = if (isVideo) {
+    fun exportSeconds(): Float = exportOverride ?: if (isVideo) {
         if (partyOn) music?.let { (60f / it.bpm) * 32f } ?: 12f else clipLen / speed
     } else if (partyPhoto) music?.let { (60f / it.bpm) * 32f } ?: 12f else period * 2f
 
@@ -122,8 +125,14 @@ class StudioRenderer {
         val dw = b.width * s; val dh = b.height * s
         val dst = RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2)
         c.drawBitmap(b, null, dst, bmpPaint)
-        for (o in objects) ObjectFx.draw(c, o, RectF(dst.left + o.rect.left * dw, dst.top + o.rect.top * dh, dst.left + o.rect.right * dw, dst.top + o.rect.bottom * dh),
-            t, b, dst, music?.bpm)
+        fun scr(n: RectF) = RectF(dst.left + n.left * dw, dst.top + n.top * dh, dst.left + n.right * dw, dst.top + n.bottom * dh)
+        // objeto que sai do lugar: primeiro o remendo do fundo (sem objeto duplicado)
+        for (o in objects) if (o.motion != ObjectFx.Motion.NONE && o.motion != ObjectFx.Motion.RAIN && o.motion != ObjectFx.Motion.RAIN_BEHIND)
+            o.fillPatch?.let { fp -> o.fillRect?.let { fr -> c.drawBitmap(fp, null, scr(fr), bmpPaint) } }
+        for (o in objects) ObjectFx.draw(c, o, scr(o.rect), t, b, dst, music?.bpm)
+        val person = scene?.personLayer
+        for (o in objects) if (o.motion != ObjectFx.Motion.NONE) ObjectFx.drawMotion(c, o, scr(o.rect), t, w, h,
+            if (o.motion == ObjectFx.Motion.RAIN_BEHIND && person != null) ({ c.drawBitmap(person, null, dst, bmpPaint) }) else null)
         for (st in stickers) {
             if (st.mode == Placed.Mode.RAIN) {
                 val p = ((t / period + st.phase) % 1f)
@@ -190,7 +199,13 @@ class StudioRenderer {
         for (o in objects) {
             val a = sc.toScreen(o.rect.left, o.rect.top, sc.depthBg(o.rect.centerX(), o.rect.centerY()), cam, amt, w, h)
             val b2 = sc.toScreen(o.rect.right, o.rect.bottom, sc.depthBg(o.rect.centerX(), o.rect.centerY()), cam, amt, w, h)
-            ObjectFx.draw(c, o, RectF(a[0], a[1], b2[0], b2[1]), t, flat, flat?.let { RectF(0f, 0f, w, h) }, music?.bpm)
+            val rr = RectF(a[0], a[1], b2[0], b2[1])
+            if (o.motion != ObjectFx.Motion.NONE && o.motion != ObjectFx.Motion.RAIN && o.motion != ObjectFx.Motion.RAIN_BEHIND) o.fillPatch?.let { fp -> o.fillRect?.let { fr ->
+                val fa = sc.toScreen(fr.left, fr.top, sc.depthBg(fr.centerX(), fr.centerY()), cam, amt, w, h); val fb = sc.toScreen(fr.right, fr.bottom, sc.depthBg(fr.centerX(), fr.centerY()), cam, amt, w, h)
+                c.drawBitmap(fp, null, RectF(fa[0], fa[1], fb[0], fb[1]), bmpPaint) } }
+            ObjectFx.draw(c, o, rr, t, flat, flat?.let { RectF(0f, 0f, w, h) }, music?.bpm)
+            // no 3D a pessoa é desenhada depois: "chover por trás" acontece naturalmente
+            if (o.motion != ObjectFx.Motion.NONE) ObjectFx.drawMotion(c, o, rr, t, w, h, null)
         }
         if (aura > 0.02f) {
             // aura de diva: silhueta rosa/dourada brilhando atrás de você

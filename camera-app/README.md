@@ -108,6 +108,15 @@ animadas, Texto (Great Vibes, Pacifico, Playfair, Cinzel, Dancing Script, Monoto
 contorno, neon, cromado, dourado), Corte (4:5, 1:1, 9:16, 3:4, 16:9, girar, espelhar), 3D e Festa. Salva **foto JPEG em
 resolução máxima** (tudo refeito em resolução cheia) ou **vídeo MP4**. Vídeo: ajustes de cor, trecho, velocidade, som original.
 
+**Galeria, Reels e Meu feed**: a miniatura da câmera abre a **galeria interna** (fotos/vídeos do app; tocar = editar;
+segurar = selecionar vários). **Live Photos** abrem como foto ou como o **vídeo da Live** (extraído do Motion Photo).
+**🎬 Reels / photo dump**: vários posts em 9:16, mesmo filtro (estilo do feed), 12 transições (dissolver, corte, zoom
+entrando/saindo, deslizar ←/↑, chicote, giro, glitch, flash, círculo, coração), trocas na batida da música (BPM detectado),
+durações 15/30/60/90 s e exportação MP4 com a música. **📱 Meu feed**: prévia do perfil (grade com miniaturas animadas e
+feed rolável com o vídeo visível tocando em loop). **Fundo do 3D** reconstruído por PatchMatch (preenchimento sensível ao
+conteúdo). **Objetos**: vários efeitos ao mesmo tempo + o próprio objeto recortado se mexendo (girar, flutuar, balançar,
+pulsar, quicar, órbita, chover cópias, chover por trás de você), com o lugar dele remendado.
+
 **Correções de câmera**: detecção de rosto em modo simples + modo "prioridade de rosto" do próprio sensor (sem reconfigurar
 o preview a toda hora, que fazia engasgar); revelação em baixa prioridade e sem ocupar todos os núcleos (preview fluido
 enquanto a foto é processada). "Luz no rosto" só em pele (cor relativa ao brilho, calibrada nas fotos: pele 0,18–0,41,

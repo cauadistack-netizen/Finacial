@@ -30,8 +30,21 @@ object ObjectFx {
         FIRE("Fogo"), NEON("Contorno neon"), NONE("Nenhum")
     }
 
-    class Tag(var rect: RectF, var effect: Effect, val label: String) {
+    /** Como o PRÓPRIO objeto (recortado da foto) se mexe — funciona mesmo sem 3D. */
+    enum class Motion(val label: String) {
+        NONE("Parado"), SPIN("Girar"), FLOAT("Flutuar"), SWAY("Balançar"), PULSE("Pulsar"), BOUNCE("Quicar"),
+        ORBIT("Órbita"), RAIN("Chover cópias"), RAIN_BEHIND("Chover por trás de mim")
+    }
+
+    class Tag(var rect: RectF, first: Effect, val label: String) {
         val seed = (Math.random() * 1000).toInt()
+        /** Vários efeitos ao mesmo tempo no mesmo objeto. */
+        val effects = linkedSetOf<Effect>().apply { if (first != Effect.NONE) add(first) }
+        var motion = Motion.NONE
+        /** Objeto recortado (com alfa) e o "remendo" do fundo onde ele estava (quando ele sai do lugar). */
+        var cutout: Bitmap? = null
+        var fillPatch: Bitmap? = null
+        var fillRect: RectF? = null
         /** Silhueta real do objeto (alfa) dentro de [rect]; null = só a caixa. */
         var mask: Bitmap? = null
         /** Contorno (borda da silhueta) para o neon. */
@@ -154,11 +167,92 @@ object ObjectFx {
     private fun rnd(i: Int) = ((sin(i * 12.9898 + 78.233) * 43758.5453) % 1.0).let { (it - kotlin.math.floor(it)).toFloat() }
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
-    /** Desenha a interação. [r] em pixels da tela; [base] = imagem de fundo (para "vibrar"); [bpm] opcional. */
+    // ------------------------------------------------------------------ objeto se mexendo
+
+    /**
+     * Prepara o objeto para se mexer: recorte com alfa + remendo do fundo (PatchMatch) para o
+     * lugar onde ele estava não mostrar o objeto duplicado.
+     */
+    fun prepareMotion(base: Bitmap, tag: Tag) {
+        if (tag.cutout != null) return
+        val W = base.width; val H = base.height
+        val r = tag.rect
+        val x0 = (r.left * W).toInt().coerceIn(0, W - 2); val y0 = (r.top * H).toInt().coerceIn(0, H - 2)
+        val x1 = (r.right * W).toInt().coerceIn(x0 + 1, W); val y1 = (r.bottom * H).toInt().coerceIn(y0 + 1, H)
+        val crop = Bitmap.createBitmap(base, x0, y0, x1 - x0, y1 - y0)
+        val cut = crop.copy(Bitmap.Config.ARGB_8888, true).apply { setHasAlpha(true) }   // sem isso o recorte vira um quadrado preto
+        tag.mask?.let { m -> Canvas(cut).drawBitmap(m, null, RectF(0f, 0f, cut.width.toFloat(), cut.height.toFloat()),
+            Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN) }) }
+        tag.cutout = cut
+        // remendo: área do objeto + margem, buraco = silhueta (ou a caixa) um pouco dilatada
+        val mx = ((x1 - x0) * 0.2f).toInt(); val my = ((y1 - y0) * 0.2f).toInt()
+        val fx0 = max(0, x0 - mx); val fy0 = max(0, y0 - my); val fx1 = min(W, x1 + mx); val fy1 = min(H, y1 + my)
+        val fw = fx1 - fx0; val fh = fy1 - fy0
+        val sc = min(1f, 360f / max(fw, fh))
+        val pw = max(16, (fw * sc).toInt()); val ph = max(16, (fh * sc).toInt())
+        val region = Bitmap.createScaledBitmap(Bitmap.createBitmap(base, fx0, fy0, fw, fh), pw, ph, true)
+        val px = IntArray(pw * ph); region.getPixels(px, 0, pw, 0, 0, pw, ph)
+        val hole = BooleanArray(pw * ph)
+        val mask = tag.mask
+        val ma = mask?.let { m -> IntArray(m.width * m.height).also { m.getPixels(it, 0, m.width, 0, 0, m.width, m.height) } }
+        for (y in 0 until ph) for (x in 0 until pw) {
+            val ix = fx0 + x / sc; val iy = fy0 + y / sc
+            if (ix < x0 - 3 || ix >= x1 + 3 || iy < y0 - 3 || iy >= y1 + 3) continue
+            hole[y * pw + x] = if (mask == null || ma == null) true else {
+                // dilata a silhueta ~3 px
+                var any = false
+                for (dy in -3..3) for (dx in -3..3) {
+                    val mx2 = (((ix + dx - x0) / (x1 - x0)) * mask.width).toInt(); val my2 = (((iy + dy - y0) / (y1 - y0)) * mask.height).toInt()
+                    if (mx2 in 0 until mask.width && my2 in 0 until mask.height && (ma[my2 * mask.width + mx2] ushr 24) > 60) { any = true }
+                }
+                any
+            }
+        }
+        val filled = Inpaint.fill(px, pw, ph, hole, tag.seed)
+        tag.fillPatch = Bitmap.createBitmap(filled, pw, ph, Bitmap.Config.ARGB_8888)
+        tag.fillRect = RectF(fx0.toFloat() / W, fy0.toFloat() / H, fx1.toFloat() / W, fy1.toFloat() / H)
+    }
+
+    /** Desenha o objeto recortado se mexendo. [behind]: redesenha a pessoa por cima (chover por trás). */
+    fun drawMotion(c: Canvas, tag: Tag, r: RectF, t: Float, screenW: Float, screenH: Float, behind: (() -> Unit)?) {
+        val cut = tag.cutout ?: return
+        val w = r.width(); val h = r.height(); val S = tag.seed
+        fun put(cx: Float, cy: Float, sc: Float, rot: Float, alpha: Int = 255) {
+            c.save(); c.translate(cx, cy); c.rotate(rot); c.scale(sc, sc)
+            c.drawBitmap(cut, null, RectF(-w / 2, -h / 2, w / 2, h / 2), Paint(bmpPaint).apply { this.alpha = alpha })
+            c.restore()
+        }
+        val cx = r.centerX(); val cy = r.centerY()
+        when (tag.motion) {
+            Motion.NONE -> {}
+            Motion.SPIN -> put(cx, cy, 1f, (t * 90f) % 360f)
+            Motion.FLOAT -> put(cx, cy - h * 0.08f * (0.5f + 0.5f * sin(t * 2f)), 1f + 0.02f * sin(t * 2f), 3f * sin(t * 1.3f))
+            Motion.SWAY -> put(cx, cy, 1f, 10f * sin(t * 2.5f))
+            Motion.PULSE -> put(cx, cy, 1f + 0.12f * abs(sin(t * 3.2f)), 0f)
+            Motion.BOUNCE -> { val b = abs(sin(t * 3f)); put(cx, cy - h * 0.25f * b, 1f + 0.05f * (1f - b), 0f) }
+            Motion.ORBIT -> { val a = t * 1.5f; put(cx + cos(a) * w * 0.6f, cy + sin(a) * h * 0.25f, 0.85f + 0.15f * sin(a), 0f) }
+            Motion.RAIN, Motion.RAIN_BEHIND -> {
+                put(cx, cy, 1f, 0f)    // o original continua no lugar
+                for (i in 0 until 9) {
+                    val p = ((t * 0.28f + rnd(S + i)) % 1f)
+                    val x = screenW * (0.05f + 0.9f * rnd(S + i * 7)) + sin(t * 1.5f + i) * screenW * 0.02f
+                    val y = -h + p * (screenH + 2 * h)
+                    put(x, y, 0.35f + 0.3f * rnd(S + i * 3), (t * 60f + i * 40f) % 360f, 235)
+                }
+                behind?.invoke()
+            }
+        }
+    }
+
+    /** Desenha as interações (vários efeitos juntos). [r] em pixels da tela; [base] = fundo (para "vibrar"). */
     fun draw(c: Canvas, tag: Tag, r: RectF, t: Float, base: Bitmap?, baseRect: RectF?, bpm: Float?) {
+        for (e in tag.effects.toList()) drawEffect(c, tag, e, r, t, base, baseRect, bpm)
+    }
+
+    private fun drawEffect(c: Canvas, tag: Tag, eff: Effect, r: RectF, t: Float, base: Bitmap?, baseRect: RectF?, bpm: Float?) {
         val w = r.width(); val h = r.height(); val sz = max(w, h)
         val S = tag.seed
-        when (tag.effect) {
+        when (eff) {
             Effect.NONE -> {}
             Effect.VIBRATE -> {
                 // o próprio objeto pula no ritmo (recorte da foto ampliado) + ondas de som
@@ -184,7 +278,7 @@ object ObjectFx {
                 notes(c, r, t, S, 3)
             }
             Effect.STEAM, Effect.SMOKE -> {
-                val smoke = tag.effect == Effect.SMOKE
+                val smoke = eff == Effect.SMOKE
                 val n = if (smoke) 16 else 12
                 for (i in 0 until n) {
                     val p = ((t * (if (smoke) 0.35f else 0.45f) + rnd(S + i)) % 1f)

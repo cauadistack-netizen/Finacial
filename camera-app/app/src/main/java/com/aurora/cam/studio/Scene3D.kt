@@ -80,8 +80,8 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?) {
     }
 
     /**
-     * Fundo sem a pessoa: buraco (máscara dilatada) preenchido por "push-pull" (média das bordas
-     * numa pirâmide), depois suavizado. Só aparece nas frestas que o parallax abre.
+     * Fundo sem a pessoa: buraco (pessoa dilatada) preenchido por PatchMatch (textura real do
+     * cenário). Só aparece nas frestas que o parallax abre.
      */
     private fun inpaint(): Bitmap {
         val s = 720f / max(w, h)
@@ -95,82 +95,8 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?) {
         val dil = (pw0 * 0.045f).toInt().coerceAtLeast(3)
         val hd = PortraitEngine.box(hole, pw0, ph0, dil)
         val known = FloatArray(pw0 * ph0) { if (hd[it] > 0.04f) 0f else 1f }
-        // pirâmide push-pull (canais pré-multiplicados pelo peso)
-        var lw = pw0; var lh = ph0
-        val levels = ArrayList<Array<FloatArray>>()
-        var r = FloatArray(lw * lh) { ((px[it] shr 16) and 255) * known[it] }
-        var g = FloatArray(lw * lh) { ((px[it] shr 8) and 255) * known[it] }
-        var b = FloatArray(lw * lh) { (px[it] and 255) * known[it] }
-        var wgt = known.copyOf()
-        val dims = ArrayList<IntArray>()
-        while (true) {
-            levels += arrayOf(r, g, b, wgt); dims += intArrayOf(lw, lh)
-            if (lw <= 4 || lh <= 4) break
-            val nw = (lw + 1) / 2; val nh = (lh + 1) / 2
-            val nr = FloatArray(nw * nh); val ng = FloatArray(nw * nh); val nb = FloatArray(nw * nh); val nwg = FloatArray(nw * nh)
-            for (y in 0 until lh) for (x in 0 until lw) {
-                val j = (y / 2) * nw + x / 2; val i = y * lw + x
-                nr[j] += r[i]; ng[j] += g[i]; nb[j] += b[i]; nwg[j] += wgt[i]
-            }
-            for (j in 0 until nw * nh) if (nwg[j] > 1f) { val k = 1f / nwg[j]; nr[j] *= k; ng[j] *= k; nb[j] *= k; nwg[j] = 1f }
-            r = nr; g = ng; b = nb; wgt = nwg; lw = nw; lh = nh
-        }
-        // pull: de cima para baixo, preenche onde o peso é baixo
-        for (li in levels.size - 2 downTo 0) {
-            val (cw, ch) = dims[li].let { it[0] to it[1] }; val (uw, _) = dims[li + 1].let { it[0] to it[1] }
-            val cur = levels[li]; val up = levels[li + 1]
-            for (y in 0 until ch) for (x in 0 until cw) {
-                val i = y * cw + x; val j = (y / 2) * uw + x / 2
-                val wv = cur[3][i].coerceIn(0f, 1f)
-                val norm = if (cur[3][i] > 1e-3f) 1f / cur[3][i] else 0f
-                for (k in 0..2) {
-                    val own = cur[k][i] * norm
-                    val upv = up[k][j] / max(up[3][j], 1e-3f)
-                    cur[k][i] = own * wv + upv * (1 - wv)
-                }
-                cur[3][i] = 1f
-            }
-        }
-        val fr = levels[0][0]; val fg = levels[0][1]; val fb = levels[0][2]
-        // Extensão da textura: cada ponto do buraco copia o fundo conhecido logo além da borda,
-        // na direção que se afasta da pessoa (nada de borrão claro). O push-pull fica de reserva.
-        val cxp = pcx * pw0; val cyp = pcy * ph0
-        val maxStep = (max(pw0, ph0) * 0.6f).toInt()
-        for (y in 0 until ph0) for (x in 0 until pw0) {
-            val i = y * pw0 + x
-            if (known[i] > 0.5f) continue
-            var dx = x - cxp; var dy = y - cyp
-            val len = kotlin.math.sqrt(dx * dx + dy * dy)
-            if (len < 1f) { dx = 1f; dy = 0f } else { dx /= len; dy /= len }
-            // prefere o lado (pessoas costumam ter fundo dos lados, não embaixo)
-            if (abs(dy) > 0.7f) { dy *= 0.5f; val l2 = kotlin.math.sqrt(dx * dx + dy * dy); dx /= l2; dy /= l2 }
-            var fx = x.toFloat(); var fy = y.toFloat(); var found = -1
-            for (st in 0 until maxStep) {
-                fx += dx; fy += dy
-                val ix = fx.toInt(); val iy = fy.toInt()
-                if (ix < 0 || iy < 0 || ix >= pw0 || iy >= ph0) break
-                if (known[iy * pw0 + ix] > 0.5f) { found = st; break }
-            }
-            if (found < 0) continue
-            // média de 3 amostras logo além da borda (2, 5 e 9 px) = textura sem ruído de borda
-            var rr = 0f; var gg = 0f; var bbv = 0f; var nn = 0
-            for (o in intArrayOf(6, 12, 20)) {
-                val ix = (fx + dx * o).toInt(); val iy = (fy + dy * o).toInt()
-                if (ix < 0 || iy < 0 || ix >= pw0 || iy >= ph0 || known[iy * pw0 + ix] < 0.5f) continue
-                val p = px[iy * pw0 + ix]; rr += (p shr 16) and 255; gg += (p shr 8) and 255; bbv += p and 255; nn++
-            }
-            if (nn == 0) continue
-            // mistura com o push-pull conforme a distância (longe da borda, mais suave)
-            val k = (found / (pw0 * 0.08f)).coerceIn(0f, 0.6f)
-            fr[i] = rr / nn * (1 - k) + fr[i] * k; fg[i] = gg / nn * (1 - k) + fg[i] * k; fb[i] = bbv / nn * (1 - k) + fb[i] * k
-        }
-        // suaviza só dentro do buraco (evita "manchas" da pirâmide)
-        val sr = PortraitEngine.box(fr, pw0, ph0, 1); val sg = PortraitEngine.box(fg, pw0, ph0, 1); val sb = PortraitEngine.box(fb, pw0, ph0, 1)
-        val outPx = IntArray(pw0 * ph0) { i ->
-            val k = 1f - known[i]
-            val rr = fr[i] * (1 - k) + sr[i] * k; val gg = fg[i] * (1 - k) + sg[i] * k; val bb = fb[i] * (1 - k) + sb[i] * k
-            (0xFF shl 24) or (rr.toInt().coerceIn(0, 255) shl 16) or (gg.toInt().coerceIn(0, 255) shl 8) or bb.toInt().coerceIn(0, 255)
-        }
+        // preenchimento sensível ao conteúdo (PatchMatch): textura real do cenário atrás da pessoa
+        val outPx = Inpaint.fill(px, pw0, ph0, BooleanArray(pw0 * ph0) { known[it] < 0.5f })
         val fill = Bitmap.createBitmap(outPx, pw0, ph0, Bitmap.Config.ARGB_8888)
         // compõe: foto original onde é conhecido, preenchimento onde era a pessoa
         val big = Bitmap.createScaledBitmap(fill, w, h, true); fill.recycle()

@@ -57,5 +57,11 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+        <activity android:name=".studio.GalleryActivity" android:exported="false" android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar" android:label="Galeria" />
+        <activity android:name=".studio.ReelActivity" android:exported="false" android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar" android:label="Reels" />
+        <activity android:name=".studio.FeedActivity" android:exported="false" android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar" android:label="Meu feed" />
     </application>
 </manifest>
