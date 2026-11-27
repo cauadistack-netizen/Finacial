@@ -116,7 +116,7 @@ class StudioActivity : Activity() {
         top.addView(TextView(this).apply { text = "Editor"; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 20f; typeface = com.aurora.cam.ui.Y2K.titleFont(context); setPadding(dp(8), 0, 0, 0) })
         working = TextView(this).apply { text = "✨ aplicando…"; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 12f; setPadding(dp(8), 0, 0, 0); visibility = View.INVISIBLE }
         top.addView(working, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(btn("⚡ Auto") { autoAll() }.also { com.aurora.cam.ui.PixelIcons.decorate(it) }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+        top.addView(btn("⚡ Auto") { autoAll() }.also { com.aurora.cam.ui.PixelIcons.iconOnly(it, com.aurora.cam.ui.PixelIcons.Kind.SPARKLE); it.contentDescription = "Auto" }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
         top.addView(btn("📂") { pick() }.also { com.aurora.cam.ui.PixelIcons.iconOnly(it, com.aurora.cam.ui.PixelIcons.Kind.FOLDER) })
         top.addView(btn("⬆ Exportar", primary = true) { export() }.also { com.aurora.cam.ui.PixelIcons.decorate(it) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
         col.addView(top)
@@ -131,17 +131,21 @@ class StudioActivity : Activity() {
                 }
             }
         }
-        col.addView(npBar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), dp(4)) })
+        npBar.background = null
+        col.addView(com.aurora.cam.ui.Y2K.window(this, "tocando_agora.mp3", npBar, com.aurora.cam.ui.PixelIcons.Kind.MUSIC), LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), dp(6)) })
 
         view = StudioView(this, r)
         col.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
 
         stickerBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE; setPadding(dp(6), dp(4), dp(6), dp(4)) }
         col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(stickerBar) })
-        tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(6), dp(4), dp(6), dp(4)) }
-        col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tabs) })
+        // ferramentas numa janela retrô ("editor.exe")
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(6), dp(5), dp(6), dp(4)) }
+        body.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tabs) })
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(2), dp(10), dp(10)) }
-        col.addView(android.widget.ScrollView(this).apply { addView(panel) }, LinearLayout.LayoutParams(-1, dp(230)))
+        body.addView(android.widget.ScrollView(this).apply { addView(panel) }, LinearLayout.LayoutParams(-1, dp(220)))
+        col.addView(com.aurora.cam.ui.Y2K.window(this, "editor.exe", body, com.aurora.cam.ui.PixelIcons.Kind.WAND), LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(6), 0, dp(6), dp(6)) })
 
         busy = TextView(this).apply {
             setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER; setBackgroundColor(Color.argb(190, 0, 0, 0)); visibility = View.GONE
@@ -653,7 +657,7 @@ class StudioActivity : Activity() {
             setOnCheckedChangeListener { _, v -> if (r.isVideo) r.partyOn = v else r.partyPhoto = v }
         })
         fun label(s: String) = panel.addView(TextView(this).apply {
-            text = s; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 11f; letterSpacing = 0.08f; setPadding(0, dp(10), 0, 0)
+            text = s; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 11f; typeface = com.aurora.cam.ui.Y2K.pixelFont(context); setPadding(0, dp(10), 0, 0)
         })
         fun on() { if (r.isVideo) r.partyOn = true else r.partyPhoto = true }
         label("TRAVADAS (TIPO JOGO) — ESCOLHA UMA")
@@ -1017,7 +1021,7 @@ class StudioActivity : Activity() {
     }
 
     private fun sec(s: String) = panel.addView(TextView(this).apply {
-        text = s; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 11f; letterSpacing = 0.08f; setPadding(0, dp(10), 0, 0)
+        text = s; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 11f; typeface = com.aurora.cam.ui.Y2K.pixelFont(context); setPadding(0, dp(10), 0, 0)
     })
 
     private fun multiRow(keys: List<String>, sel: MutableSet<String>) {

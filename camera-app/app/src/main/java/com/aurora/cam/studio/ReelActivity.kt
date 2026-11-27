@@ -215,7 +215,7 @@ class ReelActivity : Activity() {
         items.forEachIndexed { i, s -> rw.addView(chip(s, i == sel) { onPick(i) }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) }) }
         panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(rw) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
     }
-    private fun label(s: String) = panel.addView(TextView(this).apply { text = "✦ " + s; setTextColor(com.aurora.cam.ui.Y2K.LILAC); textSize = 11f; letterSpacing = 0.08f; setPadding(0, dp(10), 0, 0) })
+    private fun label(s: String) = panel.addView(TextView(this).apply { text = "✦ " + s; setTextColor(com.aurora.cam.ui.Y2K.LILAC); textSize = 11f; typeface = com.aurora.cam.ui.Y2K.pixelFont(context); setPadding(0, dp(10), 0, 0) })
     private fun slider(label: (Int) -> String, max: Int, v: Int, on: (Int) -> Unit) {
         val rw = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val t = TextView(this).apply { text = label(v); setTextColor(Color.WHITE); textSize = 13f }
@@ -243,11 +243,13 @@ class ReelActivity : Activity() {
         top.addView(chip("⬆ Exportar", true) { export() }.also { com.aurora.cam.ui.PixelIcons.decorate(it) })
         col.addView(top)
         npBar = com.aurora.cam.music.NowPlayingBar(this).apply { onBeat = { bpm, _ -> liveBpm(bpm) } }
-        col.addView(npBar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), dp(4)) })
+        npBar.background = null
+        col.addView(com.aurora.cam.ui.Y2K.window(this, "tocando_agora.mp3", npBar, com.aurora.cam.ui.PixelIcons.Kind.MUSIC), LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), dp(6)) })
         view = ReelView(this, r)
         col.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(4), dp(10), dp(10)) }
-        col.addView(android.widget.ScrollView(this).apply { addView(panel) }, LinearLayout.LayoutParams(-1, dp(250)))
+        col.addView(com.aurora.cam.ui.Y2K.window(this, "reels_dump.exe", android.widget.ScrollView(this).apply { addView(panel); layoutParams = LinearLayout.LayoutParams(-1, dp(236)) }, com.aurora.cam.ui.PixelIcons.Kind.VIDEO),
+            LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(6), 0, dp(6), dp(6)) })
         busy = TextView(this).apply { setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER; setBackgroundColor(Color.argb(190, 0, 0, 0)); visibility = View.GONE; isClickable = true }
         root.addView(busy, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)

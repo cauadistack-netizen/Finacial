@@ -39,6 +39,18 @@ class Y2KScreenTest {
     }
 
     @Test
+    fun editorPrint() {
+        val dir = File(System.getProperty("aurora.beauty") ?: "")
+        assumeTrue(dir.isDirectory)
+        val act = Robolectric.buildActivity(StudioActivity::class.java).setup().get()
+        for (i in 0 until 20) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
+        val v: View = act.window.decorView
+        v.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2340, View.MeasureSpec.EXACTLY)); v.layout(0, 0, 1080, 2340)
+        val b = Bitmap.createBitmap(1080, 2340, Bitmap.Config.ARGB_8888); v.draw(Canvas(b))
+        File(dir, "y2k_editor.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
     fun receitaSnapseed() {
         val (a, n) = Recipes.parse("Brilho +15, Ambiente +30\nContraste: -10; Saturação +5 | Calor 8 · Realces −20, Sombras +12, Estrutura 10, Exposição +0.5")
         println("receita: $n itens -> $a")

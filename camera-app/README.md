@@ -212,3 +212,12 @@ O GitHub Actions (`.github/workflows/camera-apk.yml`) também gera o APK a cada 
 - **GIFs**: leitor de GIF próprio; figurinhas GIF por arquivo, link (GIPHY, Tenor, páginas com GIF) ou busca no GIPHY/Tenor com a sua chave grátis de desenvolvedor; um GIF aberto no editor vira vídeo editável. GIFs e Live Photos animam no "Meu feed".
 - **Ícones pixelados** estilo desktop anos 2000 (desenhados no app) nas abas e botões.
 - **Dump com variação**: filme base do feed + "🎲 Variar no mesmo estilo" (cada foto com um filme da mesma família) ou filme só numa foto.
+
+## Recorte fino, fundo de verdade, pixel art e visual retrô
+
+- **Recorte fino (Matte)**: a máscara da IA é refeita na resolução da foto por filtro guiado e a cor da borda é descontaminada — sem degraus nem contorno claro em volta do rosto/cabelo (3D, "sai do quadro", "sem filtro").
+- **Sai do quadro**: o braço/manga de fora vai junto com a mão (só pelo lado por onde ela sai), o "pulo" é uma sombra que cresce (emenda perfeita) e funciona também no **parallax 3D**.
+- **🫨 Fundo de verdade**: quadros de uma Live Photo (a tremedeira da mão) ou de um vídeo curto no mesmo lugar são alinhados ao fundo e mostram o que estava atrás de você; a IA só completa o que nenhum quadro mostrou.
+- **Makes mais suaves**: intensidades padrão menores e bordas ~35% mais esfumadas.
+- **Pixel art**: 12 filtros (8-bit, Game Boy, Pixel vaporwave, Pixel girly, 16 bits suave, Arcade, 1-bit rosa, Carregando…, cute.exe, Janela retrô, Corações pixel, Desktop vaporwave) e 27 figurinhas pixel animadas. Fontes VT323 e Silkscreen (OFL, `assets/fonts/OFL-pixel-fonts.txt`).
+- **Visual**: janelas retrô com barra de título em degradê, botões "gel", fundo vaporwave (sol listrado e grade), ícones pixelados.

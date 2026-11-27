@@ -104,9 +104,11 @@ class GalleryActivity : Activity() {
         top.addView(btn("📱 Meu feed") { startActivity(Intent(this, FeedActivity::class.java)) }.also { com.aurora.cam.ui.PixelIcons.decorate(it) })
         col.addView(top)
         npBar = com.aurora.cam.music.NowPlayingBar(this)
-        col.addView(npBar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), dp(4)) })
+        npBar.background = null
+        col.addView(com.aurora.cam.ui.Y2K.window(this, "tocando_agora.mp3", npBar, com.aurora.cam.ui.PixelIcons.Kind.MUSIC), LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), dp(6)) })
         grid = GridLayout(this).apply { columnCount = 3 }
-        col.addView(ScrollView(this).apply { addView(grid) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(com.aurora.cam.ui.Y2K.window(this, "minhas_fotos", ScrollView(this).apply { addView(grid); layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }, com.aurora.cam.ui.PixelIcons.Kind.FOLDER),
+            LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(dp(6), 0, dp(6), dp(6)) })
         bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(8), dp(8), dp(8), dp(8)); visibility = View.GONE }
         col.addView(bar)
         setContentView(col)
