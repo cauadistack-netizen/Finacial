@@ -18,7 +18,7 @@ object PixelIcons {
         TEXT, IMAGE, GLOBE, CUBE, CLOCK, HAND, SUN, FACE, DISCO, CROP, GIF, WAND, FILM, PALETTE, VIDEO, PHONE
     }
 
-    private val PAL = mapOf(
+    val PAL = mapOf(
         'p' to Color.rgb(255, 79, 184), 'd' to Color.rgb(196, 40, 130), 'l' to Color.rgb(185, 139, 255), 'b' to Color.rgb(143, 216, 255),
         'B' to Color.rgb(58, 111, 216), 'y' to Color.rgb(255, 216, 79), 'o' to Color.rgb(255, 154, 60), 'g' to Color.rgb(196, 200, 214),
         'G' to Color.rgb(110, 116, 140), 'r' to Color.rgb(232, 56, 79), 'n' to Color.rgb(79, 216, 122), 'N' to Color.rgb(40, 150, 80),
@@ -66,10 +66,15 @@ object PixelIcons {
 
     private val cache = HashMap<Kind, Bitmap>()
 
+    /** O desenho (grade de letras) de um ícone, para reaproveitar em figurinhas. */
+    @Suppress("FunctionName") fun ART_PUBLIC(k: Kind): List<String> = ART[k] ?: emptyList()
+
     /** O ícone em 16×16 pixels. */
-    fun bitmap(k: Kind): Bitmap = cache.getOrPut(k) {
-        val rows = ART[k] ?: emptyList()
-        val S = 16
+    fun bitmap(k: Kind): Bitmap = cache.getOrPut(k) { render(ART[k] ?: emptyList()) }
+
+    /** Qualquer desenho em grade de letras (mesma paleta, contorno, luz e sombra). */
+    fun render(rows: List<String>, size: Int = 16): Bitmap = run {
+        val S = size
         val fill = IntArray(S * S)
         for (y in 0 until S) { val r = rows.getOrNull(y) ?: ""; for (x in 0 until S) { val ch = r.getOrNull(x) ?: '.'; fill[y * S + x] = PAL[ch] ?: 0 } }
         fun f(x: Int, y: Int) = x in 0 until S && y in 0 until S && fill[y * S + x] != 0

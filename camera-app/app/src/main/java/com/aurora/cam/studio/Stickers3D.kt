@@ -85,6 +85,11 @@ object Stickers3D {
         return faces.getOrPut(f) { try { Typeface.createFromAsset(appCtx.assets, "fonts/$f") } catch (_: Exception) { Typeface.DEFAULT_BOLD } }
     }
 
+    /** Fonte pixelada (VT323, OFL) para janelinhas e textos retrô. */
+    fun pixelTypeface(): Typeface = faces.getOrPut("VT323-Regular.ttf") { try { Typeface.createFromAsset(appCtx.assets, "fonts/VT323-Regular.ttf") } catch (_: Exception) { Typeface.MONOSPACE } }
+    /** Fonte pixelada de títulos (Silkscreen, OFL). */
+    fun pixelTitle(): Typeface = faces.getOrPut("Silkscreen-Bold.ttf") { try { Typeface.createFromAsset(appCtx.assets, "fonts/Silkscreen-Bold.ttf") } catch (_: Exception) { Typeface.MONOSPACE } }
+
     class TextSpec(var text: String, var font: Int, var style: Int, var color: Int, var anim: Int = 0)
 
     /** Animações das letras (começam junto com o post). */

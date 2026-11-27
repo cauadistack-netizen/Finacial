@@ -550,10 +550,10 @@ class StudioActivity : Activity() {
     }
 
     private fun stickerPanel() {
-        val packs = listOf("GIF") + Stickers3D.PACKS + Stickers.PACKS.map { "✦ $it" }
+        val packs = listOf("GIF", "👾 Pixel") + Stickers3D.PACKS + Stickers.PACKS.map { "✦ $it" }
         if (pack == "GIF") { gifPanel(packs); return }
         chipRow(panel, packs, packs.indexOf(pack).coerceAtLeast(0)) { pack = packs[it]; buildTabs() }
-        val list = if (pack.startsWith("✦ ")) Stickers.ALL.filter { it.pack == pack.removePrefix("✦ ") } else Stickers3D.ALL.filter { it.pack == pack }
+        val list = if (pack == "👾 Pixel") PixelArt.STICKERS else if (pack.startsWith("✦ ")) Stickers.ALL.filter { it.pack == pack.removePrefix("✦ ") } else Stickers3D.ALL.filter { it.pack == pack }
         val grid = android.widget.GridLayout(this).apply { rowCount = 2; orientation = android.widget.GridLayout.VERTICAL }
         for (s in list) {
             val iv = ImageView(this).apply {

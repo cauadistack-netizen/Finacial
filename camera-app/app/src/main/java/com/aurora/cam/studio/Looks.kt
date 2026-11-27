@@ -56,6 +56,22 @@ data class Look(
     val laser: Float = 0f,
     /** brilho difuso pulsando */
     val pulse: Float = 0f,
+    // ---- pixel art
+    /** pixels na largura (0 = foto normal) */
+    val pixel: Int = 0,
+    /** paleta (PixelArt.PALETTES) e pontilhado */
+    val palette: Int = 0,
+    val dither: Boolean = false,
+    /** resolução subindo em degraus ("carregando") */
+    val pixelAnim: Boolean = false,
+    /** corações/estrelas pixelados subindo */
+    val pixFloat: Int = 0,
+    /** janelinhas pop-up retrô */
+    val popups: Boolean = false,
+    /** barra "carregando" */
+    val loadBar: Boolean = false,
+    /** a foto vira uma janela de desktop retrô com este título */
+    val window: String? = null,
 )
 
 object Looks {
@@ -86,13 +102,27 @@ object Looks {
     private fun tintShadows(r: Int, g: Int, b: Int, k: Float): (ColorMatrix) -> Unit = { m ->
         m.postConcat(ColorMatrix(floatArrayOf(1 - k, 0f, 0f, 0f, r * k, 0f, 1 - k, 0f, 0f, g * k, 0f, 0f, 1 - k, 0f, b * k, 0f, 0f, 0f, 1f, 0f))) }
 
-    val CATEGORIES = listOf("Filme", "Y2K", "VHS", "Dreamy", "Cinema", "Clean", "Festa", "Glam")
+    val CATEGORIES = listOf("Filme", "Y2K", "Pixel", "VHS", "Dreamy", "Cinema", "Clean", "Festa", "Glam")
+    private const val PX = "Pixel"
     private const val F = "Filme"; private const val Y = "Y2K"; private const val V = "VHS"; private const val D = "Dreamy"
     private const val C = "Cinema"; private const val L = "Clean"; private const val P = "Festa"; private const val G = "Glam"
     private val PINK = Color.rgb(255, 150, 210); private val GOLD = Color.rgb(255, 205, 120); private val CYAN = Color.rgb(90, 220, 255)
 
     val ALL = listOf(
         Look("Original", null, category = L),
+        // ---- Pixel art (desktop retrô, vaporwave, girly)
+        Look("8-bit", cm(contrast(1.12f), sat(1.2f)), category = PX, pixel = 96),
+        Look("Game Boy", null, category = PX, pixel = 120, palette = 1, dither = true, vignette = 0.15f),
+        Look("Pixel vaporwave", cm(contrast(1.1f)), category = PX, pixel = 110, palette = 2, dither = true, vhs = true),
+        Look("Pixel girly", null, category = PX, pixel = 104, palette = 3, dither = true, pixFloat = 10),
+        Look("16 bits suave", null, category = PX, pixel = 150, palette = 6, dither = true),
+        Look("Arcade", null, category = PX, pixel = 84, palette = 4, dither = true),
+        Look("1-bit rosa", null, category = PX, pixel = 170, palette = 5, dither = true),
+        Look("Carregando…", cm(sat(1.1f)), category = PX, pixelAnim = true, loadBar = true),
+        Look("cute.exe", cm(fade(0.06f, 70, 40, 80), sat(1.08f), gain(1.04f, 0.98f, 1.06f)), category = PX, popups = true, pixFloat = 6, glow = 0.2f, glowTint = PINK),
+        Look("Janela retrô", cm(contrast(1.04f), sat(1.05f)), category = PX, window = "photo_dump.jpg", sparkle = 6),
+        Look("Corações pixel", cm(fade(0.05f, 80, 40, 70), gain(1.05f, 0.97f, 1.03f)), category = PX, pixFloat = 18, glow = 0.25f, glowTint = PINK),
+        Look("Desktop vaporwave", cm(tintShadows(60, 20, 110, 0.18f), gain(1.05f, 0.95f, 1.1f), sat(1.15f)), category = PX, window = "ａｅｓｔｈｅｔｉｃ.bmp", pixel = 220, palette = 2, dither = false, vhs = true, rgbSplit = 0.002f),
         // ---- Filme
         Look("Filme 35mm", cm(fade(0.12f, 50, 40, 30), gain(1.06f, 1.0f, 0.9f), contrast(1.05f), sat(0.92f)), grain = 0.45f, vignette = 0.3f, leak = Color.rgb(255, 120, 40), category = F, flicker = 0.25f, dust = 0.35f, weave = 0.2f),
         Look("Filme quente 400", cm(fade(0.08f, 60, 45, 30), gain(1.08f, 1.0f, 0.86f), sat(1.05f)), grain = 0.4f, vignette = 0.25f, leak = Color.rgb(255, 140, 60), category = F, flicker = 0.2f, dust = 0.25f, weave = 0.15f),
@@ -195,7 +225,9 @@ object Looks {
             bokeh = (l.bokeh * s).toInt(), sparkle = (l.sparkle * s).toInt(), sweep = l.sweep * s, rainbow = l.rainbow * s, laser = l.laser * s, pulse = l.pulse * s)
     }
 
-    fun draw(cv: Canvas, look: Look, w: Float, h: Float, t: Float, scene0: (Canvas) -> Unit) {
+    fun draw(cv: Canvas, look: Look, w: Float, h: Float, t: Float, scene00: (Canvas) -> Unit) {
+        // pixel art: a cena é desenhada pequena e ampliada sem suavizar (com paleta/pontilhado)
+        val scene0: (Canvas) -> Unit = if (look.pixel > 0 || look.pixelAnim) { c -> PixelArt.pixelate(c, look, w, h, t, scene00) } else scene00
         val scene: (Canvas) -> Unit = if (look.weave <= 0f) scene0 else { c ->
             val r = Random((t * 24).toInt() * 7 + 3)
             c.save(); c.translate((r.nextFloat() - 0.5f) * w * 0.006f * look.weave, (r.nextFloat() - 0.5f) * h * 0.008f * look.weave)
@@ -360,6 +392,10 @@ object Looks {
 
     private fun overlays(cv: Canvas, look: Look, w: Float, h: Float, t: Float) {
         animated(cv, look, w, h, t)
+        if (look.pixFloat > 0) PixelArt.floaters(cv, w, h, t, look.pixFloat)
+        look.window?.let { PixelArt.frame(cv, w, h, it) }
+        if (look.loadBar) PixelArt.loading(cv, w, h, t)
+        if (look.popups) PixelArt.popups(cv, w, h, t)
         // vazamento de luz (canto, respira devagar)
         if (look.leak != 0) {
             val a = (70 + 50 * sin(t * 1.3f)).toInt().coerceIn(0, 255)
