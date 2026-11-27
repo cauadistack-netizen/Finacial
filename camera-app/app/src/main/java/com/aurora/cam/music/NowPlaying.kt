@@ -123,7 +123,11 @@ class BeatTracker(private val rate: Float) {
             }
             cand += 0.1f
         }
-        bpm = if (bpm > 0f && abs(bestB - bpm) < 3f) 0.6f * bpm + 0.4f * bestB else bestB
+        // dobro/metade do andamento (ex.: 198 em vez de 99): traz para a faixa comum de música
+        var nb = bestB
+        while (nb > 160f) nb /= 2f
+        while (nb < 70f) nb *= 2f
+        bpm = if (bpm > 0f && abs(nb - bpm) < 3f) 0.6f * bpm + 0.4f * nb else nb
         beat0 = tEnd - bestPh
     }
 

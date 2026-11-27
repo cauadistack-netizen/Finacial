@@ -282,6 +282,7 @@ class StudioActivity : Activity() {
                 r.flat = bmp
                 if (r.use3D || r.partyPhoto) rebuild3D(bmp)
                 if (protectSel.isNotEmpty() || popSel.isNotEmpty()) ensureParts { applyParts() }
+                if (r.stickers.any { it.behind.isNotEmpty() }) ensureParts { refreshOccluders() }
             }
             working.visibility = View.INVISIBLE
             view.invalidate()
@@ -296,50 +297,77 @@ class StudioActivity : Activity() {
 
     // ------------------------------------------------------------------ ✨ beleza / make (prévia na própria foto)
 
+    private var beautySec = 0
+
+    /**
+     * Beleza em seções claras: Looks prontos · Pele · Boca · Olhos · Rosto · Artístico.
+     * Cada seção mostra só o que é dela (antes era tudo numa tela só).
+     */
     private fun beautyPanel() {
         val e = edit ?: return
         val BO = com.aurora.cam.beauty.BeautyOptions
         val MC = com.aurora.cam.beauty.MakeupCatalog
         fun set(nb: com.aurora.cam.beauty.BeautyOptions) { e.beauty = nb; recompute() }
         if (!e.hasFace) hint(panel, "Não achei um rosto nesta foto (ou ainda estou procurando). A beleza só funciona com rosto visível.")
-        panel.addView(Switch(this).apply {
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(Switch(this).apply {
             text = "Beleza e make"; setTextColor(Color.WHITE); isChecked = e.beauty.enabled
             setOnCheckedChangeListener { _, v -> set(if (v && e.beauty == com.aurora.cam.beauty.BeautyOptions()) BO.PRESETS["Pele"]!! else e.beauty.copy(enabled = v)); buildTabs() }
-        })
-        val looks = listOf("Pele") + BO.PRESETS.keys.filter { it != "Pele" } + MC.ART_LOOKS.keys
-        val cur = (BO.PRESETS + MC.ART_LOOKS).entries.firstOrNull { it.value.copy(custom = null) == e.beauty.copy(custom = null) }?.key
-        chipRow(panel, looks, if (e.beauty.enabled) looks.indexOf(cur) else -1) { i ->
-            val name = looks[i]; set((BO.PRESETS[name] ?: MC.ART_LOOKS[name]!!).copy(enabled = true)); buildTabs()
-        }
-        if (!e.beauty.enabled) { hint(panel, "Escolha um look para ver na sua foto. Tudo é aplicado depois da foto tirada, com prévia aqui."); return }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(chip("↺ Tirar tudo", false) { set(com.aurora.cam.beauty.BeautyOptions()); buildTabs() }, LinearLayout.LayoutParams(-2, dp(32)))
+        panel.addView(top)
+        // seções
+        val secs = listOf("✨ Looks", "🧴 Pele", "👄 Boca", "👁 Olhos", "🌸 Rosto", "🎨 Artístico")
+        val secCats: List<List<com.aurora.cam.beauty.MakeupCatalog.Cat>> = listOf(emptyList(), emptyList(), listOf(com.aurora.cam.beauty.MakeupCatalog.Cat.LIP, com.aurora.cam.beauty.MakeupCatalog.Cat.LIPLINER), listOf(com.aurora.cam.beauty.MakeupCatalog.Cat.SHADOW, com.aurora.cam.beauty.MakeupCatalog.Cat.LINER, com.aurora.cam.beauty.MakeupCatalog.Cat.MASCARA, com.aurora.cam.beauty.MakeupCatalog.Cat.BROW), listOf(com.aurora.cam.beauty.MakeupCatalog.Cat.BLUSH, com.aurora.cam.beauty.MakeupCatalog.Cat.HIGHLIGHT, com.aurora.cam.beauty.MakeupCatalog.Cat.CONTOUR), listOf(com.aurora.cam.beauty.MakeupCatalog.Cat.ART))
         val b = e.beauty
-        fun bar(label: String, v: Float, f: (Float) -> com.aurora.cam.beauty.BeautyOptions) = slider(panel, { "$label $it%" }, 100, (v * 100).roundToInt()) { set(f(it / 100f)) }
-        bar("Suavizar", b.smooth) { e.beauty.copy(smooth = it) }
-        bar("Manchas", b.spots) { e.beauty.copy(spots = it) }
-        bar("Olheiras", b.underEye) { e.beauty.copy(underEye = it) }
-        bar("Uniformizar", b.even) { e.beauty.copy(even = it) }
-        bar("Glow", b.glow) { e.beauty.copy(glow = it) }
-        bar("Luz no rosto", b.relight) { e.beauty.copy(relight = it) }
-        // catálogo: 10 categorias x 100
-        val cats = com.aurora.cam.beauty.MakeupCatalog.Cat.values()
-        chipRow(panel, cats.map { it.label + if (MC.amount(b, it) > 0f) " •" else "" }, beautyCat) { beautyCat = it; buildTabs() }
-        val cat = cats[beautyCat]
-        val items = MC.items[cat].orEmpty()
-        val sel = if (MC.amount(b, cat) > 0f) MC.selectedId(b, cat) else null
-        val grid = android.widget.GridLayout(this).apply { rowCount = 2; orientation = android.widget.GridLayout.VERTICAL }
-        fun cell(label: String, color: Int?, on: Boolean, click: () -> Unit) = TextView(this).apply {
-            text = label; textSize = 9f; maxLines = 2; gravity = Gravity.CENTER_HORIZONTAL
-            setTextColor(if (on) com.aurora.cam.ui.Y2K.PINK else Color.rgb(220, 220, 220))
-            setCompoundDrawablesRelativeWithIntrinsicBounds(null, GradientDrawable().apply {
-                shape = GradientDrawable.OVAL; setColor(color ?: Color.TRANSPARENT); setSize(dp(28), dp(28))
-                setStroke(dp(if (on) 3 else 1), if (on) com.aurora.cam.ui.Y2K.PINK else Color.argb(90, 255, 255, 255)) }, null, null)
-            setOnClickListener { click() }
+        fun used(k: Int) = when (k) { 0 -> false; 1 -> b.enabled && (b.smooth + b.spots + b.underEye + b.even + b.glow + b.relight) > 0f; else -> b.enabled && secCats[k].any { MC.amount(b, it) > 0f } }
+        chipRow(panel, secs.mapIndexed { k, n -> n + if (used(k)) " •" else "" }, beautySec) { beautySec = it; beautyCat = 0; buildTabs() }
+        when (beautySec) {
+            0 -> {
+                val cur = (BO.PRESETS + MC.ART_LOOKS).entries.firstOrNull { it.value.copy(custom = null) == b.copy(custom = null) }?.key
+                sec("NATURAIS — PELE E MAKE LEVE")
+                val nat = listOf("Pele") + BO.PRESETS.keys.filter { it != "Pele" }
+                chipRow(panel, nat, if (b.enabled) nat.indexOf(cur) else -1) { i -> set(BO.PRESETS[nat[i]]!!.copy(enabled = true)); buildTabs() }
+                sec("ARTÍSTICOS — FESTA, NEON, BRILHO")
+                val art = MC.ART_LOOKS.keys.toList()
+                chipRow(panel, art, if (b.enabled) art.indexOf(cur) else -1) { i -> set(MC.ART_LOOKS[art[i]]!!.copy(enabled = true)); buildTabs() }
+                hint(panel, "Escolha um look e depois ajuste cada parte nas outras abas (Pele, Boca, Olhos, Rosto). Tudo aparece na sua foto na hora.")
+            }
+            1 -> {
+                sec("PELE")
+                fun bar(label: String, v: Float, f: (Float) -> com.aurora.cam.beauty.BeautyOptions) = slider(panel, { "$label $it%" }, 100, (v * 100).roundToInt()) { set(f(it / 100f).copy(enabled = true)) }
+                bar("Suavizar", b.smooth) { e.beauty.copy(smooth = it) }
+                bar("Manchas", b.spots) { e.beauty.copy(spots = it) }
+                bar("Olheiras", b.underEye) { e.beauty.copy(underEye = it) }
+                bar("Uniformizar", b.even) { e.beauty.copy(even = it) }
+                bar("Glow", b.glow) { e.beauty.copy(glow = it) }
+                bar("Luz no rosto", b.relight) { e.beauty.copy(relight = it) }
+            }
+            else -> {
+                val cats = secCats[beautySec]
+                if (beautyCat >= cats.size) beautyCat = 0
+                if (cats.size > 1) chipRow(panel, cats.map { it.label + if (b.enabled && MC.amount(b, it) > 0f) " •" else "" }, beautyCat) { beautyCat = it; buildTabs() }
+                val cat = cats[beautyCat]
+                sec(cat.label.uppercase())
+                val items = MC.items[cat].orEmpty()
+                val sel = if (MC.amount(b, cat) > 0f) MC.selectedId(b, cat) else null
+                val grid = android.widget.GridLayout(this).apply { rowCount = 2; orientation = android.widget.GridLayout.VERTICAL }
+                fun cell(label: String, color: Int?, on: Boolean, click: () -> Unit) = TextView(this).apply {
+                    text = label; textSize = 9f; maxLines = 2; gravity = Gravity.CENTER_HORIZONTAL
+                    setTextColor(if (on) com.aurora.cam.ui.Y2K.PINK else Color.rgb(220, 220, 220))
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(null, GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL; setColor(color ?: Color.TRANSPARENT); setSize(dp(28), dp(28))
+                        setStroke(dp(if (on) 3 else 1), if (on) com.aurora.cam.ui.Y2K.PINK else Color.argb(90, 255, 255, 255)) }, null, null)
+                    setOnClickListener { click() }
+                }
+                grid.addView(cell("Nenhum", null, sel == null) { set(MC.setAmount(e.beauty, cat, 0f)); buildTabs() }, android.widget.GridLayout.LayoutParams().apply { width = dp(64); height = dp(60) })
+                for (it in items) grid.addView(cell(it.name, it.rgb or (0xFF shl 24), it.id == sel) { set(MC.apply(e.beauty, it).copy(enabled = true)); buildTabs() },
+                    android.widget.GridLayout.LayoutParams().apply { width = dp(64); height = dp(60) })
+                panel.addView(HorizontalScrollView(this).apply { addView(grid) })
+                if (MC.amount(b, cat) > 0f) slider(panel, { "Intensidade $it%" }, 100, (MC.amount(b, cat) * 100).roundToInt()) { set(MC.setAmount(e.beauty, cat, it / 100f)) }
+                else hint(panel, "Toque numa cor para ver na sua foto.")
+            }
         }
-        grid.addView(cell("Nenhum", null, sel == null) { set(MC.setAmount(e.beauty, cat, 0f)); buildTabs() }, android.widget.GridLayout.LayoutParams().apply { width = dp(64); height = dp(60) })
-        for (it in items) grid.addView(cell(it.name, it.rgb or (0xFF shl 24), it.id == sel) { set(MC.apply(e.beauty, it).copy(enabled = true)); buildTabs() },
-            android.widget.GridLayout.LayoutParams().apply { width = dp(64); height = dp(60) })
-        panel.addView(HorizontalScrollView(this).apply { addView(grid) })
-        if (MC.amount(b, cat) > 0f) slider(panel, { "Intensidade ${cat.label} $it%" }, 100, (MC.amount(b, cat) * 100).roundToInt()) { set(MC.setAmount(e.beauty, cat, it / 100f)) }
     }
 
     // ------------------------------------------------------------------ 🪄 objetos (IA) + ⚡ auto
@@ -614,6 +642,9 @@ class StudioActivity : Activity() {
             }
             if (track == null) ensureTrack { go() } else go()
         }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
+        // camadas: quais partes (suas ou objetos) ficam NA FRENTE desta figurinha — dá até para passar entre os dedos
+        if (!r.isVideo) stickerBar.addView(chip("🫥 Na frente dela" + if (p.behind.isNotEmpty()) " (${p.behind.size})" else "", p.behind.isNotEmpty()) { chooseFront(p) },
+            LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
         stickerBar.addView(chip("⧉ Duplicar", false) {
             val q = Placed(p.sticker, (p.x + 0.08f).coerceAtMost(1f), (p.y + 0.06f).coerceAtMost(1f), p.size, p.rot, p.mode)
             r.stickers += q; r.selected = q; showStickerBar(q)
@@ -1020,6 +1051,38 @@ class StudioActivity : Activity() {
         return Parts.connectOutside(m, partsMasks[Parts.Kind.PERSON], a.w, a.h, card, r.usedSide)
     }
 
+    /** Escolher o que fica na frente da figurinha (ela passa por trás). */
+    private fun chooseFront(p: Placed) {
+        ensureParts {
+            val order = listOf(Parts.Kind.THUMB, Parts.Kind.INDEX, Parts.Kind.MIDDLE, Parts.Kind.RING, Parts.Kind.PINKY, Parts.Kind.PALM, Parts.Kind.HANDS,
+                Parts.Kind.ARMS, Parts.Kind.FACE, Parts.Kind.HAIR, Parts.Kind.NECK, Parts.Kind.CLOTHES, Parts.Kind.ACCESSORIES, Parts.Kind.LEGS, Parts.Kind.PERSON)
+            val keys = order.filter { it in partsMasks.keys }.map { it.name } + r.objects.indices.map { "obj:$it" }
+            if (keys.isEmpty()) { Toast.makeText(this, "Não achei partes nesta foto", Toast.LENGTH_SHORT).show(); return@ensureParts }
+            val checked = BooleanArray(keys.size) { keys[it] in p.behind }
+            android.app.AlertDialog.Builder(this).setTitle("O que fica na frente dela?")
+                .setMultiChoiceItems(keys.map { partLabel(it) }.toTypedArray(), checked) { _, i, v -> checked[i] = v }
+                .setPositiveButton("Pronto") { _, _ ->
+                    p.behind.clear(); keys.forEachIndexed { i, k -> if (checked[i]) p.behind += k }
+                    refreshOccluders(); showStickerBar(p)
+                }
+                .setNeutralButton("Na frente de tudo") { _, _ -> p.behind.clear(); view.invalidate(); showStickerBar(p) }
+                .setNegativeButton("Cancelar", null).show()
+        }
+    }
+
+    /** Recortes finos das partes que ficam na frente de cada figurinha. */
+    private fun refreshOccluders() {
+        val a = partsA ?: return; val flat = r.flat ?: return
+        val need = r.stickers.filter { it.behind.isNotEmpty() }.associate { it.behindKey to it.behind.toList() }
+        scope.launch {
+            val made = withContext(Dispatchers.Default) {
+                need.mapValues { (_, ks) -> Parts.union(ks.mapNotNull { partMask(it) })?.let { m -> Matte.cut(flat, m, a.w, a.h) } }
+            }
+            r.occluders.clear(); for ((k, b) in made) if (b != null) r.occluders[k] = b
+            view.invalidate()
+        }
+    }
+
     private fun sec(s: String) = panel.addView(TextView(this).apply {
         text = s; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 11f; typeface = com.aurora.cam.ui.Y2K.pixelFont(context); setPadding(0, dp(10), 0, 0)
     })
@@ -1115,7 +1178,7 @@ class StudioActivity : Activity() {
             (0 until n).mapNotNull { k ->
                 val f = mr.getScaledFrameAtTime(dur * 1000L * k / n, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 1280, 1280) ?: return@mapNotNull null
                 val g = if (rot != 0) Bitmap.createBitmap(f, 0, 0, f.width, f.height, android.graphics.Matrix().apply { postRotate(rot.toFloat()) }, true) else f
-                e.applyGeometry(g)
+                e.orient(g)
             }
         } catch (_: Exception) { emptyList() } finally { mr.release() }
     }

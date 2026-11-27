@@ -101,6 +101,13 @@ class PhotoEdit(private val ctx: Context, val uri: Uri, private val faceMesh: Fa
         return out
     }
 
+    /** Só girar/espelhar (o enquadramento diferente do vídeo é achado pelo alinhamento). */
+    fun orient(src: Bitmap): Bitmap {
+        if (rotation == 0 && !mirror) return src
+        val m = Matrix().apply { if (mirror) postScale(-1f, 1f); postRotate(rotation.toFloat()) }
+        return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+    }
+
     /** O mesmo girar/espelhar/corte aplicado a outra imagem do mesmo lugar (quadros da Live/vídeo). */
     fun applyGeometry(b: Bitmap): Bitmap = geometry(b)
 

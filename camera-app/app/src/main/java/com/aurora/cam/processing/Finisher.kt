@@ -120,7 +120,9 @@ object Finisher {
                 val fm = s / n * e
                 // alvo de pele em luz linear (~meio-tom); no máx. +2 EV, suave
                 // mais contido: no máx. ~+1,2 EV (antes +2 EV clareava demais)
-                faceGain = (0.11f / max(fm, 1e-4f)).coerceIn(1f, 2.3f).pow(0.85f)
+                // rosto bem exposto: alvo ~ sRGB 140 na pele (antes só agia abaixo de ~92, e as fotos saíam com o rosto escuro);
+                // no máx. ~+0,8 EV e só na pele
+                faceGain = (0.26f / max(fm, 1e-4f)).coerceIn(1f, 1.9f).pow(0.85f)
             }
         }
         val fcx = fc?.get(0) ?: 0f; val fcy = fc?.get(1) ?: 0f
@@ -157,7 +159,7 @@ object Finisher {
                     val d = kotlin.math.sqrt(dx * dx + dy * dy)
                     val m = (1f - ((d - 0.45f) / 0.55f).coerceIn(0f, 1f)).let { it * it * (3 - 2 * it) }
                     // só o que está escuro (o rosto contra a luz), nunca a janela/céu ao lado
-                    val dk = 1f - ((lb * e - 0.08f) / 0.25f).coerceIn(0f, 1f)
+                    val dk = 1f - ((lb * e - 0.2f) / 0.3f).coerceIn(0f, 1f)
                     // e só PELE (tom quente): parede/teto/cabelo em volta não ganham "auréola" clara
                     val ci0 = by * cw + bx
                     // "quentura" relativa ao brilho (medido nas fotos: pele 0,18–0,41; teto/parede ~0; cabelo ~0,02)

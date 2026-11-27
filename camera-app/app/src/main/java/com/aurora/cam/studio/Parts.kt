@@ -33,14 +33,17 @@ import kotlin.math.sqrt
 object Parts {
     enum class Kind(val label: String) {
         HANDS("✋ Mãos"), ARMS("💪 Braços"), LEGS("🦵 Pernas"), NECK("Pescoço"), FACE("🙂 Rosto"), HAIR("💇 Cabelo"),
-        CLOTHES("👕 Roupa"), ACCESSORIES("🎧 Acessórios"), PERSON("🧍 Pessoa toda"), BACKGROUND("🏙 Fundo")
+        CLOTHES("👕 Roupa"), ACCESSORIES("🎧 Acessórios"), PERSON("🧍 Pessoa toda"), BACKGROUND("🏙 Fundo"),
+        THUMB("👍 Polegar"), INDEX("☝ Indicador"), MIDDLE("🖕 Médio"), RING("💍 Anelar"), PINKY("🤙 Mindinho"), PALM("🫲 Palma")
     }
 
     /**
      * O que a IA viu numa imagem (w×h): categoria por pixel (0 fundo, 1 cabelo, 2 pele do corpo,
      * 3 pele do rosto, 4 roupa, 5 acessórios), pose (33×[x,y,vis]) e mãos (21×[x,y] cada), normalizados.
      */
-    class Analysis(val w: Int, val h: Int, val cat: ByteArray, val pose: FloatArray?, val hands: List<FloatArray>, val luma: FloatArray? = null) {
+    class Analysis(val w: Int, val h: Int, val cat: ByteArray, val pose: FloatArray?, val hands: List<FloatArray>, val luma: FloatArray? = null,
+                   /** Profundidade de cada ponto da mão (menor = mais perto da câmera). */
+                   val handsZ: List<FloatArray> = emptyList()) {
         /** Caixa do rosto (normalizada) pela pele do rosto, ou null. */
         val face: RectF? by lazy {
             var x0 = w; var y0 = h; var x1 = -1; var y1 = -1; var n = 0
@@ -130,6 +133,49 @@ object Parts {
             if (c > n / 1500) out[k] = m
         }
         for (k in listOf(Kind.HANDS, Kind.ARMS, Kind.LEGS, Kind.NECK)) take(k) { a.cat[it].toInt() == 2 && own[it].toInt() == k.ordinal }
+        // dedos: cada pixel da mão vai para o osso mais perto (polegar, indicador, médio, anelar, mindinho, palma)
+        if (a.hands.isNotEmpty()) {
+            val handM = out[Kind.HANDS]
+            if (handM != null) {
+                val fingers = listOf(Kind.THUMB to intArrayOf(1, 2, 2, 3, 3, 4), Kind.INDEX to intArrayOf(5, 6, 6, 7, 7, 8), Kind.MIDDLE to intArrayOf(9, 10, 10, 11, 11, 12),
+                    Kind.RING to intArrayOf(13, 14, 14, 15, 15, 16), Kind.PINKY to intArrayOf(17, 18, 18, 19, 19, 20), Kind.PALM to intArrayOf(0, 5, 0, 17, 5, 9, 9, 13, 13, 17, 0, 9, 0, 1))
+                val segs = ArrayList<Seg>(); val segZ = ArrayList<Float>()
+                val W = a.w.toFloat(); val H = a.h.toFloat()
+                var handSize = 0f
+                for ((hi, hd) in a.hands.withIndex()) {
+                    handSize = max(handSize, hypot((hd[0] - hd[18]) * W, (hd[1] - hd[19]) * H))
+                    val z = a.handsZ.getOrNull(hi)
+                    for ((k, bones) in fingers) { var i = 0; while (i < bones.size) { val p = bones[i]; val q = bones[i + 1]
+                        segs += Seg(k, hd[p * 2] * W, hd[p * 2 + 1] * H, hd[q * 2] * W, hd[q * 2 + 1] * H, 0f)
+                        segZ += if (z != null) (z[p] + z[q]) / 2f else 0f; i += 2 } }
+                }
+                // largura de um dedo (~1/5 do tamanho da mão): dentro dela, dedos que se cruzam são decididos pela profundidade
+                val fingerR = handSize * 0.2f
+                val own = arrayOfNulls<Kind>(n)
+                for (i in 0 until n) if (handM[i] > 0.5f) {
+                    var best: Kind? = null; var bd = Float.MAX_VALUE; var frontZ = Float.MAX_VALUE; var front: Kind? = null
+                    for ((si, sg) in segs.withIndex()) {
+                        val d = segDist(sg, i % a.w + 0.5f, i / a.w + 0.5f) * (if (sg.kind == Kind.PALM) 1.15f else 1f)
+                        if (d < bd) { bd = d; best = sg.kind }
+                        if (a.handsZ.isNotEmpty() && d < fingerR && sg.kind != Kind.PALM && segZ[si] < frontZ) { frontZ = segZ[si]; front = sg.kind }
+                    }
+                    own[i] = front ?: best
+                }
+                // limpa as listras na divisa entre dedos: cada pixel fica com o dedo da maioria em volta (2 passadas)
+                repeat(2) {
+                    val prev = own.copyOf()
+                    val cnt = IntArray(Kind.entries.size)
+                    for (y in 2 until a.h - 2) for (x in 2 until a.w - 2) {
+                        val i = y * a.w + x; if (prev[i] == null) continue
+                        java.util.Arrays.fill(cnt, 0)
+                        for (dy in -2..2) for (dx in -2..2) prev[i + dy * a.w + dx]?.let { cnt[it.ordinal]++ }
+                        var bk = prev[i]!!.ordinal; for (k in cnt.indices) if (cnt[k] > cnt[bk]) bk = k
+                        own[i] = Kind.entries[bk]
+                    }
+                }
+                for ((k, _) in fingers) take(k) { own[it] == k }
+            }
+        }
         take(Kind.FACE) { a.cat[it].toInt() == 3 }
         take(Kind.HAIR) { a.cat[it].toInt() == 1 }
         take(Kind.CLOTHES) { a.cat[it].toInt() == 4 }
@@ -261,7 +307,8 @@ object Parts {
         } else null
         val hr = if (timeMs != null) handLm(ctx, true).detectForVideo(img, timeMs) else handLm(ctx, false).detect(img)
         val hs = hr.landmarks().map { l -> FloatArray(l.size * 2).also { o -> for ((i, p) in l.withIndex()) { o[i * 2] = p.x(); o[i * 2 + 1] = p.y() } } }
-        val a = Analysis(cm.width, cm.height, cat, ps, hs, if (small.width == cm.width) lumaOf(small) else null)
+        val hz = hr.landmarks().map { l -> FloatArray(l.size) { l[it].z() } }
+        val a = Analysis(cm.width, cm.height, cat, ps, hs, if (small.width == cm.width) lumaOf(small) else null, hz)
         if (small !== bmp) small.recycle()
         a
     } catch (t: Throwable) { android.util.Log.e("AuroraParts", "análise", t); null }

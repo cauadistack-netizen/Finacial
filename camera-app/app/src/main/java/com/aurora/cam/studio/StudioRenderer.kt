@@ -31,6 +31,9 @@ class Placed(val sticker: Sticker, var x: Float, var y: Float, var size: Float =
     /** Aparece só entre esses tempos do post (linha do tempo), em segundos. */
     var tIn = 0f
     var tOut = Float.MAX_VALUE
+    /** Partes do corpo/objetos que ficam NA FRENTE desta figurinha (ela passa por trás delas). */
+    val behind = linkedSetOf<String>()
+    val behindKey get() = behind.sorted().joinToString(",")
 }
 
 class StudioRenderer {
@@ -110,6 +113,26 @@ class StudioRenderer {
             drawSticker(c, s, q[0] * w, q[1] * h, 1f, 1f, w, t); s.rot = keepR; return
         }
         drawSticker(c, s, s.x * w, s.y * h, 1f, 1f, w, t)
+    }
+
+    /** Recortes (já no tamanho da foto plana) das partes que ficam na frente, por chave de [Placed.behindKey]. */
+    val occluders = HashMap<String, android.graphics.Bitmap>()
+    private val layered get() = !isVideo && stickers.any { it.behind.isNotEmpty() }
+
+    /** Figurinhas "atrás de" partes: desenha a figurinha e depois as partes por cima (mesmo lugar da foto). */
+    private fun drawLayered(c: Canvas, w: Float, h: Float, t: Float) {
+        for (st in stickers) {
+            if (st.behind.isEmpty()) continue
+            drawStickerAt(c, st, w, h, t)
+            occluders[st.behindKey]?.let { oc -> c.drawBitmap(oc, null, coverRect(oc, w, h), bmpPaint) }
+        }
+    }
+
+    private fun drawStickerAt(c: Canvas, st: Placed, w: Float, h: Float, t: Float) {
+        if (st.mode == Placed.Mode.RAIN) {
+            val p = ((t / period + st.phase) % 1f)
+            drawSticker(c, st, (st.x + 0.03f * sin(t * 2f + st.phase * 6f)) * w, (-0.1f + 1.2f * p) * h, 1f, 1f, w, t)
+        } else videoSticker(c, st, w, h, t)
     }
 
     val isVideo get() = video != null
@@ -195,11 +218,13 @@ class StudioRenderer {
         val person = scene?.personLayer
         for (o in objects) if (o.motion != ObjectFx.Motion.NONE) ObjectFx.drawMotion(c, o, scr(o.rect), t, w, h,
             if (o.motion == ObjectFx.Motion.RAIN_BEHIND && person != null) ({ c.drawBitmap(person, null, dst, bmpPaint) }) else null)
+        if (layered && !popOn) drawLayered(c, w, h, t)
         if (!partsOutside) flatStickers(c, w, h, t)
     }
 
     private fun flatStickers(c: Canvas, w: Float, h: Float, t: Float) {
         for (st in stickers) {
+            if (st.behind.isNotEmpty()) continue
             if (st.mode == Placed.Mode.RAIN) {
                 val p = ((t / period + st.phase) % 1f)
                 drawSticker(c, st, (st.x + 0.03f * sin(t * 2f + st.phase * 6f)) * w, (-0.1f + 1.2f * p) * h, 1f, 1f, w, t)
@@ -332,6 +357,8 @@ class StudioRenderer {
             put(bmpPaint)
             c.restore()
         }
+        // figurinhas "atrás de" partes: com a mesma inclinação da foto, as partes por cima
+        if (layered && sc3 == null && !isVideo) drawLayered(c, w, h, t)
         c.restore()
     }
 

@@ -77,4 +77,42 @@ class BgRecoverTest {
         for ((k, bm) in listOf(a, b, truth).withIndex()) c.drawBitmap(bm, null, Rect(k * W, 0, k * W + W, H), Paint(Paint.FILTER_BITMAP_FLAG))
         File(dir, "bg_recover.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+
+    /** Como uma Live de verdade: vídeo 16:9 mais aberto/fechado que a foto 4:3, outra exposição. */
+    @Test
+    fun fundoDaLiveComEnquadramentoDiferente() {
+        val dir = File(System.getProperty("aurora.beauty") ?: "")
+        assumeTrue(dir.isDirectory && File(dir, "../../parts/b552abcb.cat.png").exists())
+        val W = 600; val H = 800; val M = 160
+        val src = BitmapFactory.decodeFile(File(dir, "13aeeaa8.in.png").absolutePath)
+        val bg = Bitmap.createBitmap(src, 700, 0, 650, 867).let { Bitmap.createScaledBitmap(it, W + 2 * M, H + 2 * M, true) }
+        val me = BitmapFactory.decodeFile(File(dir, "b552abcb.in.png").absolutePath).let { Bitmap.createScaledBitmap(it, W, H, true) }
+        val cat = Bitmap.createScaledBitmap(BitmapFactory.decodeFile(File(dir, "../../parts/b552abcb.cat.png").absolutePath), W, H, false)
+        val cp = IntArray(W * H); cat.getPixels(cp, 0, W, 0, 0, W, H)
+        val pm = FloatArray(W * H) { if ((cp[it] and 255) != 0) 1f else 0f }
+        val person = Parts.cutout(me, Parts.maskBitmap(pm, W, H))
+        // foto
+        val key = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888).also { val c = Canvas(it); c.drawBitmap(bg, -M.toFloat(), -M.toFloat(), null); c.drawBitmap(person, 0f, 0f, null) }
+        // quadros "da Live": 16:9 em pé (540x960), a cena um pouco menor (zoom 0,92), mais escuros, tremendo
+        val rnd = java.util.Random(9)
+        val fw = 540; val fhh = 960; val z = 0.92f * fw / W
+        val frames = ArrayList<Bitmap>(); val masks = HashMap<Int, FloatArray>()
+        repeat(10) {
+            val bx = (rnd.nextFloat() - 0.5f) * 16f; val by = (rnd.nextFloat() - 0.5f) * 12f
+            val f = Bitmap.createBitmap(fw, fhh, Bitmap.Config.ARGB_8888); val c = Canvas(f)
+            c.translate(fw / 2f, fhh / 2f); c.scale(z, z); c.translate(-W / 2f, -H / 2f)
+            c.drawBitmap(bg, -M + bx, -M + by, Paint(Paint.FILTER_BITMAP_FLAG)); c.drawBitmap(person, bx * 6, by * 6, Paint(Paint.FILTER_BITMAP_FLAG))
+            c.drawColor(android.graphics.Color.argb(50, 0, 0, 0))   // exposição diferente
+            frames += f
+            // máscara da pessoa no quadro (como a IA daria)
+            val m = FloatArray(fw * fhh)
+            for (yy in 0 until fhh) for (xx in 0 until fw) { val sx = ((xx - fw / 2f) / z + W / 2f - bx * 6).toInt(); val sy = ((yy - fhh / 2f) / z + H / 2f - by * 6).toInt()
+                if (sx in 0 until W && sy in 0 until H) m[yy * fw + xx] = pm[sy * W + sx] }
+            masks[System.identityHashCode(f)] = m
+        }
+        val res = BgRecover.recover(key, pm, W, H, frames, { b, w, h -> val m = masks[System.identityHashCode(b)]!!
+            FloatArray(w * h) { i -> m[((i / w) * b.height / h) * b.width + (i % w) * b.width / w] } })
+        println("live 16:9 com zoom: ${res?.used ?: 0}/10 quadros alinhados, ${"%.0f".format((res?.coverage ?: 0f) * 100)}% do fundo escondido")
+        assertTrue(res != null && res.used >= 7)
+    }
 }

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -31,7 +32,9 @@ class PartsTest {
             val cat = ByteArray(w * h) { (px[it] and 255).toByte() }
             val pose = File(pd, "$id.pose.txt").readLines().filter { it.isNotBlank() }.flatMap { it.trim().split(" ").map(String::toFloat) }.toFloatArray().takeIf { it.isNotEmpty() }
             val hands = File(pd, "$id.hands.txt").readLines().filter { it.isNotBlank() }.map { l -> l.trim().split(" ").map(String::toFloat).toFloatArray() }
-            return Parts.Analysis(w, h, cat, pose, hands, Parts.lumaOf(Bitmap.createScaledBitmap(photo, w, h, true)))
+            val zf = File(pd, "$id.handsz.txt")
+            val hz = if (zf.exists()) zf.readLines().filter { it.isNotBlank() }.map { l -> l.trim().split(" ").map(String::toFloat).toFloatArray() } else emptyList()
+            return Parts.Analysis(w, h, cat, pose, hands, Parts.lumaOf(Bitmap.createScaledBitmap(photo, w, h, true)), hz)
         }
     }
 
@@ -97,5 +100,31 @@ class PartsTest {
         val out = Bitmap.createBitmap(810 * 3, 1080, Bitmap.Config.ARGB_8888); val c = Canvas(out)
         for ((k, t) in listOf(0.3f, 1.3f, 2.6f).withIndex()) { c.save(); c.translate(k * 810f, 0f); c.clipRect(0f, 0f, 810f, 1080f); r.draw(c, 810f, 1080f, t); c.restore() }
         File(dir, "pop3d.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun textoEntreOsDedos() {
+        val dir = File(System.getProperty("aurora.beauty") ?: "")
+        assumeTrue(dir.isDirectory && File(dir, "../../parts").isDirectory)
+        Stickers3D.init(RuntimeEnvironment.getApplication())
+        val id = "b552abcb"
+        val photo = Bitmap.createScaledBitmap(BitmapFactory.decodeFile(File(dir, "$id.in.png").absolutePath), 810, 1080, true)
+        val a = analysis(dir, id, photo)!!
+        val parts = Parts.split(a)
+        println("dedos: ${parts.keys.filter { it.ordinal >= Parts.Kind.THUMB.ordinal }}")
+        assertTrue(Parts.Kind.MIDDLE in parts && Parts.Kind.THUMB in parts)
+        // mapa dos dedos
+        val vis = photo.copy(Bitmap.Config.ARGB_8888, true); val vc = Canvas(vis)
+        val cols = mapOf(Parts.Kind.THUMB to Color.RED, Parts.Kind.INDEX to Color.rgb(255, 160, 0), Parts.Kind.MIDDLE to Color.YELLOW, Parts.Kind.RING to Color.GREEN, Parts.Kind.PINKY to Color.CYAN, Parts.Kind.PALM to Color.MAGENTA)
+        for ((k, col) in cols) parts[k]?.let { m -> vc.drawBitmap(Parts.cutout(Bitmap.createBitmap(a.w, a.h, Bitmap.Config.ARGB_8888).apply { eraseColor(col) }, Parts.maskBitmap(m, a.w, a.h)), null, android.graphics.Rect(0, 0, 810, 1080), Paint().apply { alpha = 170; isFilterBitmap = true }) }
+        // texto passando atrás do indicador e do médio
+        val st = Placed(Stickers3D.text(Stickers3D.TextSpec("THE NEW ERA", 2, 4, Color.WHITE)), 0.78f, 0.24f, size = 0.55f, rot = -12f, mode = Placed.Mode.FRONT)
+        st.behind += listOf("INDEX", "MIDDLE", "RING", "PINKY")
+        val r = StudioRenderer().apply { flat = photo; stickers += st }
+        r.occluders[st.behindKey] = Matte.cut(photo, Parts.union(st.behind.mapNotNull { parts[Parts.Kind.valueOf(it)] })!!, a.w, a.h)
+        val out = Bitmap.createBitmap(1620, 1080, Bitmap.Config.ARGB_8888); val c = Canvas(out)
+        c.drawBitmap(vis, 0f, 0f, null)
+        c.save(); c.translate(810f, 0f); r.draw(c, 810f, 1080f, 0.5f); c.restore()
+        File(dir, "dedos.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

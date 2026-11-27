@@ -68,7 +68,7 @@ object Media {
     } catch (_: Exception) { null }
 
     fun isLive(ctx: Context, uri: Uri): Boolean = try {
-        ctx.contentResolver.openInputStream(uri)?.use { s -> val b = ByteArray(128 * 1024); val n = s.read(b); String(b, 0, maxOf(0, n), Charsets.ISO_8859_1).contains("MotionPhoto") } ?: false
+        ctx.contentResolver.openInputStream(uri)?.use { s -> val b = ByteArray(128 * 1024); val n = s.read(b); String(b, 0, maxOf(0, n), Charsets.ISO_8859_1).let { it.contains("MotionPhoto") || it.contains("MicroVideo") } } ?: false
     } catch (_: Exception) { false }
 }
 

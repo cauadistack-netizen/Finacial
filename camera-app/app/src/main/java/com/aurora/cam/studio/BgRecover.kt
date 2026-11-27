@@ -5,6 +5,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Fundo de verdade atrás de você, a partir do movimento da mão (tremedeira) de uma Live Photo
@@ -51,49 +52,76 @@ object BgRecover {
     }
 
     /**
-     * Alinha [fg] (quadro) ao fundo de [kg] (foto) usando só blocos de fundo com textura.
-     * Grosso (translação global) e fino (blocos -> afim robusta).
+     * Alinha um quadro ao FUNDO da foto. O quadro fica na proporção dele (grade [w]×[fh]) e pode ter
+     * enquadramento diferente (vídeo 16:9 x foto 4:3, zoom da estabilização, corte): primeiro procura
+     * escala + posição numa versão bem pequena; depois refina por blocos e ajusta uma afim robusta.
+     * [prev] = alinhamento do quadro anterior (busca só em volta dele).
      */
-    private fun align(kg: FloatArray, fg: FloatArray, w: Int, h: Int, bgOk: (Int, Int) -> Boolean): FloatArray? {
-        // 1) translação global grossa em 1/4, só no fundo
-        val s = 4; val w4 = w / s; val h4 = h / s
-        fun down(g: FloatArray) = FloatArray(w4 * h4) { i -> val x = (i % w4) * s; val y = (i / w4) * s; var a = 0f; for (dy in 0 until s) for (dx in 0 until s) a += g[(y + dy) * w + x + dx]; a / (s * s) }
-        val k4 = down(kg); val f4 = down(fg)
-        val R = (w4 * 0.12f).toInt().coerceAtLeast(4)
-        var bx = 0; var by = 0; var best = Float.MAX_VALUE
-        for (dy in -R..R) for (dx in -R..R) {
-            var e = 0f; var n = 0
-            var y = R; while (y < h4 - R) { var x = R; while (x < w4 - R) {
-                if (bgOk(x * s, y * s)) { e += abs(k4[y * w4 + x] - f4[(y + dy) * w4 + x + dx]); n++ }
-                x += 2 }; y += 2 }
-            if (n > 20) { e /= n; if (e < best) { best = e; bx = dx; by = dy } }
+    private fun align(kg: FloatArray, w: Int, h: Int, fg: FloatArray, fh: Int, bgOk: (Int, Int) -> Boolean, prev: FloatArray?): FloatArray? {
+        // ---- 1) escala + translação em 1/8
+        val s = 8; val w8 = w / s; val h8 = h / s; val f8h = fh / s
+        fun down(g: FloatArray, gw: Int, gh: Int, ow: Int, oh: Int) = FloatArray(ow * oh) { i -> val x = (i % ow) * s; val y = (i / ow) * s; var a = 0f; var n = 0
+            for (dy in 0 until s) for (dx in 0 until s) { val xx = x + dx; val yy = y + dy; if (xx < gw && yy < gh) { a += g[yy * gw + xx]; n++ } }; a / max(1, n) }
+        val k8 = down(kg, w, h, w8, h8); val f8 = down(fg, w, fh, w8, f8h)
+        val pts = ArrayList<Int>()
+        for (y in 1 until h8 - 1) for (x in 1 until w8 - 1) if (bgOk(x * s + s / 2, y * s + s / 2)) pts += y * w8 + x
+        if (pts.size < 30) return null
+        // normaliza brilho (vídeo e foto saem com exposição diferente)
+        fun stats(a: FloatArray, idx: List<Int>?): FloatArray { var m = 0.0; var v = 0.0; val n = idx?.size ?: a.size
+            if (idx != null) for (i in idx) m += a[i] else for (x in a) m += x; m /= n
+            if (idx != null) for (i in idx) v += (a[i] - m) * (a[i] - m) else for (x in a) v += (x - m) * (x - m); return floatArrayOf(m.toFloat(), sqrt((v / n).toFloat()).coerceAtLeast(1f)) }
+        val ks = stats(k8, pts); val fs = stats(f8, null)
+        var best = Float.MAX_VALUE; var bs = 1f; var btx = 0f; var bty = 0f
+        val scales = if (prev != null) (-4..4).map { prev[0] + it * 0.01f } else (0..36).map { 0.55f + it * 0.025f }
+        for (sc in scales) {
+            val cx0 = if (prev != null) prev[2] / s else (w8 - sc * w8) / 2f
+            val cy0 = if (prev != null) prev[5] / s else (f8h - sc * h8) / 2f
+            val R = if (prev != null) 3 else (max(w8, f8h) * 0.35f).toInt()
+            var ty = cy0 - R
+            while (ty <= cy0 + R) { var tx = cx0 - R
+                while (tx <= cx0 + R) {
+                    var e = 0f; var n = 0
+                    for (pi in pts.indices step 2) { val i = pts[pi]; val qx = sc * (i % w8) + tx; val qy = sc * (i / w8) + ty
+                        val xi = qx.toInt(); val yi = qy.toInt(); if (xi < 0 || yi < 0 || xi >= w8 || yi >= f8h) continue
+                        e += abs((k8[i] - ks[0]) / ks[1] - (f8[yi * w8 + xi] - fs[0]) / fs[1]); n++ }
+                    if (n > pts.size / 5) { e /= n; if (e < best) { best = e; bs = sc; btx = tx; bty = ty } }
+                    tx += 1f }
+                ty += 1f }
         }
-        // 2) blocos de fundo -> correspondências finas (busca ±6 px em volta da grossa)
-        val B = max(8, w / 40); val pts = ArrayList<FloatArray>()
+        if (best == Float.MAX_VALUE) return null
+        var A = floatArrayOf(bs, 0f, btx * s, 0f, bs, bty * s)
+        // ---- 2) blocos de fundo -> correspondências finas em volta da previsão
+        val B = max(8, w / 40); val cps = ArrayList<FloatArray>()
+        val gainK = ks[1]; val gainF = fs[1]
         var y = B; while (y < h - 2 * B) { var x = B; while (x < w - 2 * B) {
             var bg = true; var mean = 0f
             for (yy in y until y + B step 2) for (xx in x until x + B step 2) { if (!bgOk(xx, yy)) bg = false; mean += kg[yy * w + xx] }
             if (bg) {
                 mean /= (B / 2f) * (B / 2f); var v = 0f
                 for (yy in y until y + B step 2) for (xx in x until x + B step 2) { val d = kg[yy * w + xx] - mean; v += d * d }
-                if (v / ((B / 2f) * (B / 2f)) > 30f) {   // tem textura (parede lisa não diz nada)
-                    var e0 = Float.MAX_VALUE; var ex = 0; var ey = 0
+                if (v / ((B / 2f) * (B / 2f)) > 30f) {
+                    val px = A[0] * (x + B / 2f) + A[1] * (y + B / 2f) + A[2]; val py = A[3] * (x + B / 2f) + A[4] * (y + B / 2f) + A[5]
+                    var e0 = Float.MAX_VALUE; var ex = 0f; var ey = 0f
                     for (dy in -6..6) for (dx in -6..6) {
-                        val ox = bx * s + dx; val oy = by * s + dy
-                        if (x + ox < 0 || y + oy < 0 || x + B + ox >= w || y + B + oy >= h) continue
-                        var e = 0f
-                        for (yy in y until y + B step 2) for (xx in x until x + B step 2) e += abs(kg[yy * w + xx] - fg[(yy + oy) * w + xx + ox])
-                        if (e < e0) { e0 = e; ex = ox; ey = oy }
+                        var e = 0f; var ok = true
+                        for (yy in y until y + B step 2) { for (xx in x until x + B step 2) {
+                            val qx = (A[0] * xx + A[1] * yy + A[2] + dx).toInt(); val qy = (A[3] * xx + A[4] * yy + A[5] + dy).toInt()
+                            if (qx < 0 || qy < 0 || qx >= w || qy >= fh) { ok = false; break }
+                            e += abs((kg[yy * w + xx] - ks[0]) / gainK - (fg[qy * w + qx] - fs[0]) / gainF) }
+                            if (!ok) break }
+                        if (ok && e < e0) { e0 = e; ex = px + dx; ey = py + dy }
                     }
-                    if (e0 < Float.MAX_VALUE) pts += floatArrayOf(x + B / 2f, y + B / 2f, x + B / 2f + ex, y + B / 2f + ey)
+                    if (e0 < Float.MAX_VALUE) cps += floatArrayOf(x + B / 2f, y + B / 2f, ex, ey)
                 }
             }
             x += B }; y += B }
-        // 3) afim robusta: ajusta, descarta os que erram > 1,5 px, ajusta de novo
-        var A = fitAffine(pts) ?: return floatArrayOf(1f, 0f, bx * s.toFloat(), 0f, 1f, by * s.toFloat())
-        repeat(2) {
-            val good = pts.filter { p -> val ex = A[0] * p[0] + A[1] * p[1] + A[2] - p[2]; val ey = A[3] * p[0] + A[4] * p[1] + A[5] - p[3]; ex * ex + ey * ey < 2.25f }
-            if (good.size >= 6) A = fitAffine(good) ?: A
+        fitAffine(cps)?.let { A0 ->
+            var a2 = A0
+            repeat(2) {
+                val good = cps.filter { p -> val ex = a2[0] * p[0] + a2[1] * p[1] + a2[2] - p[2]; val ey = a2[3] * p[0] + a2[4] * p[1] + a2[5] - p[3]; ex * ex + ey * ey < 2.25f }
+                if (good.size >= 6) a2 = fitAffine(good) ?: a2
+            }
+            A = a2
         }
         return A
     }
@@ -117,33 +145,41 @@ object BgRecover {
         val cand = Array(3) { ArrayList<FloatArray>() }   // por canal: lista de valores por quadro
         val samples = ArrayList<Pair<FloatArray, BooleanArray>>()   // (rgb planos, válido) de cada quadro alinhado
         var used = 0
+        var lastA: FloatArray? = null
         for ((fi, f) in frames.withIndex()) {
             progress(fi.toFloat() / frames.size)
-            val fp = pixels(f, w, h); val fg = gray(fp)
-            val fm = personOf(f, w, h) ?: continue
-            val fmd = com.aurora.cam.beauty.PortraitEngine.box(fm, w, h, max(2, w / 80))
-            val A = align(kg, fg, w, h) { x, y -> bgSafe[y * w + x] && fmd[y * w + x] < 0.05f } ?: continue
+            // o quadro na proporção DELE (antes era esticado para a da foto e nunca alinhava)
+            val fh = max(16, (f.height.toFloat() * w / f.width).roundToInt())
+            val fp = pixels(f, w, fh); val fg = gray(fp)
+            val fm = personOf(f, w, fh) ?: continue
+            val fmd = com.aurora.cam.beauty.PortraitEngine.box(fm, w, fh, max(2, w / 80))
+            val A = align(kg, w, h, fg, fh, { x, y -> bgSafe[y * w + x] }, lastA) ?: continue
             // amostra o quadro alinhado
             val r = FloatArray(w * h); val g = FloatArray(w * h); val b = FloatArray(w * h); val ok = BooleanArray(w * h)
-            val R = FloatArray(w * h) { ((fp[it] shr 16) and 255).toFloat() }; val G = FloatArray(w * h) { ((fp[it] shr 8) and 255).toFloat() }; val Bc = FloatArray(w * h) { (fp[it] and 255).toFloat() }
+            val R = FloatArray(w * fh) { ((fp[it] shr 16) and 255).toFloat() }; val G = FloatArray(w * fh) { ((fp[it] shr 8) and 255).toFloat() }; val Bc = FloatArray(w * fh) { (fp[it] and 255).toFloat() }
             val sk = DoubleArray(3); val sf = DoubleArray(3); var n = 0
             var err = 0.0; var en = 0
             for (y in 0 until h) for (x in 0 until w) {
                 val i = y * w + x
                 val qx = A[0] * x + A[1] * y + A[2]; val qy = A[3] * x + A[4] * y + A[5]
-                val m = sample(fmd, w, h, qx, qy)
+                val m = sample(fmd, w, fh, qx, qy)
                 if (m.isNaN()) continue
-                r[i] = sample(R, w, h, qx, qy); g[i] = sample(G, w, h, qx, qy); b[i] = sample(Bc, w, h, qx, qy)
+                r[i] = sample(R, w, fh, qx, qy); g[i] = sample(G, w, fh, qx, qy); b[i] = sample(Bc, w, fh, qx, qy)
                 if (m < 0.03f) ok[i] = true
                 if (bgSafe[i] && ok[i]) {
                     val c = kp[i]; sk[0] += ((c shr 16) and 255); sk[1] += ((c shr 8) and 255); sk[2] += (c and 255); sf[0] += r[i]; sf[1] += g[i]; sf[2] += b[i]; n++
                     err += abs(kg[i] - (0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i])); en++
                 }
             }
-            // quadro mal alinhado (erro alto no fundo) não entra
-            if (en < 200 || err / en > 14.0) continue
             // calibra a cor do quadro para a foto (vídeo e foto saem com cores um pouco diferentes)
-            val gain = FloatArray(3) { if (sf[it] > 0) (sk[it] / sf[it]).toFloat().coerceIn(0.7f, 1.4f) else 1f }
+            val gain = FloatArray(3) { if (sf[it] > 0) (sk[it] / sf[it]).toFloat().coerceIn(0.5f, 2f) else 1f }
+            // erro no fundo já com a cor calibrada; quadro mal alinhado não entra
+            if (en < 200) continue
+            var err2 = 0.0; var en2 = 0
+            for (i in 0 until w * h step 3) if (bgSafe[i] && ok[i]) { val c = kp[i]
+                err2 += abs(0.299f * ((c shr 16) and 255) + 0.587f * ((c shr 8) and 255) + 0.114f * (c and 255) - (0.299f * r[i] * gain[0] + 0.587f * g[i] * gain[1] + 0.114f * b[i] * gain[2])); en2++ }
+            if (en2 == 0 || err2 / en2 > 20.0) continue
+            lastA = A
             for (i in 0 until w * h) { r[i] *= gain[0]; g[i] *= gain[1]; b[i] *= gain[2] }
             samples += r to ok
             cand[0] += r; cand[1] += g; cand[2] += b
