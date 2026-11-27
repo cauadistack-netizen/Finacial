@@ -75,13 +75,14 @@ object PixelArt {
         val pw = max(4, cells); val ph = max(4, (cells * h / w).roundToInt())
         // desenha em 4x e reduz (média) — sem cintilar nos detalhes
         val mw = pw * 4; val mh = ph * 4
-        val m = mid?.takeIf { it.width == mw && it.height == mh } ?: Bitmap.createBitmap(mw, mh, Bitmap.Config.ARGB_8888).also { mid = it }
+        val m = Bitmap.createBitmap(mw, mh, Bitmap.Config.ARGB_8888)
         m.eraseColor(Color.BLACK)
         val mc = Canvas(m); mc.scale(mw / w, mh / h); scene(mc)
         val small = Bitmap.createScaledBitmap(m, pw, ph, true)
         if (look.palette > 0) quantize(small, look.palette, look.dither)
+        // NÃO reciclar: na tela o desenho de verdade acontece depois (thread gráfica) e usar uma imagem
+        // já reciclada fecha o app. O coletor de lixo libera sozinho.
         c.drawBitmap(small, null, RectF(0f, 0f, w, h), NEAREST)   // sem filtro: pixels quadrados
-        small.recycle()
     }
 
     // ------------------------------------------------------------------ figurinhas pixeladas

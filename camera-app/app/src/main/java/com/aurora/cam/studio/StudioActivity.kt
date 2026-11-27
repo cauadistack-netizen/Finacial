@@ -289,12 +289,30 @@ class StudioActivity : Activity() {
         }
     }
 
-    private suspend fun rebuild3D(base: Bitmap) {
-        val hint = bgHint?.takeIf { bgHintKey == edit?.geomKey() }
-        var err: Throwable? = null
-        val sc = withContext(Dispatchers.Default) { try { Scene3D(base, synchronized(faceMesh) { faceMesh.person(base, 0) }, hint) } catch (t: Throwable) { err = t; android.util.Log.e("AuroraEditor", "3D", t); null } }
-        if (sc != null) { sc.onSafeReady = { view.postInvalidate() }; r.scene = sc }
-        else Toast.makeText(this, "O 3D falhou nesta foto (${err?.javaClass?.simpleName ?: "?"}). Tente de novo ou use uma foto menor.", Toast.LENGTH_LONG).show()
+    /** Foto usada no 3D: até 1280 px (sobra para a tela e o vídeo 1080p, e cabe na memória). */
+    private fun base3D(b: Bitmap): Bitmap {
+        val s = 1280f / maxOf(b.width, b.height)
+        return if (s >= 1f) b else Bitmap.createScaledBitmap(b, (b.width * s).toInt(), (b.height * s).toInt(), true)
+    }
+    private val build3D = kotlinx.coroutines.sync.Mutex()
+    private var build3DGen = 0
+
+    private suspend fun rebuild3D(base0: Bitmap) {
+        // um 3D por vez; pedidos velhos (vários sliders seguidos) são descartados
+        val gen = ++build3DGen
+        build3D.lock()
+        try {
+            if (gen != build3DGen) return
+            val hint = bgHint?.takeIf { bgHintKey == edit?.geomKey() }
+            var err: Throwable? = null
+            val sc = withContext(Dispatchers.Default) {
+                try { val base = base3D(base0); Scene3D(base, synchronized(faceMesh) { faceMesh.person(base, 0) }, hint) }
+                catch (t: Throwable) { err = t; android.util.Log.e("AuroraEditor", "3D", t); null }
+            }
+            if (gen != build3DGen) return
+            if (sc != null) { sc.onSafeReady = { view.postInvalidate() }; r.scene = sc }
+            else Toast.makeText(this, "O 3D falhou nesta foto (${err?.javaClass?.simpleName ?: "?"}). Tente de novo.", Toast.LENGTH_LONG).show()
+        } finally { build3D.unlock() }
     }
 
     // ------------------------------------------------------------------ ✨ beleza / make (prévia na própria foto)
@@ -1192,7 +1210,7 @@ class StudioActivity : Activity() {
     }
 
     private fun runRecover(uri: Uri) {
-        val e = edit ?: return; val base = r.flat ?: return
+        val e = edit ?: return; val base = r.flat?.let { base3D(it) } ?: return
         scope.launch {
             setBusy("Procurando o fundo atrás de você nos quadros…")
             val res = withContext(Dispatchers.Default) {

@@ -64,21 +64,50 @@ object Matte {
 
     /** Atalho: recorte fino direto da máscara pequena. */
     fun cut(photo: Bitmap, m: FloatArray, mw: Int, mh: Int): Bitmap {
-        // refino numa cópia de até ~1100 px (memória do celular) e o alfa ampliado suave para a foto
-        val s = min(1f, 1100f / max(photo.width, photo.height))
-        if (s >= 1f) return cutout(photo, refine(photo, m, mw, mh))
-        val small = Bitmap.createScaledBitmap(photo, max(1, (photo.width * s).toInt()), max(1, (photo.height * s).toInt()), true)
+        // pouca memória: refino e cores da borda numa cópia de até 900 px; a foto inteira é montada
+        // linha por linha (antes eram ~10 mapas do tamanho da foto ao mesmo tempo -> o app fechava)
+        val W = photo.width; val H = photo.height
+        val s = min(1f, 900f / max(W, H))
+        val small = if (s < 1f) Bitmap.createScaledBitmap(photo, max(1, (W * s).toInt()), max(1, (H * s).toInt()), true) else photo
+        val sw = small.width; val sh = small.height; val n = sw * sh
         val a = refine(small, m, mw, mh)
-        val sw = small.width; val sh = small.height; small.recycle()
-        val w = photo.width; val h = photo.height
-        val up = FloatArray(w * h)
-        for (y in 0 until h) {
-            val fy = ((y + 0.5f) * sh / h - 0.5f).coerceIn(0f, sh - 1f); val iy = fy.toInt(); val iy1 = min(iy + 1, sh - 1); val ay = fy - iy
-            for (x in 0 until w) {
-                val fx = ((x + 0.5f) * sw / w - 0.5f).coerceIn(0f, sw - 1f); val ix = fx.toInt(); val ix1 = min(ix + 1, sw - 1); val ax = fx - ix
-                up[y * w + x] = (a[iy * sw + ix] * (1 - ax) + a[iy * sw + ix1] * ax) * (1 - ay) + (a[iy1 * sw + ix] * (1 - ax) + a[iy1 * sw + ix1] * ax) * ay
-            }
+        val px = IntArray(n); small.getPixels(px, 0, sw, 0, 0, sw, sh)
+        if (small !== photo) small.recycle()
+        // cor "só da pessoa" perto de cada ponto (média pré-multiplicada das cores com alfa alto)
+        val core = FloatArray(n) { if (a[it] > 0.9f) 1f else 0f }
+        val r = max(2, sw / 160)
+        val br = PortraitEngine.box(FloatArray(n) { if (core[it] > 0f) ((px[it] shr 16) and 255).toFloat() else 0f }, sw, sh, r)
+        val bg = PortraitEngine.box(FloatArray(n) { if (core[it] > 0f) ((px[it] shr 8) and 255).toFloat() else 0f }, sw, sh, r)
+        val bb = PortraitEngine.box(FloatArray(n) { if (core[it] > 0f) (px[it] and 255).toFloat() else 0f }, sw, sh, r)
+        val bc = PortraitEngine.box(core, sw, sh, r)
+        val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        val row = IntArray(W)
+        fun samp(f: FloatArray, fx: Float, fy: Float): Float {
+            val ix = fx.toInt(); val iy = fy.toInt(); val ix1 = min(ix + 1, sw - 1); val iy1 = min(iy + 1, sh - 1); val ax = fx - ix; val ay = fy - iy
+            return (f[iy * sw + ix] * (1 - ax) + f[iy * sw + ix1] * ax) * (1 - ay) + (f[iy1 * sw + ix] * (1 - ax) + f[iy1 * sw + ix1] * ax) * ay
         }
-        return cutout(photo, up)
+        for (y in 0 until H) {
+            photo.getPixels(row, 0, W, 0, y, W, 1)
+            val fy = ((y + 0.5f) * sh / H - 0.5f).coerceIn(0f, sh - 1f)
+            for (x in 0 until W) {
+                val fx = ((x + 0.5f) * sw / W - 0.5f).coerceIn(0f, sw - 1f)
+                val al = samp(a, fx, fy)
+                if (al <= 0.004f) { row[x] = 0; continue }
+                var c = row[x]
+                if (al < 0.95f) {
+                    val cv = samp(bc, fx, fy)
+                    if (cv > 0.02f) {
+                        val k = (1f - al).coerceIn(0f, 1f)
+                        val fr = samp(br, fx, fy) / cv; val fg = samp(bg, fx, fy) / cv; val fb = samp(bb, fx, fy) / cv
+                        c = ((((c shr 16) and 255) * (1 - k) + fr * k).toInt().coerceIn(0, 255) shl 16) or
+                            ((((c shr 8) and 255) * (1 - k) + fg * k).toInt().coerceIn(0, 255) shl 8) or ((c and 255) * (1 - k) + fb * k).toInt().coerceIn(0, 255)
+                    }
+                }
+                row[x] = ((al * 255f).toInt().coerceIn(0, 255) shl 24) or (c and 0xFFFFFF)
+            }
+            out.setPixels(row, 0, W, 0, y, W, 1)
+        }
+        out.setHasAlpha(true)
+        return out
     }
 }
