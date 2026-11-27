@@ -195,6 +195,13 @@ class Settings(ctx: Context) {
         get() = sp.getInt("pblur", 60)
         set(v) = sp.edit().putInt("pblur", v).apply()
     /** Profundidade do retrato (0 = desfoque igual no fundo todo; 100 = cresce com a distância). */
+    /** Filme real aplicado às fotos do modo Pro (-1 = nenhum) e intensidade (0..100). */
+    var proFilm: Int
+        get() = sp.getInt("proFilm", -1)
+        set(v) = sp.edit().putInt("proFilm", v).apply()
+    var proFilmStrength: Int
+        get() = sp.getInt("proFilmS", 85)
+        set(v) = sp.edit().putInt("proFilmS", v).apply()
     var portraitDepth: Int
         get() = sp.getInt("pdepth", 50)
         set(v) = sp.edit().putInt("pdepth", v).apply()

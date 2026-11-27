@@ -1,4 +1,7 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_selected="true"><shape android:shape="rectangle"><corners android:radius="18dp"/><solid android:color="#FFD54F"/></shape></item>
-    <item><shape android:shape="rectangle"><corners android:radius="18dp"/><solid android:color="#66000000"/></shape></item>
+    <item android:state_selected="true"><shape android:shape="rectangle"><corners android:radius="18dp"/>
+        <gradient android:startColor="#FF4FB8" android:endColor="#B98BFF" android:angle="0"/>
+        <stroke android:width="1dp" android:color="#96FFFFFF"/></shape></item>
+    <item><shape android:shape="rectangle"><corners android:radius="18dp"/><solid android:color="#552A0F45"/>
+        <stroke android:width="1dp" android:color="#78B98BFF"/></shape></item>
 </selector>

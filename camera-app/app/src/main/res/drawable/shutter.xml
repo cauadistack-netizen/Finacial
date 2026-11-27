@@ -1,23 +1,26 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_enabled="false">
         <layer-list>
-            <item><shape android:shape="oval"><solid android:color="#55FFFFFF"/></shape></item>
+            <item><shape android:shape="oval"><solid android:color="#55B98BFF"/></shape></item>
             <item android:top="8dp" android:bottom="8dp" android:left="8dp" android:right="8dp">
                 <shape android:shape="oval"><solid android:color="#88FFFFFF"/></shape></item>
         </layer-list>
     </item>
     <item android:state_pressed="true">
         <layer-list>
-            <item><shape android:shape="oval"><stroke android:width="4dp" android:color="#FFFFFF"/></shape></item>
-            <item android:top="10dp" android:bottom="10dp" android:left="10dp" android:right="10dp">
-                <shape android:shape="oval"><solid android:color="#CCCCCC"/></shape></item>
+            <item><shape android:shape="oval"><gradient android:type="sweep" android:startColor="#FF4FB8" android:centerColor="#8FD8FF" android:endColor="#FF4FB8"/></shape></item>
+            <item android:top="6dp" android:bottom="6dp" android:left="6dp" android:right="6dp"><shape android:shape="oval"><solid android:color="#12071F"/></shape></item>
+            <item android:top="11dp" android:bottom="11dp" android:left="11dp" android:right="11dp">
+                <shape android:shape="oval"><gradient android:type="radial" android:gradientRadius="60%p" android:startColor="#FFFFFF" android:endColor="#FFB3E0"/></shape></item>
         </layer-list>
     </item>
     <item>
         <layer-list>
-            <item><shape android:shape="oval"><stroke android:width="4dp" android:color="#FFFFFF"/></shape></item>
-            <item android:top="8dp" android:bottom="8dp" android:left="8dp" android:right="8dp">
-                <shape android:shape="oval"><solid android:color="#FFFFFF"/></shape></item>
+            <!-- anel cromado colorido -->
+            <item><shape android:shape="oval"><gradient android:type="sweep" android:startColor="#FF4FB8" android:centerColor="#B98BFF" android:endColor="#FF4FB8"/></shape></item>
+            <item android:top="5dp" android:bottom="5dp" android:left="5dp" android:right="5dp"><shape android:shape="oval"><solid android:color="#12071F"/></shape></item>
+            <item android:top="9dp" android:bottom="9dp" android:left="9dp" android:right="9dp">
+                <shape android:shape="oval"><gradient android:type="radial" android:gradientRadius="70%p" android:startColor="#FFFFFF" android:centerColor="#FFF0FA" android:endColor="#E9D9FF"/></shape></item>
         </layer-list>
     </item>
 </selector>

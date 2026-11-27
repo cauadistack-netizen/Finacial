@@ -116,7 +116,11 @@ class FeedActivity : Activity() {
         // modo demonstração (testes): lista de arquivos
         val demo = intent.getStringArrayListExtra("demo")
         if (demo != null) { items = demo.map { MediaItem(Uri.fromFile(java.io.File(it)), false, it, System.currentTimeMillis() / 1000 - 86400 * 2, 0) }; screen = intent.getIntExtra("screen", 0); render() }
-        else scope.launch { items = withContext(Dispatchers.IO) { ordered(Media.list(this@FeedActivity)) }; render() }
+        else scope.launch {
+            items = withContext(Dispatchers.IO) { ordered(Media.list(this@FeedActivity)) }; render()
+            // primeira vez: seu @, nome e bio de verdade (em vez dos textos de exemplo)
+            if (!prefs.contains("user")) editProfile(first = true)
+        }
     }
 
     override fun onResume() { super.onResume(); ui.post(animator) }
@@ -288,13 +292,16 @@ class FeedActivity : Activity() {
         }.show()
     }
 
-    private fun editProfile() {
+    private fun editProfile(first: Boolean = false) {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0) }
         val fields = listOf("user" to username, "name" to fullName, "bio" to bio, "followers" to followers, "following" to following)
         val labels = listOf("Nome de usuário", "Nome", "Bio", "Seguidores", "Seguindo")
         val edits = fields.mapIndexed { i, (_, v) -> box.addView(txt(labels[i], 12f, Color.GRAY)); EditText(this).apply { setText(v) }.also { box.addView(it) } }
-        AlertDialog.Builder(this).setTitle("Editar perfil").setView(ScrollView(this).apply { addView(box) })
-            .setPositiveButton("Salvar") { _, _ -> prefs.edit().apply { fields.forEachIndexed { i, (k, _) -> putString(k, edits[i].text.toString()) } }.apply(); render() }.show()
+        if (first) edits.take(3).forEach { it.setText("") }
+        edits[0].hint = "seu @ (sem o @)"; edits[1].hint = "Seu nome"; edits[2].hint = "Sua bio"
+        AlertDialog.Builder(this).setTitle(if (first) "Seu perfil" else "Editar perfil").setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Salvar") { _, _ -> prefs.edit().apply { fields.forEachIndexed { i, (k, d) ->
+                putString(k, edits[i].text.toString().trim().removePrefix("@").ifEmpty { d }) } }.apply(); render() }.show()
     }
 
     // ------------------------------------------------------------------ publicações (feed)

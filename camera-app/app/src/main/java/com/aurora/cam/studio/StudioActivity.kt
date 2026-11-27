@@ -51,6 +51,45 @@ class StudioActivity : Activity() {
     private var tab = 0
     private var pack = "Brilhos"
     private var lookCat = ""
+    private var filmGroup = ""
+    private val filmThumbs = HashMap<String, Bitmap>()
+
+    /** Filmes reais (312) com miniatura da sua foto em cada um. */
+    private fun filmSection() {
+        val groups = FilmLuts.groups
+        if (groups.isEmpty()) return
+        panel.addView(TextView(this).apply { text = "🎞 FILMES REAIS · ${FilmLuts.ALL.size} (Kodak, Fuji, Polaroid, Ilford…)"; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 11f; letterSpacing = 0.06f; setPadding(0, dp(12), 0, 0) })
+        val curFilm = edit?.film ?: r.film
+        if (filmGroup !in groups) filmGroup = FilmLuts.ALL.getOrNull(curFilm)?.let { FilmLuts.group(it) } ?: groups[0]
+        chipRow(panel, groups, groups.indexOf(filmGroup)) { filmGroup = groups[it]; buildTabs() }
+        val list = FilmLuts.ALL.filter { FilmLuts.group(it) == filmGroup }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun setFilm(i: Int) { edit?.let { it.film = i; recompute(0) } ?: run { r.film = i; view.invalidate() }; buildTabs() }
+        row.addView(chip("Nenhum", curFilm < 0) { setFilm(-1) }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6); gravity = Gravity.CENTER_VERTICAL })
+        val base = r.flat ?: r.video?.frameAt(0f)
+        val small = base?.let { Bitmap.createScaledBitmap(it, dp(64), (dp(64) * it.height / it.width.toFloat()).toInt().coerceAtLeast(8), true) }
+        for (e in list) {
+            val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+            val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP
+                background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setStroke(dp(if (e.i == curFilm) 3 else 0), com.aurora.cam.ui.Y2K.PINK) }
+                setPadding(dp(2), dp(2), dp(2), dp(2)) }
+            cell.addView(iv, LinearLayout.LayoutParams(dp(64), dp(80)))
+            cell.addView(TextView(this).apply { text = e.name.removePrefix(e.brand).trim().ifEmpty { e.name }; textSize = 9f; maxLines = 2; gravity = Gravity.CENTER
+                setTextColor(if (e.i == curFilm) com.aurora.cam.ui.Y2K.PINK else Color.rgb(220, 220, 220)) }, LinearLayout.LayoutParams(dp(72), -2))
+            cell.setOnClickListener { setFilm(e.i) }
+            row.addView(cell, LinearLayout.LayoutParams(dp(74), -2))
+            if (small != null) {
+                val key = "${e.i}@${small.width}"
+                filmThumbs[key]?.let { iv.setImageBitmap(it) } ?: scope.launch {
+                    val tb = withContext(Dispatchers.Default) { FilmLuts.apply(small, e.i, 1f) }
+                    filmThumbs[key] = tb; iv.setImageBitmap(tb)
+                }
+            }
+        }
+        panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        if (curFilm >= 0) slider(panel, { "Força do filme $it%" }, 100, (((edit?.filmStrength ?: r.filmStrength)) * 100).roundToInt()) { v ->
+            edit?.let { it.filmStrength = v / 100f; recompute() } ?: run { r.filmStrength = v / 100f; view.invalidate() } }
+    }
     private var edit: PhotoEdit? = null
     private var videoUri: Uri? = null
     private var beautyCat = 0
@@ -65,16 +104,17 @@ class StudioActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Stickers3D.init(this)
+        FilmLuts.init(this)
         window.statusBarColor = Color.BLACK
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val root = FrameLayout(this).apply { background = com.aurora.cam.ui.Y2K.screen() }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
 
         // barra de cima
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6)) }
         top.addView(btn("←") { finish() })
-        top.addView(TextView(this).apply { text = "Editor"; setTextColor(Color.WHITE); textSize = 17f; setPadding(dp(8), 0, 0, 0) })
-        working = TextView(this).apply { text = "✨ aplicando…"; setTextColor(Color.rgb(255, 213, 79)); textSize = 12f; setPadding(dp(8), 0, 0, 0); visibility = View.INVISIBLE }
+        top.addView(TextView(this).apply { text = "Editor"; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 20f; typeface = com.aurora.cam.ui.Y2K.titleFont(context); setPadding(dp(8), 0, 0, 0) })
+        working = TextView(this).apply { text = "✨ aplicando…"; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 12f; setPadding(dp(8), 0, 0, 0); visibility = View.INVISIBLE }
         top.addView(working, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(btn("⚡ Auto") { autoAll() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
         top.addView(btn("📂") { pick() })
@@ -117,16 +157,16 @@ class StudioActivity : Activity() {
 
     private fun btn(label: String, primary: Boolean = false, onClick: () -> Unit) = TextView(this).apply {
         text = label; textSize = 14f; gravity = Gravity.CENTER
-        setTextColor(if (primary) Color.BLACK else Color.WHITE)
-        background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(if (primary) Color.rgb(255, 213, 79) else Color.argb(60, 255, 255, 255)) }
+        setTextColor(Color.WHITE); if (primary) typeface = android.graphics.Typeface.DEFAULT_BOLD
+        background = if (primary) com.aurora.cam.ui.Y2K.primary(context) else com.aurora.cam.ui.Y2K.chip(context, false)
         setPadding(dp(14), dp(8), dp(14), dp(8))
         setOnClickListener { onClick() }
     }
 
     private fun chip(label: String, on: Boolean, onClick: () -> Unit) = TextView(this).apply {
         text = label; textSize = 13f; gravity = Gravity.CENTER
-        setTextColor(if (on) Color.BLACK else Color.WHITE)
-        background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(if (on) Color.rgb(255, 213, 79) else Color.argb(45, 255, 255, 255)) }
+        setTextColor(Color.WHITE); if (on) typeface = android.graphics.Typeface.DEFAULT_BOLD
+        background = com.aurora.cam.ui.Y2K.chip(context, on)
         setPadding(dp(12), dp(6), dp(12), dp(6))
         setOnClickListener { onClick() }
     }
@@ -267,10 +307,10 @@ class StudioActivity : Activity() {
         val grid = android.widget.GridLayout(this).apply { rowCount = 2; orientation = android.widget.GridLayout.VERTICAL }
         fun cell(label: String, color: Int?, on: Boolean, click: () -> Unit) = TextView(this).apply {
             text = label; textSize = 9f; maxLines = 2; gravity = Gravity.CENTER_HORIZONTAL
-            setTextColor(if (on) Color.rgb(255, 213, 79) else Color.rgb(220, 220, 220))
+            setTextColor(if (on) com.aurora.cam.ui.Y2K.PINK else Color.rgb(220, 220, 220))
             setCompoundDrawablesRelativeWithIntrinsicBounds(null, GradientDrawable().apply {
                 shape = GradientDrawable.OVAL; setColor(color ?: Color.TRANSPARENT); setSize(dp(28), dp(28))
-                setStroke(dp(if (on) 3 else 1), if (on) Color.rgb(255, 213, 79) else Color.argb(90, 255, 255, 255)) }, null, null)
+                setStroke(dp(if (on) 3 else 1), if (on) com.aurora.cam.ui.Y2K.PINK else Color.argb(90, 255, 255, 255)) }, null, null)
             setOnClickListener { click() }
         }
         grid.addView(cell("Nenhum", null, sel == null) { set(MC.setAmount(e.beauty, cat, 0f)); buildTabs() }, android.widget.GridLayout.LayoutParams().apply { width = dp(64); height = dp(60) })
@@ -368,7 +408,13 @@ class StudioActivity : Activity() {
     // ------------------------------------------------------------------ ☀ ajustes
 
     private fun adjustPanel() {
-        panel.addView(chip("↺ Zerar ajustes", false) { setAdjust(Adjust()); buildTabs() }, LinearLayout.LayoutParams(-2, dp(32)).apply { bottomMargin = dp(4) })
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        top.addView(chip("↺ Zerar", false) { setAdjust(Adjust()); buildTabs() }, LinearLayout.LayoutParams(-2, dp(32)).apply { marginEnd = dp(6) })
+        top.addView(chip("📋 Colar receita (Snapseed/Lightroom)", false) { pasteRecipe() }, LinearLayout.LayoutParams(-2, dp(32)).apply { marginEnd = dp(6) })
+        top.addView(chip("💾 Salvar receita", false) { saveRecipe() }, LinearLayout.LayoutParams(-2, dp(32)))
+        panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(top) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        val saved = Recipes.saved(this)
+        if (saved.isNotEmpty()) chipRow(panel, saved.map { "⭐ " + it.first }, -1) { setAdjust(saved[it].second); buildTabs() }
         Adjust.FIELDS.forEachIndexed { i, name ->
             val cur = currentAdjust().get(i)
             val pos = i == 11 || i == 13   // nitidez/grão: só para cima
@@ -376,6 +422,27 @@ class StudioActivity : Activity() {
             else slider(panel, { v -> "$name ${if (v - 100 > 0) "+" else ""}${v - 100}" }, 200, cur + 100) { setAdjust(currentAdjust().set(i, it - 100)) }
         }
     }
+    private fun pasteRecipe() {
+        val et = android.widget.EditText(this).apply {
+            hint = "Ex.: Brilho +15, Ambiente +30, Contraste -10, Saturação +5, Calor +8, Realces -20, Sombras +12, Estrutura 10"
+            minLines = 3
+            (getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager)?.primaryClip?.getItemAt(0)?.coerceToText(this@StudioActivity)?.let { setText(it) }
+        }
+        android.app.AlertDialog.Builder(this).setTitle("Colar receita").setView(et).setPositiveButton("Aplicar") { _, _ ->
+            val (a, n) = Recipes.parse(et.text.toString())
+            if (n == 0) Toast.makeText(this, "Não reconheci nenhum ajuste nessa receita", Toast.LENGTH_LONG).show()
+            else { setAdjust(a); buildTabs(); Toast.makeText(this, "$n ajuste(s) aplicado(s) — salve com 💾 se gostar", Toast.LENGTH_SHORT).show() }
+        }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun saveRecipe() {
+        val et = android.widget.EditText(this).apply { hint = "Nome da receita" }
+        android.app.AlertDialog.Builder(this).setTitle("Salvar receita").setView(et).setPositiveButton("Salvar") { _, _ ->
+            val n = et.text.toString().trim().ifEmpty { "Receita ${Recipes.saved(this).size + 1}" }
+            Recipes.save(this, n, currentAdjust()); buildTabs()
+        }.show()
+    }
+
     private fun currentAdjust() = edit?.adjust ?: r.adjust
     private fun setAdjust(a: Adjust) {
         r.adjust = a
@@ -399,7 +466,7 @@ class StudioActivity : Activity() {
         chipRow(panel, Stickers3D.STYLES, txt.style) { txt.style = it; buildTabs() }
         val cr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (c in Stickers3D.COLORS) cr.addView(View(this).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dp(if (c == txt.color) 3 else 1), if (c == txt.color) Color.rgb(255, 213, 79) else Color.GRAY) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dp(if (c == txt.color) 3 else 1), if (c == txt.color) com.aurora.cam.ui.Y2K.PINK else Color.GRAY) }
             setOnClickListener { txt.color = c; buildTabs() }
         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8); topMargin = dp(6) })
         panel.addView(cr)
@@ -524,6 +591,7 @@ class StudioActivity : Activity() {
         }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
         if (st != null) row.addView(chip("Aplicar meu estilo (${st.look})", true) { autoAll() }, LinearLayout.LayoutParams(-2, dp(34)))
         panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        filmSection()
         hint(panel, "${Looks.ALL.size - 1} filtros em ${Looks.CATEGORIES.size} categorias, a maioria animada (poeira e cintilação de filme, REC de filmadora, VHS, bokeh, brilhos, holográfico, lasers). A animação aparece no vídeo exportado.")
     }
 
@@ -543,7 +611,7 @@ class StudioActivity : Activity() {
             setOnCheckedChangeListener { _, v -> if (r.isVideo) r.partyOn = v else r.partyPhoto = v }
         })
         fun label(s: String) = panel.addView(TextView(this).apply {
-            text = s; setTextColor(Color.rgb(255, 213, 79)); textSize = 11f; letterSpacing = 0.08f; setPadding(0, dp(10), 0, 0)
+            text = s; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 11f; letterSpacing = 0.08f; setPadding(0, dp(10), 0, 0)
         })
         fun on() { if (r.isVideo) r.partyOn = true else r.partyPhoto = true }
         label("TRAVADAS (TIPO JOGO) — ESCOLHA UMA")
@@ -708,7 +776,7 @@ class StudioActivity : Activity() {
                 }
                 setBusy(null)
                 if (e == null) { Toast.makeText(this@StudioActivity, "Não consegui abrir essa foto", Toast.LENGTH_LONG).show(); return@launch }
-                edit = e; r.video = null; r.scene = null; r.use3D = false; r.partyPhoto = false; videoUri = null; tab = 0
+                edit = e; r.video = null; r.scene = null; r.use3D = false; r.partyPhoto = false; videoUri = null; tab = 0; filmThumbs.clear()
                 r.adjust = Adjust()
                 recompute(0)
             }

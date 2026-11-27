@@ -29,6 +29,9 @@ class StudioRenderer {
     var use3D = false
     /** Ajustes: vinheta/grão (sobreposição) e cor dos quadros do vídeo. */
     var adjust = Adjust()
+    /** Filme real nos quadros do vídeo (na foto ele entra no PhotoEdit). */
+    var film = -1
+    var filmStrength = 1f
     // vídeo: trecho e velocidade
     var trimA = 0f
     var trimB = Float.MAX_VALUE
@@ -112,7 +115,7 @@ class StudioRenderer {
         }
         if (showSelection) selected?.let { s ->
             cv.drawRect(s.lastRect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = max(2f, w / 300f); color = Color.argb(200, 255, 213, 79)
+                style = Paint.Style.STROKE; strokeWidth = max(2f, w / 300f); color = Color.argb(220, 255, 79, 184)
                 pathEffect = android.graphics.DashPathEffect(floatArrayOf(w / 60f, w / 90f), 0f)
             })
         }
@@ -146,11 +149,13 @@ class StudioRenderer {
     private var adjVersion: Adjust? = null
     private fun videoFrame(v: VideoSource, s: Float): android.graphics.Bitmap {
         val raw = v.frameAt(s)
-        if (adjust.isIdentity) return raw
-        if (adjVersion != adjust) { adjCache.clear(); adjVersion = adjust }
+        if (adjust.isIdentity && film < 0) return raw
+        val key = adjust.copy(vignette = film, grain = (filmStrength * 100).toInt())
+        if (adjVersion != key) { adjCache.clear(); adjVersion = key }
         var i = kotlin.math.floor(s * v.fps).toInt() % v.frames.size; if (i < 0) i += v.frames.size
         adjCache[i]?.let { return it }
-        val a = adjust.apply(raw)
+        var a = adjust.apply(raw)
+        if (film >= 0) a = FilmLuts.apply(a, film, filmStrength)
         adjCache[i] = a
         while (adjCache.size > 8) adjCache.remove(adjCache.keys.first())
         return a

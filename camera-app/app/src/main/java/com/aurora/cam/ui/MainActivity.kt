@@ -396,7 +396,14 @@ class MainActivity : Activity(), SensorEventListener {
         val longExp = (c.pro.exposureNs ?: 0L) > 500_000_000L
         if (longExp) status("Expondo ${CameraInfo.fmtExposure(c.pro.exposureNs!!)}…", 0)
         scope.launch {
-            val uri = try { c.captureStill(deviceDeg) } catch (e: Exception) { null }
+            var uri = try { c.captureStill(deviceDeg) } catch (e: Exception) { null }
+            // filme real escolhido no modo Pro
+            val film = settings.proFilm
+            if (uri != null && mode == Mode.PRO && film >= 0) {
+                status("Aplicando o filme…", 0)
+                val u = uri
+                withContext(Dispatchers.Default) { com.aurora.cam.studio.FilmLuts.init(this@MainActivity); com.aurora.cam.studio.FilmLuts.applyToSaved(this@MainActivity, u, film, settings.proFilmStrength / 100f) }
+            }
             capturing = false
             shutter.isEnabled = true
             statusText.visibility = View.GONE
@@ -822,7 +829,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun updateLiveButton() {
         val on = settings.livePhoto && controller?.liveActive == true
         btnLive.text = if (on) "◉ Live" else "○ Live"
-        btnLive.setTextColor(if (on) Color.rgb(255, 213, 79) else Color.WHITE)
+        btnLive.setTextColor(if (on) com.aurora.cam.ui.Y2K.PINK else Color.WHITE)
         if (settings.livePhoto && mode == Mode.PHOTO && controller?.liveActive == false)
             status("Live Photo não suportada nesta lente", 2500)
     }
@@ -841,7 +848,7 @@ class MainActivity : Activity(), SensorEventListener {
         for (m in Mode.entries) {
             val tv = TextView(this).apply {
                 text = m.label
-                setTextColor(if (m == mode) Color.rgb(255, 213, 79) else Color.WHITE)
+                setTextColor(if (m == mode) com.aurora.cam.ui.Y2K.PINK else Color.WHITE)
                 textSize = 14f
                 setTypeface(typeface, if (m == mode) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
                 setPadding(dp(16), 0, dp(16), 0)
@@ -863,7 +870,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun chip(label: String, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {
         text = label
         textSize = 12f
-        setTextColor(if (selected) Color.BLACK else Color.WHITE)
+        setTextColor(Color.WHITE); if (selected) typeface = android.graphics.Typeface.DEFAULT_BOLD
         background = getDrawable(R.drawable.chip)
         isSelected = selected
         gravity = Gravity.CENTER
@@ -919,7 +926,7 @@ class MainActivity : Activity(), SensorEventListener {
         for ((z, tv) in zoomStops) {
             val sel = abs(c.zoom - z) < 0.05f
             tv.isSelected = sel
-            tv.setTextColor(if (sel) Color.BLACK else Color.WHITE)
+            tv.setTextColor(Color.WHITE)
         }
     }
 
@@ -973,7 +980,7 @@ class MainActivity : Activity(), SensorEventListener {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 background = getDrawable(R.drawable.panel); setPadding(dp(12), 0, dp(12), 0)
             }
-            val icon = TextView(this).apply { text = "◐"; textSize = 18f; setTextColor(Color.rgb(255, 213, 79)) }
+            val icon = TextView(this).apply { text = "◐"; textSize = 18f; setTextColor(com.aurora.cam.ui.Y2K.PINK) }
             val value = TextView(this).apply { textSize = 13f; setTextColor(Color.WHITE); gravity = Gravity.END; typeface = android.graphics.Typeface.MONOSPACE }
             val sb = SeekBar(this).apply {
                 max = 100; progress = settings.portraitBlur
@@ -1000,7 +1007,7 @@ class MainActivity : Activity(), SensorEventListener {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 background = getDrawable(R.drawable.panel); setPadding(dp(12), 0, dp(12), 0)
             }
-            val dIcon = TextView(this).apply { text = "⛰"; textSize = 16f; setTextColor(Color.rgb(255, 213, 79)) }
+            val dIcon = TextView(this).apply { text = "⛰"; textSize = 16f; setTextColor(com.aurora.cam.ui.Y2K.PINK) }
             val dVal = TextView(this).apply { textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.END }
             fun dText(p: Int) = "Prof. $p%"
             dVal.text = dText(settings.portraitDepth)
@@ -1083,8 +1090,73 @@ class MainActivity : Activity(), SensorEventListener {
         CameraMetadata.CONTROL_AWB_MODE_TWILIGHT to "Crepúsculo",
     )
 
+    private var proPresetRow: LinearLayout? = null
+    private var proPresetName = ""
+
+    /** Fileira "✦ Presets de cena" + "🎞 Filme" no topo do painel Pro. */
+    private fun ensureProPresetRow() {
+        if (proPresetRow != null) { refreshProPresetRow(); return }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(4)) }
+        proPanel.addView(row, 0, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        proPresetRow = row
+        refreshProPresetRow()
+    }
+
+    private fun refreshProPresetRow() {
+        val row = proPresetRow ?: return
+        row.removeAllViews()
+        com.aurora.cam.studio.FilmLuts.init(this)
+        val filmName = com.aurora.cam.studio.FilmLuts.ALL.getOrNull(settings.proFilm)?.name ?: "Nenhum"
+        row.addView(chip("✦ " + (proPresetName.ifEmpty { "Presets de cena" }), proPresetName.isNotEmpty()) { showScenePresets() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)).apply { marginEnd = dp(6) })
+        row.addView(chip("🎞 $filmName", settings.proFilm >= 0) { showFilmPicker() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)))
+    }
+
+    private fun showScenePresets() {
+        val c = controller ?: return
+        val cats = com.aurora.cam.camera.ProPresets.CATEGORIES
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(6), dp(14), dp(6)) }
+        var dlg: android.app.AlertDialog? = null
+        for (cat in cats) {
+            box.addView(TextView(this).apply { text = cat.uppercase(); textSize = 11f; setTextColor(Color.rgb(255, 79, 184)); letterSpacing = 0.08f; setPadding(0, dp(10), 0, dp(4)) })
+            for (s in com.aurora.cam.camera.ProPresets.SCENES.filter { it.cat == cat }) {
+                val r = com.aurora.cam.camera.ProPresets.compute(s, c.info)
+                box.addView(TextView(this).apply {
+                    text = "${s.name}\nISO ${r.iso} · ${CameraInfo.fmtExposure(r.exposureNs)}${if (r.note.isNotEmpty()) " · " + r.note else ""}"
+                    textSize = 13f; setTextColor(Color.WHITE); setPadding(dp(4), dp(8), dp(4), dp(8))
+                    setOnClickListener {
+                        if (c.info.manualSensor) { c.pro.iso = r.iso; c.pro.exposureNs = r.exposureNs } else c.pro.evSteps = r.evSteps
+                        if (r.awb in c.info.awbModes) c.pro.awbMode = r.awb
+                        c.refresh(); proPresetName = s.name; buildProParams(); refreshProPresetRow()
+                        status("${s.name}: ISO ${r.iso} · ${CameraInfo.fmtExposure(r.exposureNs)}", 2500)
+                        dlg?.dismiss()
+                    }
+                })
+            }
+        }
+        box.addView(TextView(this).apply { text = "Valores de brilho de cada cena: tabela de exposição (EV a ISO 100) usada em fotometria. ISO e velocidade calculados para a lente deste aparelho."
+            textSize = 11f; setTextColor(Color.GRAY); setPadding(0, dp(10), 0, 0) })
+        dlg = android.app.AlertDialog.Builder(this).setTitle("Presets de cena (Pro)").setView(android.widget.ScrollView(this).apply { addView(box) })
+            .setNeutralButton("Voltar ao automático") { _, _ -> c.pro.iso = null; c.pro.exposureNs = null; c.pro.awbMode = CameraMetadata.CONTROL_AWB_MODE_AUTO; c.pro.evSteps = 0; c.refresh(); proPresetName = ""; buildProParams(); refreshProPresetRow() }
+            .show()
+    }
+
+    private fun showFilmPicker() {
+        val all = com.aurora.cam.studio.FilmLuts.ALL
+        val groups = com.aurora.cam.studio.FilmLuts.groups
+        android.app.AlertDialog.Builder(this).setTitle("Filme real (${all.size})").setItems((listOf("Nenhum") + groups).toTypedArray()) { _, g ->
+            if (g == 0) { settings.proFilm = -1; refreshProPresetRow(); return@setItems }
+            val list = all.filter { com.aurora.cam.studio.FilmLuts.group(it) == groups[g - 1] }
+            android.app.AlertDialog.Builder(this).setTitle(groups[g - 1]).setItems(list.map { it.name }.toTypedArray()) { _, i ->
+                settings.proFilm = list[i].i; refreshProPresetRow()
+                status("Filme: ${list[i].name} (aplicado nas fotos Pro)", 2500)
+            }.show()
+        }.show()
+    }
+
     private fun buildProParams() {
         val c = controller ?: return
+        ensureProPresetRow()
         proParams.removeAllViews()
         for (p in ProParam.entries) {
             val enabled = when (p) {
@@ -1097,7 +1169,7 @@ class MainActivity : Activity(), SensorEventListener {
                 text = "${p.label}\n${proValueLabel(p)}"
                 gravity = Gravity.CENTER
                 textSize = 11f
-                setTextColor(if (!enabled) Color.GRAY else if (p == proSel) Color.rgb(255, 213, 79) else Color.WHITE)
+                setTextColor(if (!enabled) Color.GRAY else if (p == proSel) com.aurora.cam.ui.Y2K.PINK else Color.WHITE)
                 setOnClickListener { if (enabled) { proSel = p; buildProParams() } }
             }
             proParams.addView(tv, LinearLayout.LayoutParams(0, dp(40), 1f))
@@ -1137,7 +1209,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         proValue.text = proValueLabel(proSel)
         proAuto.isSelected = isAuto(proSel)
-        proAuto.setTextColor(if (proAuto.isSelected) Color.BLACK else Color.WHITE)
+        proAuto.setTextColor(Color.WHITE)
         proAuto.setOnClickListener {
             when (proSel) {
                 ProParam.ISO -> c.pro.iso = null
@@ -1294,7 +1366,7 @@ class MainActivity : Activity(), SensorEventListener {
     })
 
     private fun section(t: String) = settingsContent.addView(TextView(this).apply {
-        text = t.uppercase(); textSize = 12f; setTextColor(Color.rgb(255, 213, 79))
+        text = t.uppercase(); textSize = 12f; setTextColor(com.aurora.cam.ui.Y2K.PINK)
         setPadding(0, dp(22), 0, dp(6))
         letterSpacing = 0.08f
     })
@@ -1343,7 +1415,7 @@ class MainActivity : Activity(), SensorEventListener {
         val chips = ArrayList<TextView>()
         options.forEachIndexed { i, o ->
             val tv = chip(o, i == selected) {
-                chips.forEachIndexed { j, t -> t.isSelected = j == i; t.setTextColor(if (j == i) Color.BLACK else Color.WHITE) }
+                chips.forEachIndexed { j, t -> t.isSelected = j == i; t.setTextColor(Color.WHITE) }
                 onChange(i)
             }
             chips += tv
@@ -1356,7 +1428,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun updateBeautyButton() {
         val on = settings.beauty.enabled
-        btnBeauty.setTextColor(if (on) Color.rgb(255, 213, 79) else Color.WHITE)
+        btnBeauty.setTextColor(if (on) com.aurora.cam.ui.Y2K.PINK else Color.WHITE)
         btnBeauty.alpha = if (on) 1f else 0.7f
     }
 
@@ -1379,7 +1451,7 @@ class MainActivity : Activity(), SensorEventListener {
             if (wasOn != nb.enabled && settings.beautyLive && mode.burst) reconfigure()
         }
         fun title(t: String) = beautyContent.addView(TextView(this).apply {
-            text = t.uppercase(); textSize = 11f; setTextColor(Color.rgb(255, 213, 79)); letterSpacing = 0.08f
+            text = t.uppercase(); textSize = 11f; setTextColor(com.aurora.cam.ui.Y2K.PINK); letterSpacing = 0.08f
             setPadding(0, dp(12), 0, dp(4))
         })
         fun hint(t: String) = beautyContent.addView(TextView(this).apply {
@@ -1479,11 +1551,11 @@ class MainActivity : Activity(), SensorEventListener {
         val grid = android.widget.GridLayout(this).apply { rowCount = 4; orientation = android.widget.GridLayout.VERTICAL }
         fun cell(label: String, color: Int?, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {
             text = label; textSize = 9f; maxLines = 2; gravity = Gravity.CENTER_HORIZONTAL
-            setTextColor(if (selected) Color.rgb(255, 213, 79) else Color.rgb(220, 220, 220))
+            setTextColor(if (selected) com.aurora.cam.ui.Y2K.PINK else Color.rgb(220, 220, 220))
             val dot = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
                 setColor(color ?: Color.TRANSPARENT); setSize(dp(30), dp(30))
-                setStroke(dp(if (selected) 3 else 1), if (selected) Color.rgb(255, 213, 79) else Color.argb(90, 255, 255, 255))
+                setStroke(dp(if (selected) 3 else 1), if (selected) com.aurora.cam.ui.Y2K.PINK else Color.argb(90, 255, 255, 255))
             }
             setCompoundDrawablesRelativeWithIntrinsicBounds(null, dot, null, null)
             compoundDrawablePadding = dp(2)

@@ -57,6 +57,17 @@ class ReelRenderer {
     var music: MusicSync? = null
     var beatsPerClip = 4
     var totalOverride: Float? = null
+    /** Filme real em todos os posts (mesmo visual no dump inteiro). */
+    var film = -1
+    var filmStrength = 0.85f
+    private val filmed = HashMap<Int, Pair<String, Bitmap>>()
+    private fun withFilm(k: ReelClip, b: Bitmap, frameKey: String): Bitmap {
+        if (film < 0) return b
+        val key = "$film/$filmStrength/$frameKey"
+        val id = System.identityHashCode(k)
+        filmed[id]?.let { if (it.first == key) return it.second }
+        val f = FilmLuts.apply(b, film, filmStrength); filmed[id] = key to f; return f
+    }
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
     val effectiveClipLen get() = music?.let { 60f / it.bpm * beatsPerClip } ?: clipLen
@@ -67,7 +78,8 @@ class ReelRenderer {
     private fun drawClip(c: Canvas, k: ReelClip, lt: Float, w: Float, h: Float) {
         val L = effectiveClipLen
         val p = (lt / L).coerceIn(0f, 1.3f)
-        val b = k.photo ?: k.video?.frameAt(lt) ?: return
+        val b0 = k.photo ?: k.video?.frameAt(lt) ?: return
+        val b = withFilm(k, b0, if (k.photo != null) "p" else "v${(lt * 30).toInt()}")
         // cobre a tela (center-crop) + movimento de câmera leve nas fotos (Ken Burns alternado)
         val s0 = max(w / b.width, h / b.height)
         var s = s0; var dx = 0f; var dy = 0f
@@ -146,7 +158,7 @@ class ReelView(ctx: Context, val r: ReelRenderer) : View(ctx) {
     var playing = true
     var onLoop: (() -> Unit)? = null
     fun restart() { t0 = SystemClock.uptimeMillis() }
-    init { setBackgroundColor(Color.BLACK) }
+    init { setBackgroundColor(Color.TRANSPARENT) }
     override fun onDraw(canvas: Canvas) {
         val a = 9f / 16f
         val cw = min(width.toFloat(), height * a); val ch = cw / a
@@ -173,8 +185,8 @@ class ReelActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
 
     private fun chip(label: String, on: Boolean, onClick: () -> Unit) = TextView(this).apply {
-        text = label; textSize = 13f; gravity = Gravity.CENTER; setTextColor(if (on) Color.BLACK else Color.WHITE)
-        background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(if (on) Color.rgb(255, 213, 79) else Color.argb(45, 255, 255, 255)) }
+        text = label; textSize = 13f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); if (on) typeface = android.graphics.Typeface.DEFAULT_BOLD
+        background = com.aurora.cam.ui.Y2K.chip(context, on)
         setPadding(dp(12), dp(6), dp(12), dp(6)); setOnClickListener { onClick() }
     }
     private fun row(items: List<String>, sel: Int, onPick: (Int) -> Unit) {
@@ -182,7 +194,7 @@ class ReelActivity : Activity() {
         items.forEachIndexed { i, s -> rw.addView(chip(s, i == sel) { onPick(i) }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) }) }
         panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(rw) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
     }
-    private fun label(s: String) = panel.addView(TextView(this).apply { text = s; setTextColor(Color.rgb(255, 213, 79)); textSize = 11f; letterSpacing = 0.08f; setPadding(0, dp(10), 0, 0) })
+    private fun label(s: String) = panel.addView(TextView(this).apply { text = "✦ " + s; setTextColor(com.aurora.cam.ui.Y2K.LILAC); textSize = 11f; letterSpacing = 0.08f; setPadding(0, dp(10), 0, 0) })
     private fun slider(label: (Int) -> String, max: Int, v: Int, on: (Int) -> Unit) {
         val rw = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val t = TextView(this).apply { text = label(v); setTextColor(Color.WHITE); textSize = 13f }
@@ -199,13 +211,14 @@ class ReelActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Stickers3D.init(this)
+        FilmLuts.init(this)
         window.statusBarColor = Color.BLACK
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val root = FrameLayout(this).apply { background = com.aurora.cam.ui.Y2K.screen() }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6)) }
         top.addView(chip("←", false) { finish() })
-        top.addView(TextView(this).apply { text = "Reels / photo dump"; setTextColor(Color.WHITE); textSize = 17f; setPadding(dp(10), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(TextView(this).apply { text = "Reels ✦ dump"; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 20f; typeface = com.aurora.cam.ui.Y2K.titleFont(context); setPadding(dp(10), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(chip("⬆ Exportar", true) { export() })
         col.addView(top)
         view = ReelView(this, r)
@@ -266,6 +279,15 @@ class ReelActivity : Activity() {
         val ls = listOf(Looks.ALL[0]) + Looks.ALL.filter { it.category == lookCat && it.name != "Original" }
         row(ls.map { it.name }, ls.indexOf(r.look)) { r.look = ls[it]; build() }
         slider({ "Intensidade $it%" }, 100, (r.lookStrength * 100).roundToInt()) { r.lookStrength = it / 100f }
+        label("FILME REAL (${FilmLuts.ALL.size})")
+        row(listOf("🎞 " + (FilmLuts.ALL.getOrNull(r.film)?.name ?: "Nenhum")), 0) {
+            val groups = FilmLuts.groups
+            android.app.AlertDialog.Builder(this).setTitle("Filme real").setItems((listOf("Nenhum") + groups).toTypedArray()) { _, g ->
+                if (g == 0) { r.film = -1; build(); return@setItems }
+                val list = FilmLuts.ALL.filter { FilmLuts.group(it) == groups[g - 1] }
+                android.app.AlertDialog.Builder(this).setTitle(groups[g - 1]).setItems(list.map { it.name }.toTypedArray()) { _, i -> r.film = list[i].i; build() }.show()
+            }.show()
+        }
         label("RITMO")
         if (r.music == null) slider({ "Cada post %.1fs".format(1f + it / 10f) }, 50, ((r.clipLen - 1f) * 10).roundToInt()) { r.clipLen = 1f + it / 10f }
         else row(listOf("1 batida", "2 batidas", "4 batidas", "8 batidas"), listOf(1, 2, 4, 8).indexOf(r.beatsPerClip)) { r.beatsPerClip = listOf(1, 2, 4, 8)[it]; build() }

@@ -191,3 +191,12 @@ O GitHub Actions (`.github/workflows/camera-apk.yml`) também gera o APK a cada 
 ## Limites honestos
 - O app recebe quadros YUV já processados pelo ISP; a GCam trabalha em RAW. Ainda assim a fusão multi-frame faz diferença enorme em sombras e no escuro.
 - Quais lentes aparecem (ultra-wide, macro) e se há RAW/manual dependem do que a Xiaomi libera para apps de terceiros. Veja em ⚙ → "Câmeras deste aparelho".
+
+## Visual Y2K, filmes reais, cenas Pro e receitas
+
+- **Visual "Colorido Y2K"** em todo o app (câmera, editor, galeria, Reels): rosa/lilás/azul-bebê, botões em gradiente, títulos em Shrikhand. O "Meu feed" continua com cara de app de fotos.
+- **Meu feed**: na primeira vez o app pede o seu @ e nome do perfil (antes vinham nomes de exemplo).
+- **312 filmes reais** (Kodak Portra/Ektar/Gold, Fuji Velvia/Provia/Superia, Ilford, Polaroid, Agfa…) no editor (com miniaturas), em vídeo, no Reels (mesmo filme no dump inteiro) e na captura do modo Pro. Convertidos de HaldCLUTs para cubos 25³ (erro médio 0,77/255).
+  - *RawTherapee Film Simulation Collection* (Pat David e colaboradores) e *PictureFX* (Marc Roovers) — licença **CC BY-SA 4.0**; textos das licenças em `assets/luts/`.
+- **~60 cenas do modo Pro** (dia ensolarado, pôr do sol, lua, noite urbana, interiores, movimento, longa exposição, retrato…) calculadas a partir da tabela de valores de exposição (EV100) da fotometria: ISO e obturador vêm de `t = N²/2^EV · 100/ISO` para a abertura e o ISO máximo do celular.
+- **Receitas (Snapseed/Lightroom)**: cole o texto de uma receita ("Brilho +15, Ambiente +30, Contraste −10, Calor +8…") em Ajustes → Colar receita, e salve as suas. Os looks do próprio Snapseed são compartilhados como QR code em formato fechado, então o app lê as receitas em texto que as pessoas publicam.

@@ -26,6 +26,9 @@ class PhotoEdit(private val ctx: Context, val uri: Uri, private val faceMesh: Fa
     var mirror = false
     var beauty: BeautyOptions = BeautyOptions()
     var adjust = Adjust()
+    /** Filme real (índice em FilmLuts) e intensidade. */
+    var film = -1
+    var filmStrength = 1f
 
     private val preview: Bitmap = decode(1600) ?: throw IllegalStateException("foto")
     private var faceKey = ""
@@ -90,8 +93,9 @@ class PhotoEdit(private val ctx: Context, val uri: Uri, private val faceMesh: Fa
             }
             if (f != null) try { BeautyEngine.apply(g, f, faceMesh.tris, beauty, sk) } catch (e: Throwable) { android.util.Log.e("AuroraEditor", "beleza", e) }
         }
-        val out = adjust.apply(g)
+        var out = adjust.apply(g)
         if (out !== g) g.recycle()
+        if (film >= 0) { val f = FilmLuts.apply(out, film, filmStrength); if (f !== out) out.recycle(); out = f }
         return out
     }
 

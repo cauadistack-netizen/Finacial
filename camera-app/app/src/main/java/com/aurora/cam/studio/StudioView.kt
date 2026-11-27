@@ -26,7 +26,7 @@ class StudioView(ctx: Context, val r: StudioRenderer) : View(ctx) {
     private var markB: FloatArray? = null
     private var cx0 = 0f; private var cy0 = 0f; private var cw = 1f; private var ch = 1f
 
-    init { setBackgroundColor(Color.BLACK) }
+    init { setBackgroundColor(Color.TRANSPARENT) }
 
     override fun onDraw(canvas: Canvas) {
         val a = r.aspect
@@ -38,7 +38,7 @@ class StudioView(ctx: Context, val r: StudioRenderer) : View(ctx) {
         r.draw(canvas, cw, ch, t, showSelection = true)
         val ma = markA; val mb = markB
         if (markMode && ma != null && mb != null) canvas.drawRect(kotlin.math.min(ma[0], mb[0]), kotlin.math.min(ma[1], mb[1]), kotlin.math.max(ma[0], mb[0]), kotlin.math.max(ma[1], mb[1]),
-            android.graphics.Paint().apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 4f; color = Color.rgb(255, 213, 79) })
+            android.graphics.Paint().apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 4f; color = com.aurora.cam.ui.Y2K.PINK })
         canvas.restore()
         if (playing) postInvalidateOnAnimation()
     }

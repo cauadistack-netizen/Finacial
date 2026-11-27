@@ -68,7 +68,7 @@ class OverlayView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? =
         }
         if (gridMode > 0 && !tilt.isNaN()) {
             val leveled = abs(tilt) < 1.0f
-            levelPaint.color = if (leveled) Color.rgb(255, 213, 79) else Color.argb(180, 255, 255, 255)
+            levelPaint.color = if (leveled) com.aurora.cam.ui.Y2K.PINK else Color.argb(180, 255, 255, 255)
             c.save()
             c.rotate(-tilt, w / 2, h / 2)
             c.drawLine(w / 2 - 90, h / 2, w / 2 - 20, h / 2, levelPaint)

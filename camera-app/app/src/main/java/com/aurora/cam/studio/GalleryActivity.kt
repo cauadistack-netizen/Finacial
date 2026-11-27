@@ -87,8 +87,8 @@ class GalleryActivity : Activity() {
 
     private fun btn(label: String, primary: Boolean = false, onClick: () -> Unit) = TextView(this).apply {
         text = label; textSize = 14f; gravity = Gravity.CENTER
-        setTextColor(if (primary) Color.BLACK else Color.WHITE)
-        background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(if (primary) Color.rgb(255, 213, 79) else Color.argb(60, 255, 255, 255)) }
+        setTextColor(Color.WHITE); if (primary) typeface = android.graphics.Typeface.DEFAULT_BOLD
+        background = if (primary) com.aurora.cam.ui.Y2K.primary(context) else com.aurora.cam.ui.Y2K.chip(context, false)
         setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onClick() }
     }
 
@@ -96,10 +96,10 @@ class GalleryActivity : Activity() {
         super.onCreate(savedInstanceState)
         Stickers3D.init(this)
         window.statusBarColor = Color.BLACK
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = com.aurora.cam.ui.Y2K.screen() }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6)) }
         top.addView(btn("←") { finish() })
-        title = TextView(this).apply { text = "Galeria"; setTextColor(Color.WHITE); textSize = 17f; setPadding(dp(10), 0, 0, 0) }
+        title = TextView(this).apply { text = "Galeria"; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 19f; typeface = com.aurora.cam.ui.Y2K.titleFont(context); setPadding(dp(10), 0, 0, 0) }
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(btn("📱 Meu feed") { startActivity(Intent(this, FeedActivity::class.java)) })
         col.addView(top)
@@ -131,7 +131,7 @@ class GalleryActivity : Activity() {
             f.addView(iv, FrameLayout.LayoutParams(-1, -1))
             val badge = TextView(this).apply { textSize = 11f; setTextColor(Color.WHITE); setShadowLayer(4f, 0f, 0f, Color.BLACK); setPadding(dp(5), dp(3), dp(5), dp(3)) }
             f.addView(badge, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
-            if (it.uri in selected) f.foreground = GradientDrawable().apply { setColor(Color.argb(90, 255, 213, 79)); setStroke(dp(3), Color.rgb(255, 213, 79)) }
+            if (it.uri in selected) f.foreground = GradientDrawable().apply { setColor(Color.argb(90, 255, 79, 184)); setStroke(dp(3), com.aurora.cam.ui.Y2K.PINK) }
             grid.addView(f, GridLayout.LayoutParams().apply { width = cell; height = (cell * 1.25f).toInt() })
             scope.launch {
                 val (bmp, live) = withContext(Dispatchers.IO) {
