@@ -149,6 +149,37 @@ object Parts {
         return g
     }
 
+    /**
+     * O que sai da moldura tem que continuar ligado ao corpo: além da parte escolhida (ex.: a mão),
+     * entra todo pedaço da pessoa que está FORA da moldura e encosta nela (o antebraço, a manga…).
+     * Sem isso a mão aparece "flutuando" fora do quadro, com o braço cortado.
+     */
+    fun connectOutside(sel: FloatArray, person: FloatArray?, w: Int, h: Int, card: RectF, side: Int): FloatArray {
+        if (person == null) return sel
+        val l = (card.left * w).toInt(); val r = (card.right * w).toInt(); val t = (card.top * h).toInt(); val b = (card.bottom * h).toInt()
+        // só do lado por onde a parte sai (senão o tronco "vaza" pelas outras bordas)
+        fun outside(x: Int, y: Int) = when (side) { 0 -> y < t; 1 -> y >= b; 2 -> x < l; else -> x >= r }
+        val seen = BooleanArray(w * h)
+        val q = IntArray(w * h); var qh = 0; var qt = 0
+        for (i in sel.indices) if (sel[i] > 0.5f) { seen[i] = true; q[qt++] = i }
+        while (qh < qt) {
+            val i = q[qh++]; val x = i % w; val y = i / w
+            for ((dx, dy) in arrayOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) {
+                val xx = x + dx; val yy = y + dy
+                if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue
+                val j = yy * w + xx
+                if (seen[j] || person[j] < 0.5f || !outside(xx, yy)) continue
+                seen[j] = true; q[qt++] = j
+            }
+        }
+        val out = sel.copyOf()
+        // borda suave do pedaço acrescentado (usa a própria máscara suave da pessoa)
+        for (i in out.indices) if (seen[i] && person[i] > out[i]) out[i] = person[i]
+        // vizinhos de 1 px (meia-borda) também, para não serrilhar na emenda
+        for (y in 1 until h - 1) for (x in 1 until w - 1) { val i = y * w + x; if (!seen[i] && person[i] > out[i] && (seen[i - 1] || seen[i + 1] || seen[i - w] || seen[i + w])) out[i] = person[i] }
+        return out
+    }
+
     /** Junta várias partes (máximo por pixel). */
     fun union(masks: Collection<FloatArray>): FloatArray? {
         if (masks.isEmpty()) return null

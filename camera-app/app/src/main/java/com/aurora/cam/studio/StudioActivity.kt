@@ -880,7 +880,7 @@ class StudioActivity : Activity() {
                     val keepProt = r.protectCut; val keepPop = r.popCut
                     // partes em resolução cheia (recortes nítidos)
                     partsA?.let { a ->
-                        Parts.union(popSel.mapNotNull { partMask(it) })?.let { m -> r.popCut = Parts.cutout(full, Parts.maskBitmap(m, a.w, a.h)) }
+                        Parts.union(popSel.mapNotNull { partMask(it) })?.let { m -> r.popCut = Parts.cutout(full, Parts.maskBitmap(connected(m, a), a.w, a.h)) }
                         Parts.union(protectSel.mapNotNull { partMask(it) })?.let { m -> val raw = e.renderFull(color = false); r.protectCut = Parts.cutout(raw, Parts.maskBitmap(m, a.w, a.h)); raw.recycle() }
                     }
                     r.flat = full; r.use3D = false; r.partyPhoto = false
@@ -993,12 +993,20 @@ class StudioActivity : Activity() {
         scope.launch {
             val (pc, cc) = withContext(Dispatchers.Default) {
                 val pcut = prot?.let { m -> val raw = e.renderPreview(color = false); Parts.cutout(raw, Parts.maskBitmap(m, a.w, a.h)).also { raw.recycle() } }
-                val ccut = pop?.let { m -> Parts.cutout(flat, Parts.maskBitmap(m, a.w, a.h)) }
+                val ccut = pop?.let { m -> Parts.cutout(flat, Parts.maskBitmap(connected(m, a), a.w, a.h)) }
                 pcut to ccut
             }
             r.protectCut = pc; r.popCut = cc; r.popBox = pop?.let { Parts.bounds(it, a.w, a.h) }
             view.invalidate()
         }
+    }
+
+    /** A parte que sai + o resto do corpo fora da moldura ligado a ela (braço, manga). */
+    private fun connected(m: FloatArray, a: Parts.Analysis): FloatArray {
+        val pb = Parts.bounds(m, a.w, a.h) ?: return m
+        val keep = r.popBox; r.popBox = pb
+        val card = r.cardRect(1f, 1f); r.popBox = keep
+        return Parts.connectOutside(m, partsMasks[Parts.Kind.PERSON], a.w, a.h, card, r.usedSide)
     }
 
     private fun sec(s: String) = panel.addView(TextView(this).apply {
@@ -1099,8 +1107,10 @@ class StudioActivity : Activity() {
         val tr = track ?: return
         val prot = protectSel.mapNotNull { k -> Parts.Kind.entries.firstOrNull { it.name == k } }.toSet()
         val pop = popSel.mapNotNull { k -> Parts.Kind.entries.firstOrNull { it.name == k } }.toSet()
-        r.videoMasks = if (prot.isEmpty() && pop.isEmpty()) null else ({ t -> tr.mask(t, prot) to tr.mask(t, pop) })
         r.popBox = if (pop.isEmpty()) null else tr.boxOver(pop)
+        val card = if (pop.isEmpty()) null else r.cardRect(1f, 1f)
+        val side = r.usedSide
+        r.videoMasks = if (prot.isEmpty() && pop.isEmpty()) null else ({ t -> tr.mask(t, prot) to tr.mask(t, pop, card, side) })
         view.invalidate()
     }
 

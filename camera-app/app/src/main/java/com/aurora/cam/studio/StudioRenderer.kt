@@ -262,10 +262,14 @@ class StudioRenderer {
     }
 
     /** Moldura (normalizada) que corta a parte escolhida: ela fica metade dentro, metade fora. */
+    /** Lado por onde a parte sai (0 cima, 1 baixo, 2 esquerda, 3 direita) — calculado em [cardRect]. */
+    var usedSide = 3; private set
+
     fun cardRect(w: Float, h: Float): RectF {
         var l = 0.08f; var tp = 0.1f; var r = 0.92f; var b = 0.9f
         popBox?.let { pb ->
             val side = if (popSide >= 0) popSide else listOf(pb.top - 0.06f, 1f - pb.bottom, pb.left, 1f - pb.right).withIndex().minBy { it.value }.index
+            usedSide = side
             when (side) {
                 0 -> tp = (pb.top + pb.height() * 0.5f).coerceIn(0.1f, 0.5f)
                 1 -> b = (pb.bottom - pb.height() * 0.5f).coerceIn(0.5f, 0.9f)
@@ -312,8 +316,10 @@ class StudioRenderer {
         val cut = if (isVideo) videoCut(1, videoMasks?.invoke(lastSrcT)?.second) else popCut
         val pb = popBox
         if (cut != null && pb != null) {
-            val s = 1f + 0.07f * pulse
-            val px = pb.centerX() * w; val py = pb.centerY() * h
+            // cresce a partir de onde ela cruza a borda da moldura: a emenda com o braço não se mexe
+            val s = 1f + 0.05f * pulse
+            val px = when (usedSide) { 2 -> card.left; 3 -> card.right; else -> pb.centerX() * w }
+            val py = when (usedSide) { 0 -> card.top; 1 -> card.bottom; else -> pb.centerY() * h }
             val dst = coverRect(cut, w, h)
             c.save(); c.scale(s, s, px, py)
             // sombra do recorte (dá a sensação de estar na frente da moldura)

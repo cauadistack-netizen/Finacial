@@ -63,10 +63,12 @@ class PartsTest {
             val hm = Parts.maskBitmap(parts[Parts.Kind.HANDS]!!, a.w, a.h)
             val r = StudioRenderer().apply {
                 flat = film; look = Looks.ALL.first { it.name.contains("VHS") }; lookStrength = 0.6f
-                popCut = Parts.cutout(film, hm); popBox = Parts.bounds(parts[Parts.Kind.HANDS]!!, a.w, a.h)
+                popBox = Parts.bounds(parts[Parts.Kind.HANDS]!!, a.w, a.h)
+                val card = cardRect(1f, 1f)
+                popCut = Parts.cutout(film, Parts.maskBitmap(Parts.connectOutside(parts[Parts.Kind.HANDS]!!, parts[Parts.Kind.PERSON], a.w, a.h, card, usedSide), a.w, a.h))
                 stickers += Placed(Stickers3D.text(Stickers3D.TextSpec("out of frame", 2, 2, Color.rgb(255, 79, 184))), 0.4f, 0.93f, size = 0.6f, mode = Placed.Mode.FRONT)
             }
-            for (t in listOf(0.2f, 1.4f)) {
+            for (t in listOf(0.2f, 2.0f)) {
                 val b = Bitmap.createBitmap(810, 1080, Bitmap.Config.ARGB_8888)
                 r.draw(Canvas(b), 810f, 1080f, t); sheet += b
             }

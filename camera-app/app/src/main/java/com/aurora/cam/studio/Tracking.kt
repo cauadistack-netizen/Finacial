@@ -57,13 +57,16 @@ class Track(val fps: Float, val frames: Array<Parts.Analysis?>) {
 
     // ---- máscaras por quadro (para "sem filtro" e "sai do quadro")
     private val maskCache = LinkedHashMap<String, Bitmap?>(16, 0.75f, true)
-    @Synchronized fun mask(srcT: Float, kinds: Set<Parts.Kind>): Bitmap? {
+    /** [card] (normalizada): o que sai da moldura leva junto o braço/corpo de fora ligado a ele. */
+    @Synchronized fun mask(srcT: Float, kinds: Set<Parts.Kind>, card: RectF? = null, side: Int = 3): Bitmap? {
         if (kinds.isEmpty()) return null
         val i = index(srcT)
-        val key = "$i/${kinds.sorted()}"
+        val key = "$i/${kinds.sorted()}/$card"
         if (maskCache.containsKey(key)) return maskCache[key]
         val a = frames[i]
-        val m = a?.let { an -> Parts.union(Parts.split(an).filterKeys { it in kinds }.values)?.let { Parts.maskBitmap(it, an.w, an.h) } }
+        val m = a?.let { an -> val parts = Parts.split(an)
+            Parts.union(parts.filterKeys { it in kinds }.values)?.let { sel ->
+                Parts.maskBitmap(if (card != null) Parts.connectOutside(sel, parts[Parts.Kind.PERSON], an.w, an.h, card, side) else sel, an.w, an.h) } }
         maskCache[key] = m
         while (maskCache.size > 24) maskCache.remove(maskCache.keys.first())
         return m
