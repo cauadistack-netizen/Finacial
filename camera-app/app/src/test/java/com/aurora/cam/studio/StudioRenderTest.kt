@@ -53,7 +53,7 @@ class StudioRenderTest {
             val m = FloatArray(mw * mh) { bb.float }
             val photo = BitmapFactory.decodeFile(f.absolutePath).copy(Bitmap.Config.ARGB_8888, false)
             val t0 = System.currentTimeMillis()
-            val sc = Scene3D(photo) { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] }
+            val sc = Scene3D(photo, { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] })
             println("$base cena 3D: ${System.currentTimeMillis() - t0} ms, pessoa=${sc.personLayer != null} centro=(${sc.pcx}, ${sc.pcy})")
             File(dir, "$base.studio_plate.png").outputStream().use { sc.plate.compress(Bitmap.CompressFormat.PNG, 100, it) }
             val r = StudioRenderer().apply { scene = sc; motion = Scene3D.Motion.ORBIT; amount = 1.4f; look = Looks.ALL.first { it.name == "Y2K digicam" } }
@@ -88,7 +88,7 @@ class StudioRenderTest {
         val mw = bb.int; val mh = bb.int
         val m = FloatArray(mw * mh) { bb.float }
         val photo = BitmapFactory.decodeFile(File(dir, "$base.in.png").absolutePath).copy(Bitmap.Config.ARGB_8888, false)
-        val sc = Scene3D(photo) { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] }
+        val sc = Scene3D(photo, { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] })
         val r = StudioRenderer().apply {
             scene = sc; motion = Scene3D.Motion.ORBIT; amount = 1.2f; partyPhoto = true; lag = PartyFx.Lag.DIVA; music = MusicSync(128f); effects.addAll(listOf(PartyFx.Fx.AURA, PartyFx.Fx.SPARKLE, PartyFx.Fx.FACE_ZOOM, PartyFx.Fx.FLASH))
             look = Looks.ALL.first { it.name == "Rosé" }
@@ -116,7 +116,7 @@ class StudioRenderTest {
         val mw = bb.int; val mh = bb.int
         val m = FloatArray(mw * mh) { bb.float }
         val photo = BitmapFactory.decodeFile(File(dir, "$base.in.png").absolutePath).copy(Bitmap.Config.ARGB_8888, false)
-        val sc = Scene3D(photo) { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] }
+        val sc = Scene3D(photo, { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] })
         val r = StudioRenderer().apply { scene = sc; motion = Scene3D.Motion.SWING; amount = 1.2f; partyPhoto = true; lag = PartyFx.Lag.GAME
             effects.add(PartyFx.Fx.HUD) }
         val out = File(dir, "lag"); out.deleteRecursively(); out.mkdirs()

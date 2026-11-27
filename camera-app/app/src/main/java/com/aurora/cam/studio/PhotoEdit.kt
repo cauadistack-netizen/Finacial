@@ -101,6 +101,9 @@ class PhotoEdit(private val ctx: Context, val uri: Uri, private val faceMesh: Fa
         return out
     }
 
+    /** O mesmo girar/espelhar/corte aplicado a outra imagem do mesmo lugar (quadros da Live/vídeo). */
+    fun applyGeometry(b: Bitmap): Bitmap = geometry(b)
+
     /** Foto só com girar/corte (sem beleza/ajustes): base para o modo Auto e a IA de objetos. */
     fun geometryPreview(): Bitmap = geometry(preview)
 

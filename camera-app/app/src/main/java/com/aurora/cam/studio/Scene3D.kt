@@ -18,7 +18,9 @@ import kotlin.math.sqrt
  * pseudo-profundidade. Uma "câmera virtual" se mexe e cada ponto anda conforme a
  * profundidade (perto anda mais), deformando as camadas por malha (drawBitmapMesh).
  */
-class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?) {
+class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val hint: BgRecover.Result? = null) {
+    /** Quanto do fundo escondido veio de quadros reais (0..1); o resto é preenchido pela IA. */
+    var realBg = 0f; private set
     val w = photo.width
     val h = photo.height
     /** Máscara da pessoa (0..1) numa grade de trabalho. */
@@ -95,6 +97,14 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?) {
         val dil = (pw0 * 0.045f).toInt().coerceAtLeast(3)
         val hd = PortraitEngine.box(hole, pw0, ph0, dil)
         val known = FloatArray(pw0 * ph0) { if (hd[it] > 0.04f) 0f else 1f }
+        // fundo de verdade (da tremedeira/Live/vídeo): entra antes do preenchimento por IA
+        hint?.let { hn ->
+            if (hn.w == pw0 && hn.h == ph0) {
+                var need = 0; var got = 0
+                for (i in known.indices) if (known[i] < 0.5f) { need++; if (hn.known[i] >= 0.5f) { px[i] = hn.px[i]; known[i] = 1f; got++ } }
+                realBg = if (need == 0) 0f else got.toFloat() / need
+            }
+        }
         // preenchimento sensível ao conteúdo (PatchMatch): textura real do cenário atrás da pessoa
         val outPx = Inpaint.fill(px, pw0, ph0, BooleanArray(pw0 * ph0) { known[it] < 0.5f })
         val fill = Bitmap.createBitmap(outPx, pw0, ph0, Bitmap.Config.ARGB_8888)
@@ -188,6 +198,10 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?) {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
     /** Desenha uma camada com a malha deformada pela profundidade. Saída em [ow, oh] com sobra [over]. */
+    /** Desenha outra camada (ex.: a mão/braço que sai da moldura) com o mesmo movimento 3D da pessoa. */
+    fun drawLikePerson(cv: Canvas, bmp: Bitmap, ow: Float, oh: Float, c: Cam, amount: Float, p: Paint? = null) =
+        drawLayer(cv, bmp, ow, oh, overscan(amount), c, ::depthPerson, p ?: paint)
+
     private fun drawLayer(cv: Canvas, bmp: Bitmap, ow: Float, oh: Float, over: Float, c: Cam, depth: (Float, Float) -> Float, p: Paint = paint) {
         var k = 0
         val bw = bmp.width.toFloat(); val bh = bmp.height.toFloat()

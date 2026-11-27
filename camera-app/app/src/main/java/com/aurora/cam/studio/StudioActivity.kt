@@ -285,7 +285,8 @@ class StudioActivity : Activity() {
     }
 
     private suspend fun rebuild3D(base: Bitmap) {
-        val sc = withContext(Dispatchers.Default) { try { Scene3D(base, synchronized(faceMesh) { faceMesh.person(base, 0) }) } catch (t: Throwable) { null } }
+        val hint = bgHint?.takeIf { bgHintKey == edit?.geomKey() }
+        val sc = withContext(Dispatchers.Default) { try { Scene3D(base, synchronized(faceMesh) { faceMesh.person(base, 0) }, hint) } catch (t: Throwable) { null } }
         if (sc != null) r.scene = sc
     }
 
@@ -539,8 +540,13 @@ class StudioActivity : Activity() {
         chipRow(panel, ms.map { it.label }, ms.indexOf(r.motion)) { r.motion = ms[it]; buildTabs() }
         slider(panel, { "Profundidade ${it}%" }, 200, (r.amount * 100).roundToInt()) { r.amount = it / 100f }
         slider(panel, { "Ciclo %.1f s".format(2f + it / 10f) }, 60, ((r.period - 2f) * 10).roundToInt()) { r.period = 2f + it / 10f }
+        if (r.scene?.personLayer != null && edit != null) {
+            val got = bgHint != null && bgHintKey == edit?.geomKey()
+            panel.addView(chip(if (got) "🫨 Fundo de verdade: ${((r.scene?.realBg ?: 0f) * 100).roundToInt()}% do buraco (refazer)" else "🫨 Pegar o fundo de verdade (Live Photo ou vídeo do lugar)", got) { realBackground() },
+                LinearLayout.LayoutParams(-2, dp(36)).apply { topMargin = dp(8) })
+        }
         hint(panel, if (r.scene?.personLayer == null) "Não achei uma pessoa na foto: o 3D usa só a profundidade do cenário."
-        else "A IA separou você do fundo e reconstruiu o que fica atrás. Adesivos no modo \"Sai de trás\" ou \"Órbita\" passam por trás de você.")
+        else "A IA separou você do fundo e reconstruiu o que fica atrás. Com 🫨, o movimento da sua mão numa Live Photo (ou num vídeo curto no mesmo lugar, mexendo o celular devagar) mostra o fundo de verdade atrás de você; a IA só completa o que nenhum quadro mostrou. Adesivos no modo \"Sai de trás\" ou \"Órbita\" passam por trás de você.")
     }
 
     private fun stickerPanel() {
@@ -774,6 +780,7 @@ class StudioActivity : Activity() {
             musicName = try { contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } } catch (_: Exception) { null } ?: "música"
             analyzeMusic(); return
         }
+        if (requestCode == PICK_SCAN && resultCode == RESULT_OK) { data?.data?.let { runRecover(it) }; return }
         if (requestCode == PICK_GIF && resultCode == RESULT_OK) data?.data?.let { u ->
             scope.launch {
                 working.visibility = View.VISIBLE
@@ -1075,6 +1082,62 @@ class StudioActivity : Activity() {
         hint(panel, if (r.stickers.isEmpty()) "Ponha figurinhas ou textos para eles aparecerem aqui como faixas." else
             "Toque na régua para ir a um momento (a prévia pausa ali). Arraste as pontas de uma faixa para quando ela entra e sai; o meio para mover." +
                 if (r.isVideo) " Na tira de cima, as alças rosa cortam o trecho do vídeo." else "")
+    }
+
+    // ---- 🫨 fundo de verdade (tremedeira da Live Photo ou vídeo curto do mesmo lugar)
+    private var bgHint: BgRecover.Result? = null
+    private var bgHintKey: String? = null
+    private val PICK_SCAN = 10
+
+    private fun realBackground() {
+        val e = edit ?: return
+        scope.launch {
+            val live = withContext(Dispatchers.IO) { try { if (Media.isLive(this@StudioActivity, e.uri)) Media.liveVideo(this@StudioActivity, e.uri) else null } catch (_: Exception) { null } }
+            if (live != null) runRecover(Uri.fromFile(live))
+            else {
+                Toast.makeText(this@StudioActivity, "Essa foto não é Live. Escolha um vídeo curto no mesmo lugar (mexa o celular devagar de um lado pro outro)", Toast.LENGTH_LONG).show()
+                @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("video/*"), PICK_SCAN)
+            }
+        }
+    }
+
+    /** Quadros espalhados pelo vídeo, já girados e com o mesmo corte da foto. */
+    private fun scanFrames(uri: Uri, n: Int, e: PhotoEdit): List<Bitmap> {
+        val mr = android.media.MediaMetadataRetriever()
+        return try {
+            mr.setDataSource(this, uri)
+            val dur = mr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return emptyList()
+            val rot = mr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            (0 until n).mapNotNull { k ->
+                val f = mr.getScaledFrameAtTime(dur * 1000L * k / n, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 1280, 1280) ?: return@mapNotNull null
+                val g = if (rot != 0) Bitmap.createBitmap(f, 0, 0, f.width, f.height, android.graphics.Matrix().apply { postRotate(rot.toFloat()) }, true) else f
+                e.applyGeometry(g)
+            }
+        } catch (_: Exception) { emptyList() } finally { mr.release() }
+    }
+
+    private fun runRecover(uri: Uri) {
+        val e = edit ?: return; val base = r.flat ?: return
+        scope.launch {
+            setBusy("Procurando o fundo atrás de você nos quadros…")
+            val res = withContext(Dispatchers.Default) {
+                try {
+                    val frames = scanFrames(uri, 14, e)
+                    val pf = synchronized(faceMesh) { faceMesh.person(base, 0) } ?: return@withContext null
+                    val s = 360f / maxOf(base.width, base.height); val mw = (base.width * s).toInt(); val mh = (base.height * s).toInt()
+                    val km = FloatArray(mw * mh) { i -> pf((i % mw + 0.5f) / mw, (i / mw + 0.5f) / mh) }
+                    BgRecover.recover(base, km, mw, mh, frames, { b, w, h ->
+                        synchronized(faceMesh) { faceMesh.person(b, 0) }?.let { fn -> FloatArray(w * h) { i -> fn((i % w + 0.5f) / w, (i / w + 0.5f) / h) } }
+                    }) { p -> runOnUiThread { setBusy("Procurando o fundo atrás de você… ${(p * 100).toInt()}%") } }
+                } catch (t: Throwable) { android.util.Log.e("AuroraEditor", "fundo real", t); null }
+            }
+            setBusy(null)
+            if (res == null || res.used == 0) { Toast.makeText(this@StudioActivity, "Não consegui alinhar os quadros com a foto (precisa ser no mesmo lugar e enquadramento parecido)", Toast.LENGTH_LONG).show(); return@launch }
+            bgHint = res; bgHintKey = e.geomKey()
+            working.visibility = View.VISIBLE; rebuild3D(base); working.visibility = View.INVISIBLE
+            Toast.makeText(this@StudioActivity, "${res.used} quadros: ${((r.scene?.realBg ?: 0f) * 100).roundToInt()}% do fundo atrás de você é de verdade", Toast.LENGTH_LONG).show()
+            buildTabs()
+        }
     }
 
     // ---- vídeo: rastreio de mãos, rosto e partes

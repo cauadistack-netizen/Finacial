@@ -78,4 +78,24 @@ class PartsTest {
         sheet.forEachIndexed { i, b -> oc.drawBitmap(b, (i % 3) * 810f, (i / 3) * 1080f, null) }
         File(dir, "parts_sheet.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+
+    @Test
+    fun saiDoQuadroNo3D() {
+        val dir = File(System.getProperty("aurora.beauty") ?: "")
+        assumeTrue(dir.isDirectory && File(dir, "../../parts").isDirectory)
+        val id = "f0f65866"
+        val photo = Bitmap.createScaledBitmap(BitmapFactory.decodeFile(File(dir, "$id.in.png").absolutePath), 810, 1080, true)
+        val a = analysis(dir, id, photo)!!
+        val parts = Parts.split(a)
+        val pm = parts[Parts.Kind.PERSON]!!
+        val r = StudioRenderer().apply {
+            flat = photo; use3D = true; motion = Scene3D.Motion.ORBIT; amount = 1.2f; period = 4f
+            scene = Scene3D(photo, { x, y -> pm[(y * a.h).toInt().coerceIn(0, a.h - 1) * a.w + (x * a.w).toInt().coerceIn(0, a.w - 1)] })
+            popBox = Parts.bounds(parts[Parts.Kind.HANDS]!!, a.w, a.h)
+            popCut = Parts.cutout(photo, Parts.maskBitmap(Parts.connectOutside(parts[Parts.Kind.HANDS]!!, pm, a.w, a.h, cardRect(1f, 1f), usedSide), a.w, a.h))
+        }
+        val out = Bitmap.createBitmap(810 * 3, 1080, Bitmap.Config.ARGB_8888); val c = Canvas(out)
+        for ((k, t) in listOf(0.3f, 1.3f, 2.6f).withIndex()) { c.save(); c.translate(k * 810f, 0f); c.clipRect(0f, 0f, 810f, 1080f); r.draw(c, 810f, 1080f, t); c.restore() }
+        File(dir, "pop3d.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
 }

@@ -84,7 +84,7 @@ class StudioRenderer {
     var frameStyle = 0
     /** Vídeo: (máscara sem filtro, máscara que sai do quadro) do quadro de origem no tempo dado. */
     var videoMasks: ((Float) -> Pair<android.graphics.Bitmap?, android.graphics.Bitmap?>)? = null
-    val popOn get() = popBox != null && !use3D && (isVideo || popCut != null)
+    val popOn get() = popBox != null && (isVideo || popCut != null)
     private val partsOutside get() = popOn || protectCut != null || (isVideo && videoMasks != null)
 
     /** Rastreio de mãos/rosto do vídeo (null = não analisado). */
@@ -309,24 +309,27 @@ class StudioRenderer {
         val outer = RectF(card.left - bw, card.top - bw, card.right + bw, card.bottom + bw * (if (frameStyle == 0) 3.2f else 1f))
         c.drawRoundRect(RectF(outer).apply { offset(w * 0.01f, w * 0.018f) }, w * 0.012f, w * 0.012f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(90, 0, 0, 0) })
         if (bw > 0f) c.drawRoundRect(outer, w * 0.012f, w * 0.012f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(250, 248, 244) })
+        val sc3 = if (use3D && !isVideo) scene else null
         c.save(); c.clipRect(card)
-        if (isVideo) drawVideo(c, w, h, t, pf) else drawFlat(c, w, h, t)
+        if (sc3 != null) drawPhoto(c, w, h, t) else if (isVideo) drawVideo(c, w, h, t, pf) else drawFlat(c, w, h, t)
         c.restore()
         // a parte saindo: mesma posição da foto (encaixa perfeito) e pulando um pouco para fora
         val cut = if (isVideo) videoCut(1, videoMasks?.invoke(lastSrcT)?.second) else popCut
         val pb = popBox
         if (cut != null && pb != null) {
-            // cresce a partir de onde ela cruza a borda da moldura: a emenda com o braço não se mexe
-            val s = 1f + 0.05f * pulse
-            val px = when (usedSide) { 2 -> card.left; 3 -> card.right; else -> pb.centerX() * w }
-            val py = when (usedSide) { 0 -> card.top; 1 -> card.bottom; else -> pb.centerY() * h }
+            // sem aumentar o recorte (o braço tem que continuar contínuo na borda da moldura):
+            // o "pulo" é a parte se soltando da foto — sombra que cresce e se afasta
             val dst = coverRect(cut, w, h)
-            c.save(); c.scale(s, s, px, py)
-            // sombra do recorte (dá a sensação de estar na frente da moldura)
-            c.save(); c.translate(w * 0.008f * (1 + 2 * pulse), w * 0.014f * (1 + 2 * pulse))
-            c.drawBitmap(cut, null, dst, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = PorterDuffColorFilter(Color.argb(110, 0, 0, 0), PorterDuff.Mode.SRC_IN) })
-            c.restore()
-            c.drawBitmap(cut, null, dst, bmpPaint)
+            c.save()
+            // no 3D a parte anda junto com você (mesma câmera da camada da pessoa)
+            val cam3 = sc3?.let { camAt(it, t) }
+            fun put(p: Paint) { if (sc3 != null && cam3 != null) sc3.drawLikePerson(c, cut, w, h, cam3.first, cam3.second, p) else c.drawBitmap(cut, null, dst, p) }
+            for ((k, al) in listOf(1f to 70, 2.2f to 45)) {
+                c.save(); c.translate(w * 0.006f * k * (0.6f + 2.4f * pulse), w * 0.010f * k * (0.6f + 2.4f * pulse))
+                put(Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = PorterDuffColorFilter(Color.argb(al, 0, 0, 0), PorterDuff.Mode.SRC_IN) })
+                c.restore()
+            }
+            put(bmpPaint)
             c.restore()
         }
         c.restore()
@@ -352,13 +355,18 @@ class StudioRenderer {
     /** Aura da pose (0..1), definida a cada quadro da festa. */
     private var aura = 0f
 
-    private fun drawPhoto(c: Canvas, w: Float, h: Float, t: Float) {
-        val sc = scene ?: return
+    /** Câmera 3D no tempo t (e a força usada). */
+    private fun camAt(sc: Scene3D, t: Float): Pair<Scene3D.Cam, Float> {
         // na festa a câmera dá uma volta por compasso (4 batidas) e mais ampla: o vai-e-volta aparece
         val party = partyActive
         val u = if (party) ((t / (music?.let { 4f * 60f / it.bpm } ?: (period * 0.6f))) % 1f) else (t / period) % 1f
         val amt = if (party) amount * 1.5f else amount
-        val cam = sc.cam(motion, u, amt)
+        return sc.cam(motion, u, amt) to amt
+    }
+
+    private fun drawPhoto(c: Canvas, w: Float, h: Float, t: Float) {
+        val sc = scene ?: return
+        val (cam, amt) = camAt(sc, t)
         sc.drawBg(c, w, h, cam, amt)
         val front = ArrayList<() -> Unit>()
         for (s in stickers) {
