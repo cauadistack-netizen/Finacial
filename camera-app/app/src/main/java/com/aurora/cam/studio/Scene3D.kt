@@ -244,47 +244,54 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
         val gw = 84; val gh = max(8, (84f * h / w).toInt())
         val solid = BooleanArray(gw * gh) { maskAt((it % gw + 0.5f) / gw, (it / gw + 0.5f) / gh) > 0.85f }
         val person = BooleanArray(gw * gh) { maskAt((it % gw + 0.5f) / gw, (it / gw + 0.5f) / gh) > 0.5f }
-        val rr = 2
+        val rr = 1
         val hole = BooleanArray(gw * gh) { i -> val x = i % gw; val y = i / gw; var any = false
             for (dy in -rr..rr) for (dx in -rr..rr) { val xx = x + dx; val yy = y + dy; if (xx in 0 until gw && yy in 0 until gh && person[yy * gw + xx]) any = true }; any }
         // pontos pré-calculados (só onde interessa)
         val pSrc = ArrayList<FloatArray>()
         for (j in 0 until gh * 2) for (i2 in 0 until gw * 2) if (solid[(j / 2) * gw + i2 / 2]) {
             val x = (i2 + 0.5f) / (gw * 2); val y = (j + 0.5f) / (gh * 2); pSrc += floatArrayOf(x, y, depthPerson(x, y)) }
-        val hSrc = ArrayList<FloatArray>()
-        for (i in 0 until gw * gh) if (hole[i]) { val x = (i % gw + 0.5f) / gw; val y = (i / gw + 0.5f) / gh; hSrc += floatArrayOf(x, y, depthBg(x, y)) }
+        val hSrc0 = ArrayList<FloatArray>()
+        for (i in 0 until gw * gh) if (hole[i]) { val x = (i % gw + 0.5f) / gw; val y = (i / gw + 0.5f) / gh; hSrc0 += floatArrayOf(x, y, depthBg(x, y)) }
+        val hSrc = hSrc0
         val ax = pcx; val ay = pcy
         val cov = BooleanArray(gw * gh)
-        fun visible(a: Float, S: Float): Boolean {
-            for (k in 0 until 16) {
-                val c = cam(motion, k / 16f, a)
-                java.util.Arrays.fill(cov, false)
+        val exposed = BooleanArray(gw * gh)
+        var restMask: BooleanArray? = null
+        /** Células da TELA onde o buraco aparece (descontando as que já aparecem com a foto parada). */
+        fun visibleAt(c: Cam, S: Float): Int {
+                java.util.Arrays.fill(cov, false); java.util.Arrays.fill(exposed, false)
                 val pa = project(ax, ay, depthPerson(ax, ay), c)
                 for (p0 in pSrc) {
                     val p = project(p0[0], p0[1], p0[2], c)
                     val cx = ((pa[0] + (p[0] - pa[0]) * S) * gw).toInt(); val cy = ((pa[1] + (p[1] - pa[1]) * S) * gh).toInt()
                     if (cx in 0 until gw && cy in 0 until gh) cov[cy * gw + cx] = true
                 }
+                var n = 0
+                val rm = restMask
                 for (h0 in hSrc) {
                     val b = project(h0[0], h0[1], h0[2], c)
                     val cx = (b[0] * gw).toInt(); val cy = (b[1] * gh).toInt()
-                    if (cx in 0 until gw && cy in 0 until gh && !cov[cy * gw + cx]) return true
+                    if (cx in 0 until gw && cy in 0 until gh && !cov[cy * gw + cx]) { val i = cy * gw + cx
+                        if (!exposed[i]) { exposed[i] = true; if (rm == null || !rm[i]) n++ } }
                 }
-            }
-            return false
+                return n
         }
-        fun minScale(a: Float): Float? {
-            if (!visible(a, 1f)) return 1f
-            if (visible(a, 1.12f)) return null
-            var lo = 1f; var hi = 1.12f
-            repeat(5) { val m = (lo + hi) / 2; if (visible(a, m)) lo = m else hi = m }
-            return hi
-        }
-        minScale(amount)?.let { return floatArrayOf(it, amount) }
-        // nem crescendo 12% cobre: diminui o movimento (chega no limite e volta)
-        var lo = 0f; var hi = amount
-        repeat(6) { val m = (lo + hi) / 2; if (minScale(m) != null) lo = m else hi = m }
-        return floatArrayOf(minScale(lo) ?: 1.12f, lo)
+        /** Pior quadro do movimento: quantas células novas do buraco ficam descobertas. */
+        fun visible(a: Float, S: Float): Int { var worst = 0; for (k in 0 until 16) worst = max(worst, visibleAt(cam(motion, k / 16f, a), S)); return worst }
+        // a faixa fina em volta do contorno já aparece com a foto PARADA (é de propósito): conta só o que
+        // o movimento descobre A MAIS que isso; tolerância ~0,3% da tela
+        visibleAt(Cam(0f, 0f, 0f, 0f), 1f); restMask = exposed.copyOf()
+        val tol = gw * gh * 3 / 1000
+        val sizes = floatArrayOf(1f, 1.03f, 1.06f, 1.09f, 1.12f)
+        fun best(a: Float): Pair<Float, Int> { var bs = 1f; var bn = Int.MAX_VALUE; for (S in sizes) { val n = visible(a, S); if (n < bn) { bn = n; bs = S }; if (n == 0) break }; return bs to bn }
+        val (s0, n0) = best(amount)
+        if (n0 <= tol) return floatArrayOf(s0, amount)
+        // diminui o movimento só o necessário (chega no limite e volta) — nunca abaixo de 60%
+        // (o Vertigo cresce o fundo inteiro na direção da câmera: abre buraco por natureza, pode ficar mais suave)
+        var lo = amount * (if (motion == Motion.VERTIGO) 0.2f else 0.6f); var hi = amount
+        repeat(5) { val m = (lo + hi) / 2; if (best(m).second <= tol) lo = m else hi = m }
+        return floatArrayOf(best(lo).first, lo)
     }
 
     /** Projeta um ponto (normalizado) de profundidade d para a tela (normalizado). */

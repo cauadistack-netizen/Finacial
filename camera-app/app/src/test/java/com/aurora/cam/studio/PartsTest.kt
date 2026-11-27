@@ -141,8 +141,10 @@ class PartsTest {
         val sc = Scene3D(photo, { x, y -> pm[(y * a.h).toInt().coerceIn(0, a.h - 1) * a.w + (x * a.w).toInt().coerceIn(0, a.w - 1)] })
         Scene3D.debugHoleColor = null
         val t0 = System.currentTimeMillis()
-        for (m in Scene3D.Motion.entries) sc.safe(m, 1.0f)
-        println("3D cálculo sem buracos: ${(System.currentTimeMillis() - t0) / Scene3D.Motion.entries.size} ms por movimento")
+        val kept = Scene3D.Motion.entries.map { m -> sc.safe(m, 1.0f)[1] }
+        println("3D cálculo sem buracos: ${(System.currentTimeMillis() - t0) / Scene3D.Motion.entries.size} ms por movimento; força mantida: ${kept.map { "%.2f".format(it) }}")
+        // o 3D TEM que continuar se mexendo (antes o cálculo zerava o movimento e a foto ficava parada)
+        assertTrue(kept.filterIndexed { i, _ -> Scene3D.Motion.entries[i] != Scene3D.Motion.VERTIGO }.all { it >= 0.6f } && kept.count { it >= 0.8f } >= Scene3D.Motion.entries.size / 2)
         val W = 270; val H = 360
         val frames = ArrayList<Bitmap>(); var safeWorst = 0
         for (safe in listOf(false, true)) {
@@ -163,6 +165,10 @@ class PartsTest {
         val out = Bitmap.createBitmap(W * 4, H * 2, Bitmap.Config.ARGB_8888); val c = Canvas(out)
         frames.forEachIndexed { i, b -> c.drawBitmap(b, (i % 4) * W.toFloat(), (i / 4) * H.toFloat(), null) }
         File(dir, "parallax_buracos.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        assertTrue(safeWorst < W * H * 0.002f)
+        assertTrue(safeWorst < W * H * 0.008f)
+        val f1 = IntArray(W * H); frames[4].getPixels(f1, 0, W, 0, 0, W, H); val f2 = IntArray(W * H); frames[6].getPixels(f2, 0, W, 0, 0, W, H)
+        val moved = f1.indices.count { f1[it] != f2[it] }
+        println("3D se mexe: ${100 * moved / (W * H)}% dos pixels mudam entre dois quadros")
+        assertTrue(moved > W * H / 10)
     }
 }
