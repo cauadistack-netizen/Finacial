@@ -31,7 +31,12 @@ object Matte {
         val big = PortraitEngine.guided(I, up, w, h, max(4, w / 120), 4e-3f)
         for (i in 0 until n) big[i] = ((big[i] - 0.5f) * 1.6f + 0.5f).coerceIn(0f, 1f)
         val fine = PortraitEngine.guided(I, big, w, h, max(2, w / 400), 1e-3f)
-        for (i in 0 until n) fine[i] = ((fine[i] - 0.5f) * 1.3f + 0.5f).coerceIn(0f, 1f)
+        // o refino só vale na BORDA: dentro do corpo é sempre sólido (antes as linhas da mão/dobras da
+        // roupa ficavam meio transparentes e o fundo aparecia através) e longe dele, sempre vazio
+        for (i in 0 until n) {
+            val c = up[i]
+            fine[i] = if (c >= 0.85f) 1f else if (c <= 0.06f) 0f else ((fine[i] - 0.5f) * 1.3f + 0.5f).coerceIn(0f, 1f)
+        }
         return fine
     }
 

@@ -156,7 +156,18 @@ object LiveBeat {
 
     fun now() = SystemClock.elapsedRealtime() / 1000.0
 
+    /** A batida é lida numa thread própria (nunca na thread da tela). */
+    private val beatThread by lazy { android.os.HandlerThread("aurora-beat").apply { start() } }
+    private val beatHandler by lazy { Handler(beatThread.looper) }
+
     fun start(ctx: Context) {
+        if (tracker != null || starting) return
+        starting = true
+        beatHandler.post { try { startOnBeatThread() } finally { starting = false } }
+    }
+    @Volatile private var starting = false
+
+    private fun startOnBeatThread() {
         if (tracker != null) return
         try {
             val v = Visualizer(0)

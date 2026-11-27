@@ -57,7 +57,8 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
             val g = FloatArray(mw * mh) { i -> val p = px[i]; (((p shr 16) and 255) * 0.299f + ((p shr 8) and 255) * 0.587f + (p and 255) * 0.114f) / 255f }
             val m0 = FloatArray(mw * mh) { i -> person((i % mw + 0.5f) / mw, (i / mw + 0.5f) / mh) }
             val mg = PortraitEngine.guided(g, m0, mw, mh, max(2, mw / 90), 1e-3f)
-            mask = FloatArray(mw * mh) { ((mg[it].coerceIn(0f, 1f) - 0.5f) * 1.8f + 0.5f).coerceIn(0f, 1f) }
+            // mais "decidida": mão/braço com confiança média (0,5-0,7) ficam sólidos, não meio transparentes
+            mask = FloatArray(mw * mh) { ((mg[it].coerceIn(0f, 1f) - 0.42f) * 2.6f + 0.5f).coerceIn(0f, 1f) }
         } else mask = FloatArray(mw * mh)
         // caixa da pessoa
         var sx = 0f; var sy = 0f; var sm = 0f; var x0 = 1f; var x1 = 0f; var y0 = 1f; var y1 = 0f
