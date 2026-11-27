@@ -123,8 +123,12 @@ class FeedActivity : Activity() {
         }
     }
 
-    override fun onResume() { super.onResume(); ui.post(animator) }
-    override fun onPause() { ui.removeCallbacks(animator); stopPlayer(); super.onPause() }
+    override fun onResume() {
+        super.onResume(); ui.post(animator)
+        // o feed dança com a música que está tocando (se você deixou o app ver a música)
+        if (NowPlayingAccess.dancing(this)) { com.aurora.cam.music.LiveBeat.start(this); com.aurora.cam.music.Dancer.start(root) }
+    }
+    override fun onPause() { ui.removeCallbacks(animator); stopPlayer(); com.aurora.cam.music.Dancer.stop(); com.aurora.cam.music.LiveBeat.stop(); super.onPause() }
     override fun onDestroy() { scope.cancel(); stopPlayer(); super.onDestroy() }
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (screen != 0) { screen = 0; render() } else @Suppress("DEPRECATION") super.onBackPressed() }
@@ -140,6 +144,20 @@ class FeedActivity : Activity() {
 
     private fun frames(it: MediaItem, side: Int): List<Bitmap> = thumbCache.getOrPut("${it.uri}@$side") {
         if (it.uri.scheme == "file") listOfNotNull(android.graphics.BitmapFactory.decodeFile(it.uri.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }))
+        else if (!it.isVideo && it.name.lowercase().endsWith(".gif")) {
+            // GIF: quadros de verdade (até 24) para o post animar no feed
+            val g = try { contentResolver.openInputStream(it.uri)?.use { s -> GifDecoder.decode(s.readBytes(), side, 120) } } catch (_: Exception) { null }
+            g?.let { gg -> (0 until 24).map { k -> gg.frameAt(gg.totalMs / 1000f * k / 24) }.distinct() } ?: emptyList()
+        }
+        else if (!it.isVideo && Media.isLive(this, it.uri)) {
+            // Live Photo: o vídeo de dentro dela anima o post
+            val still = try { contentResolver.loadThumbnail(it.uri, Size(side, side * 4 / 3), null) } catch (_: Exception) { null }
+            val f = try { Media.liveVideo(this, it.uri) } catch (_: Exception) { null }
+            val fr = if (f == null) emptyList() else { val mr = MediaMetadataRetriever(); try { mr.setDataSource(f.absolutePath)
+                val dur = mr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                (0 until 10).mapNotNull { k -> mr.getScaledFrameAtTime(dur * 1000L * k / 10, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, side, side * 4 / 3) } } catch (_: Exception) { emptyList() } finally { mr.release() } }
+            if (fr.isNotEmpty()) fr else listOfNotNull(still)
+        }
         else if (!it.isVideo) listOfNotNull(try { contentResolver.loadThumbnail(it.uri, Size(side, side * 4 / 3), null) } catch (_: Exception) { null })
         else {
             val mr = MediaMetadataRetriever()
@@ -252,7 +270,7 @@ class FeedActivity : Activity() {
         val grid = GridLayout(this).apply { columnCount = 3 }
         list.forEachIndexed { i, it ->
             val f = FrameLayout(this)
-            val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(Color.rgb(24, 24, 24)) }
+            val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(Color.rgb(24, 24, 24)); tag = "dance-tile" }
             f.addView(iv, FrameLayout.LayoutParams(-1, -1))
             if (it.isVideo && tab == 0) f.addView(icon(FeedIcon.Kind.REELS, 18).apply { layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(6), dp(6), 0) } })
             if (tab == 1) f.addView(txt("▷ ${likes(it.uri) * 11}", 12.5f, bold = true).apply { setShadowLayer(4f, 0f, 0f, Color.BLACK) },
@@ -333,7 +351,7 @@ class FeedActivity : Activity() {
             media.addView(iv, FrameLayout.LayoutParams(-1, -1))
             val heart = FeedIcon(this, FeedIcon.Kind.HEART, Color.WHITE, filled = true).apply { alpha = 0f }
             media.addView(heart, FrameLayout.LayoutParams(dp(100), dp(100), Gravity.CENTER))
-            load(iv, it, 720, it.isVideo)
+            load(iv, it, 720, true)
             post.addView(media, LinearLayout.LayoutParams(wpx, (wpx * 5f / 4f).toInt()))
             val likeIcon = icon(FeedIcon.Kind.HEART, 26)
             val a = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(10), dp(12), dp(6)) }
@@ -465,4 +483,11 @@ class FeedActivity : Activity() {
         player?.let { try { it.stop(); it.release() } catch (_: Exception) {} }; player = null
         playingIn?.let { f -> for (i in f.childCount - 1 downTo 0) if (f.getChildAt(i) is TextureView) f.removeViewAt(i) }; playingIn = null
     }
+}
+
+/** O feed dança se você deu acesso à música, deixou "dançar" ligado e algo está tocando. */
+private object NowPlayingAccess {
+    fun dancing(ctx: android.content.Context): Boolean = com.aurora.cam.music.NowPlaying.hasAccess(ctx) &&
+        ctx.getSharedPreferences("music", android.content.Context.MODE_PRIVATE).getBoolean("dance", true) &&
+        com.aurora.cam.music.NowPlaying.info(ctx)?.playing == true
 }

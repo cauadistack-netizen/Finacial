@@ -98,11 +98,13 @@ class GalleryActivity : Activity() {
         window.statusBarColor = Color.BLACK
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = com.aurora.cam.ui.Y2K.screen() }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6)) }
-        top.addView(btn("←") { finish() })
+        top.addView(btn("←") { finish() }.also { com.aurora.cam.ui.PixelIcons.iconOnly(it, com.aurora.cam.ui.PixelIcons.Kind.BACK) })
         title = TextView(this).apply { text = "Galeria"; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 19f; typeface = com.aurora.cam.ui.Y2K.titleFont(context); setPadding(dp(10), 0, 0, 0) }
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(btn("📱 Meu feed") { startActivity(Intent(this, FeedActivity::class.java)) })
+        top.addView(btn("📱 Meu feed") { startActivity(Intent(this, FeedActivity::class.java)) }.also { com.aurora.cam.ui.PixelIcons.decorate(it) })
         col.addView(top)
+        npBar = com.aurora.cam.music.NowPlayingBar(this)
+        col.addView(npBar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), dp(4)) })
         grid = GridLayout(this).apply { columnCount = 3 }
         col.addView(ScrollView(this).apply { addView(grid) }, LinearLayout.LayoutParams(-1, 0, 1f))
         bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(8), dp(8), dp(8), dp(8)); visibility = View.GONE }
@@ -111,7 +113,9 @@ class GalleryActivity : Activity() {
         col.setOnApplyWindowInsetsListener { v, ins -> @Suppress("DEPRECATION") v.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom); ins }
     }
 
-    override fun onResume() { super.onResume(); reload() }
+    override fun onResume() { super.onResume(); reload(); npBar.start() }
+    override fun onPause() { npBar.stop(); super.onPause() }
+    private lateinit var npBar: com.aurora.cam.music.NowPlayingBar
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
 
     private fun reload() {

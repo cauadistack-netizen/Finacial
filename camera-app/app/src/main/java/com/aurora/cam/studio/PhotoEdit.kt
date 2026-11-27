@@ -65,22 +65,23 @@ class PhotoEdit(private val ctx: Context, val uri: Uri, private val faceMesh: Fa
         return Bitmap.createBitmap(b, x, y, cw, ch).copy(Bitmap.Config.ARGB_8888, true)
     }
 
-    private fun geomKey() = "$aspect/$panX/$panY/$rotation/$mirror"
+    fun geomKey() = "$aspect/$panX/$panY/$rotation/$mirror"
 
     /** true se achou um rosto (para a aba Beleza avisar). */
     var hasFace = false
         private set
 
     /** Prévia: rápida (cópia reduzida). */
-    fun renderPreview(): Bitmap = render(preview, true)
+    fun renderPreview(color: Boolean = true): Bitmap = render(preview, true, color)
 
     /** Resolução cheia (até ~4000 px) para salvar. */
-    fun renderFull(): Bitmap {
+    fun renderFull(color: Boolean = true): Bitmap {
         val full = decode(4096) ?: preview
-        return render(full, false)
+        return render(full, false, color)
     }
 
-    private fun render(src: Bitmap, cacheFace: Boolean): Bitmap {
+    /** [color] = false: só corte + beleza (as partes "sem filtro" usam esses pixels). */
+    private fun render(src: Bitmap, cacheFace: Boolean, color: Boolean = true): Bitmap {
         val g = geometry(src)
         if (beauty.enabled) {
             val f: BeautyEngine.Face?; val sk: ((Float, Float) -> Float)?
@@ -93,6 +94,7 @@ class PhotoEdit(private val ctx: Context, val uri: Uri, private val faceMesh: Fa
             }
             if (f != null) try { BeautyEngine.apply(g, f, faceMesh.tris, beauty, sk) } catch (e: Throwable) { android.util.Log.e("AuroraEditor", "beleza", e) }
         }
+        if (!color) return g
         var out = adjust.apply(g)
         if (out !== g) g.recycle()
         if (film >= 0) { val f = FilmLuts.apply(out, film, filmStrength); if (f !== out) out.recycle(); out = f }

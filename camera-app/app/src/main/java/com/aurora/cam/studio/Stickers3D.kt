@@ -85,7 +85,10 @@ object Stickers3D {
         return faces.getOrPut(f) { try { Typeface.createFromAsset(appCtx.assets, "fonts/$f") } catch (_: Exception) { Typeface.DEFAULT_BOLD } }
     }
 
-    class TextSpec(var text: String, var font: Int, var style: Int, var color: Int)
+    class TextSpec(var text: String, var font: Int, var style: Int, var color: Int, var anim: Int = 0)
+
+    /** Animações das letras (começam junto com o post). */
+    val ANIMS = listOf("Parado", "⬇ Letras caindo", "〰 Onda", "⌨ Digitando", "⤴ Pulando", "↻ Balançando", "💥 Explodindo")
 
     /** Texto como figurinha: cabe na largura da caixa unitária; altura proporcional. */
     fun text(spec: TextSpec): Sticker = Sticker("txt:${System.nanoTime()}", "Texto", spec.text) { c, t ->
@@ -97,41 +100,81 @@ object Stickers3D {
         c.save(); c.scale(s, s)
         val total = lh * lines.size
         val y0 = -total / 2 - p.ascent() * 0.85f
+        var gi = 0
         for ((k, line) in lines.withIndex()) {
             val y = y0 + k * lh
-            // contorno único por letra: fontes cursivas têm traços sobrepostos que viravam
-            // "linhas por dentro" no contorno/cromado
-            val raw = android.graphics.Path(); p.getTextPath(line, 0, line.length, 0f, y, raw)
-            raw.fillType = android.graphics.Path.FillType.WINDING
-            val path = android.graphics.Path().apply { op(raw, android.graphics.Path(), android.graphics.Path.Op.UNION) }
-            val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-            when (spec.style) {
-                1 -> {
-                    c.drawPath(path, Paint(fill).apply { style = Paint.Style.STROKE; strokeWidth = 10f; strokeJoin = Paint.Join.ROUND
-                        color = if (Color.luminance(spec.color) > 0.5f) Color.rgb(30, 20, 40) else Color.WHITE })
-                    c.drawPath(path, Paint(fill).apply { color = spec.color })
+            if (spec.anim == 0) {
+                // contorno único por letra: fontes cursivas têm traços sobrepostos que viravam
+                // "linhas por dentro" no contorno/cromado
+                val raw = android.graphics.Path(); p.getTextPath(line, 0, line.length, 0f, y, raw)
+                raw.fillType = android.graphics.Path.FillType.WINDING
+                styled(c, spec, android.graphics.Path().apply { op(raw, android.graphics.Path(), android.graphics.Path.Op.UNION) }, y, lh, t)
+                continue
+            }
+            // letra por letra
+            val pl = Paint(p).apply { textAlign = Paint.Align.LEFT }
+            val x0 = -pl.measureText(line) / 2
+            for (j in line.indices) {
+                val idx = gi++
+                if (line[j] == ' ') continue
+                val cx = x0 + pl.measureText(line, 0, j); val cw = pl.measureText(line, j, j + 1)
+                val px = cx + cw / 2; val py = y - lh * 0.3f
+                var dy = 0f; var rot = 0f; var sc = 1f; var dx = 0f; var alpha = 1f
+                when (spec.anim) {
+                    1 -> { // caindo uma a uma e quicando
+                        val u = t - idx * 0.07f
+                        if (u < 0f) continue
+                        dy = if (u < 0.35f) -500f * (1f - (u / 0.35f) * (u / 0.35f)) else { val b = u - 0.35f; -70f * kotlin.math.abs(sin(b * 10f)) * kotlin.math.exp(-b * 6f) }
+                        rot = (1f - (u / 0.5f).coerceAtMost(1f)) * (if (idx % 2 == 0) 30f else -30f)
+                    }
+                    2 -> dy = sin(t * 5f - idx * 0.6f) * 16f
+                    3 -> { if (t * 12f < idx) continue }
+                    4 -> { val b = kotlin.math.max(0f, sin(t * 6f - idx * 0.5f)); val e = b * b * b * b; sc = 1f + 0.35f * e; dy = -28f * e }
+                    5 -> rot = sin(t * 4f + idx * 0.7f) * 14f
+                    6 -> { // explode e volta para o lugar
+                        val u = (t % 3f); val e = if (u < 1.6f) 0f else if (u < 2.2f) (u - 1.6f) / 0.6f else 1f - (u - 2.2f) / 0.8f
+                        val ang = idx * 2.39f
+                        dx = kotlin.math.cos(ang) * 260f * e; dy = kotlin.math.sin(ang) * 260f * e - 80f * e; rot = 200f * e * (if (idx % 2 == 0) 1 else -1); alpha = 1f - 0.4f * e
+                    }
                 }
-                2 -> {
-                    val a = 0.75f + 0.25f * sin(t * 6f)
-                    for ((w, al) in listOf(26f to 40, 16f to 70, 8f to 120)) c.drawPath(path, Paint(fill).apply {
-                        style = Paint.Style.STROKE; strokeWidth = w; strokeJoin = Paint.Join.ROUND; color = spec.color; alpha = (al * a).toInt() })
-                    c.drawPath(path, Paint(fill).apply { color = Color.WHITE })
-                }
-                3, 4, 5, 6 -> {
-                    val cols = if (spec.style == 5) intArrayOf(Color.rgb(255, 225, 220), Color.rgb(220, 150, 140), Color.rgb(255, 210, 200), Color.rgb(180, 110, 105), Color.rgb(245, 190, 180))
-                        else if (spec.style == 6) intArrayOf(Color.rgb(255, 170, 230), Color.rgb(170, 220, 255), Color.rgb(200, 255, 220), Color.rgb(255, 240, 170), Color.rgb(220, 180, 255))
-                        else if (spec.style == 3) intArrayOf(Color.WHITE, Color.rgb(170, 180, 205), Color.rgb(250, 250, 255), Color.rgb(95, 105, 135), Color.rgb(225, 230, 245))
-                        else intArrayOf(Color.rgb(255, 245, 200), Color.rgb(230, 180, 80), Color.rgb(255, 236, 160), Color.rgb(170, 120, 40), Color.rgb(250, 215, 130))
-                    val shift = (t * 30f) % 200f
-                    c.save(); c.translate(3f, 4f); c.drawPath(path, Paint(fill).apply { color = Color.argb(90, 0, 0, 0) }); c.restore()
-                    c.drawPath(path, Paint(fill).apply { shader = LinearGradient(0f, y - lh + shift - 100f, 0f, y + shift, cols, null, Shader.TileMode.MIRROR) })
-                }
-                else -> {
-                    c.save(); c.translate(2f, 3f); c.drawPath(path, Paint(fill).apply { color = Color.argb(70, 0, 0, 0) }); c.restore()
-                    c.drawPath(path, Paint(fill).apply { color = spec.color })
-                }
+                val gp = android.graphics.Path(); pl.getTextPath(line, j, j + 1, cx, y, gp)
+                val save = if (alpha < 0.99f) c.saveLayerAlpha(null, (255 * alpha).toInt()) else c.save()
+                c.translate(dx, dy); c.rotate(rot, px, py); c.scale(sc, sc, px, py)
+                styled(c, spec, gp, y, lh, t)
+                c.restoreToCount(save)
             }
         }
         c.restore()
+    }
+
+    /** Desenha o contorno de texto no estilo escolhido (contorno, neon, cromado, ouro…). */
+    private fun styled(c: Canvas, spec: TextSpec, path: android.graphics.Path, y: Float, lh: Float, t: Float) {
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        when (spec.style) {
+            1 -> {
+                c.drawPath(path, Paint(fill).apply { style = Paint.Style.STROKE; strokeWidth = 10f; strokeJoin = Paint.Join.ROUND
+                    color = if (Color.luminance(spec.color) > 0.5f) Color.rgb(30, 20, 40) else Color.WHITE })
+                c.drawPath(path, Paint(fill).apply { color = spec.color })
+            }
+            2 -> {
+                val a = 0.75f + 0.25f * sin(t * 6f)
+                for ((w, al) in listOf(26f to 40, 16f to 70, 8f to 120)) c.drawPath(path, Paint(fill).apply {
+                    style = Paint.Style.STROKE; strokeWidth = w; strokeJoin = Paint.Join.ROUND; color = spec.color; alpha = (al * a).toInt() })
+                c.drawPath(path, Paint(fill).apply { color = Color.WHITE })
+            }
+            3, 4, 5, 6 -> {
+                val cols = if (spec.style == 5) intArrayOf(Color.rgb(255, 225, 220), Color.rgb(220, 150, 140), Color.rgb(255, 210, 200), Color.rgb(180, 110, 105), Color.rgb(245, 190, 180))
+                    else if (spec.style == 6) intArrayOf(Color.rgb(255, 170, 230), Color.rgb(170, 220, 255), Color.rgb(200, 255, 220), Color.rgb(255, 240, 170), Color.rgb(220, 180, 255))
+                    else if (spec.style == 3) intArrayOf(Color.WHITE, Color.rgb(170, 180, 205), Color.rgb(250, 250, 255), Color.rgb(95, 105, 135), Color.rgb(225, 230, 245))
+                    else intArrayOf(Color.rgb(255, 245, 200), Color.rgb(230, 180, 80), Color.rgb(255, 236, 160), Color.rgb(170, 120, 40), Color.rgb(250, 215, 130))
+                val shift = (t * 30f) % 200f
+                c.save(); c.translate(3f, 4f); c.drawPath(path, Paint(fill).apply { color = Color.argb(90, 0, 0, 0) }); c.restore()
+                c.drawPath(path, Paint(fill).apply { shader = LinearGradient(0f, y - lh + shift - 100f, 0f, y + shift, cols, null, Shader.TileMode.MIRROR) })
+            }
+            else -> {
+                c.save(); c.translate(2f, 3f); c.drawPath(path, Paint(fill).apply { color = Color.argb(70, 0, 0, 0) }); c.restore()
+                c.drawPath(path, Paint(fill).apply { color = spec.color })
+            }
+        }
     }
 }

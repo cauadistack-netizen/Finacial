@@ -24,6 +24,7 @@ import java.io.File
 class Y2KScreenTest {
     @Test
     fun reelsPrint() {
+        Stickers3D.init(RuntimeEnvironment.getApplication())
         val dir = File(System.getProperty("aurora.beauty") ?: "")
         assumeTrue(dir.isDirectory)
         val uris = ArrayList(listOf("13aeeaa8", "b76ced5d", "b552abcb").map { Uri.fromFile(File(dir, "$it.in.png")) })

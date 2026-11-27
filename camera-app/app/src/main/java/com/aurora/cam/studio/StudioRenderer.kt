@@ -20,6 +20,17 @@ class Placed(val sticker: Sticker, var x: Float, var y: Float, var size: Float =
     enum class Mode(val label: String) { PASS("Sai de trás"), ORBIT("Órbita"), BACK("Atrás de mim"), FRONT("Na frente"), RAIN("Chuva") }
     /** Onde foi desenhado no último quadro (para tocar e arrastar). */
     val lastRect = RectF()
+    /** Vídeo rastreado: presa ao rosto/mão ou "pegar e jogar" com a pinça. */
+    var attach = Interact.Attach.NONE
+    var relX = 0f; var relY = 0f; var relSize = 0.3f
+    /** Jogada com o dedo: voa com essa velocidade (telas/s), cai e quica. */
+    var thrown = false
+    var throwVx = 0f; var throwVy = 0f
+    /** Sendo arrastada agora (mostra onde o dedo está, sem física). */
+    @Transient var dragging = false
+    /** Aparece só entre esses tempos do post (linha do tempo), em segundos. */
+    var tIn = 0f
+    var tOut = Float.MAX_VALUE
 }
 
 class StudioRenderer {
@@ -58,6 +69,49 @@ class StudioRenderer {
     var partyPhoto = false
     private val partyActive get() = if (isVideo) partyOn else partyPhoto
 
+    // ---- partes (IA): sem filtro e "sai do quadro"
+    /** Pixels originais (sem filtro/ajuste) das partes protegidas, do tamanho da foto plana. */
+    @Volatile var protectCut: android.graphics.Bitmap? = null
+    /** Recorte das partes que saem da moldura (já com ajustes/filme). */
+    @Volatile var popCut: android.graphics.Bitmap? = null
+    /** Caixa (normalizada) do que sai da moldura; null = moldura desligada. */
+    var popBox: RectF? = null
+    /** Lado por onde sai: -1 auto, 0 cima, 1 baixo, 2 esquerda, 3 direita. */
+    var popSide = -1
+    enum class PopAnim(val label: String) { POP("Pula pra fora"), FIXO("Parado"), BALANCO("Balanço"), BATIDA("Na batida") }
+    var popAnim = PopAnim.POP
+    /** Moldura: 0 polaroid, 1 borda fina, 2 sem borda. */
+    var frameStyle = 0
+    /** Vídeo: (máscara sem filtro, máscara que sai do quadro) do quadro de origem no tempo dado. */
+    var videoMasks: ((Float) -> Pair<android.graphics.Bitmap?, android.graphics.Bitmap?>)? = null
+    val popOn get() = popBox != null && !use3D && (isVideo || popCut != null)
+    private val partsOutside get() = popOn || protectCut != null || (isVideo && videoMasks != null)
+
+    /** Rastreio de mãos/rosto do vídeo (null = não analisado). */
+    var track: Track? = null
+    private val paths = HashMap<Placed, Pair<String, Interact.Path>>()
+    val currentSrcT get() = lastSrcT
+
+    /** Desenha a figurinha no vídeo: solta, presa ao rosto/mão, pega pela pinça ou jogada. */
+    private fun videoSticker(c: Canvas, s: Placed, w: Float, h: Float, t: Float) {
+        val tr = track
+        if (tr != null && s.attach != Interact.Attach.NONE && !s.dragging) {
+            val key = "${s.attach}/${s.x}/${s.y}/${s.size}/${s.rot}/${s.relX}/${s.relY}/${s.relSize}/${tr.n}"
+            val p = paths[s]?.takeIf { it.first == key }?.second ?: Interact.path(tr, s, w / h).also { paths[s] = key to it }
+            val i = tr.index(lastSrcT)
+            val keepR = s.rot; val keepS = s.size
+            s.rot = p.rot[i]; s.size = p.size[i]
+            drawSticker(c, s, p.x[i] * w, p.y[i] * h, 1f, 1f, w, t)
+            s.rot = keepR; s.size = keepS
+            return
+        }
+        if (s.thrown && !s.dragging) {
+            val q = Throw.at(s, t, w / h); val keepR = s.rot; s.rot = q[2]
+            drawSticker(c, s, q[0] * w, q[1] * h, 1f, 1f, w, t); s.rot = keepR; return
+        }
+        drawSticker(c, s, s.x * w, s.y * h, 1f, 1f, w, t)
+    }
+
     val isVideo get() = video != null
     /** Proporção (largura/altura) do conteúdo. */
     val aspect: Float get() = video?.let { it.width.toFloat() / it.height }
@@ -68,6 +122,9 @@ class StudioRenderer {
 
     /** Duração escolhida para o post (15/30/60/90 s) ou null = automática. */
     var exportOverride: Float? = null
+
+    /** Tempo dentro do post (o laço da prévia/exportação). */
+    fun postTime(t: Float): Float { val L = exportSeconds(); return if (L > 0f) t % L else t }
 
     /** Duração sugerida do MP4 exportado. */
     fun exportSeconds(): Float = exportOverride ?: if (isVideo) {
@@ -92,7 +149,8 @@ class StudioRenderer {
                 val s = 1f + pf.punch + pf.faceZoom
                 if (s != 1f) c.scale(s, s, fcx, fcy)
             }
-            if (isVideo) drawVideo(c, w, h, t, pf)
+            if (popOn) drawPopFrame(c, w, h, t, pf)
+            else if (isVideo) drawVideo(c, w, h, t, pf)
             else if (!use3D && !partyPhoto || scene == null) drawFlat(c, w, h, t)
             else if (pf == null) drawPhoto(c, w, h, t)
             else for (l in pf.layers) {
@@ -113,6 +171,7 @@ class StudioRenderer {
             if (pf.flash > 0f) cv.drawRect(0f, 0f, w, h, Paint().apply { color = Color.argb((255 * pf.flash).toInt().coerceIn(0, 255), 255, 255, 255) })
             if (pf.dark > 0f) cv.drawRect(0f, 0f, w, h, Paint().apply { color = Color.argb((255 * pf.dark).toInt().coerceIn(0, 255), 0, 0, 0) })
         }
+        if (partsOutside && (isVideo || !use3D)) drawPartsAndStickers(cv, w, h, t)
         if (showSelection) selected?.let { s ->
             cv.drawRect(s.lastRect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE; strokeWidth = max(2f, w / 300f); color = Color.argb(220, 255, 79, 184)
@@ -136,11 +195,15 @@ class StudioRenderer {
         val person = scene?.personLayer
         for (o in objects) if (o.motion != ObjectFx.Motion.NONE) ObjectFx.drawMotion(c, o, scr(o.rect), t, w, h,
             if (o.motion == ObjectFx.Motion.RAIN_BEHIND && person != null) ({ c.drawBitmap(person, null, dst, bmpPaint) }) else null)
+        if (!partsOutside) flatStickers(c, w, h, t)
+    }
+
+    private fun flatStickers(c: Canvas, w: Float, h: Float, t: Float) {
         for (st in stickers) {
             if (st.mode == Placed.Mode.RAIN) {
                 val p = ((t / period + st.phase) % 1f)
                 drawSticker(c, st, (st.x + 0.03f * sin(t * 2f + st.phase * 6f)) * w, (-0.1f + 1.2f * p) * h, 1f, 1f, w, t)
-            } else drawSticker(c, st, st.x * w, st.y * h, 1f, 1f, w, t)
+            } else videoSticker(c, st, w, h, t)
         }
     }
 
@@ -168,6 +231,7 @@ class StudioRenderer {
         for (l in layers) {
             // trecho escolhido + velocidade (laço dentro do trecho)
             val local = ((l.src * speed) % len + len) % len
+            if (l.alpha >= 0.99f) lastSrcT = trimA + local
             val b = videoFrame(v, trimA + local)
             val p = if (l.tint != 0) Paint(bmpPaint).apply {
                 colorFilter = PorterDuffColorFilter(l.tint, PorterDuff.Mode.MULTIPLY); alpha = (255 * l.alpha).toInt().coerceIn(0, 255)
@@ -179,7 +243,104 @@ class StudioRenderer {
             c.drawBitmap(b, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), p)
         }
         bmpPaint.alpha = 255
-        for (s in stickers) drawSticker(c, s, s.x * w, s.y * h, 1f, 1f, w, t)
+        if (!partsOutside) for (s in stickers) videoSticker(c, s, w, h, t)
+    }
+
+    // ------------------------------------------------------------------ partes: sem filtro / sai do quadro
+
+    private var lastSrcT = 0f
+    private val cutCache = HashMap<String, android.graphics.Bitmap>()
+    private fun videoCut(kind: Int, mask: android.graphics.Bitmap?): android.graphics.Bitmap? {
+        val v = video ?: return null
+        mask ?: return null
+        val key = "$kind/${System.identityHashCode(mask)}"
+        cutCache[key]?.let { return it }
+        if (cutCache.size > 6) cutCache.clear()
+        // sem filtro = quadro cru; sai do quadro = quadro com ajustes/filme (igual ao de dentro da moldura)
+        val src = if (kind == 0) v.frameAt(lastSrcT) else videoFrame(v, lastSrcT)
+        return Parts.cutout(src, mask).also { cutCache[key] = it }
+    }
+
+    /** Moldura (normalizada) que corta a parte escolhida: ela fica metade dentro, metade fora. */
+    fun cardRect(w: Float, h: Float): RectF {
+        var l = 0.08f; var tp = 0.1f; var r = 0.92f; var b = 0.9f
+        popBox?.let { pb ->
+            val side = if (popSide >= 0) popSide else listOf(pb.top - 0.06f, 1f - pb.bottom, pb.left, 1f - pb.right).withIndex().minBy { it.value }.index
+            when (side) {
+                0 -> tp = (pb.top + pb.height() * 0.5f).coerceIn(0.1f, 0.5f)
+                1 -> b = (pb.bottom - pb.height() * 0.5f).coerceIn(0.5f, 0.9f)
+                2 -> l = (pb.left + pb.width() * 0.5f).coerceIn(0.08f, 0.5f)
+                else -> r = (pb.right - pb.width() * 0.5f).coerceIn(0.5f, 0.92f)
+            }
+        }
+        return RectF(l * w, tp * h, r * w, b * h)
+    }
+
+    private fun popPulse(t: Float): Float = when (popAnim) {
+        PopAnim.FIXO -> 0f
+        PopAnim.BALANCO -> 0.35f
+        PopAnim.BATIDA -> { val bpm = music?.bpm ?: bpm; val ph = (t * bpm / 60f) % 1f; kotlin.math.exp(-ph * 5f) }
+        PopAnim.POP -> { val u = (t / period) % 1f; val e = if (u < 0.3f) u / 0.3f else if (u < 0.75f) 1f else 1f - (u - 0.75f) / 0.25f; e * e * (3 - 2 * e) }
+    }
+    private fun cardTilt(t: Float) = when (popAnim) { PopAnim.BALANCO -> 3f * sin(t * 2f * PI.toFloat() / period); PopAnim.FIXO -> -2f; else -> -2f + 1.2f * sin(t * 1.3f) }
+
+    private var backdrop: android.graphics.Bitmap? = null
+    private var backdropOf: Any? = null
+
+    /** A foto/vídeo dentro de uma moldura que balança, e a parte escolhida saindo dela (de verdade, com recorte). */
+    private fun drawPopFrame(c: Canvas, w: Float, h: Float, t: Float, pf: PartyFx.Frame?) {
+        val base = flat ?: video?.frameAt(lastSrcT)
+        // fundo: a própria foto bem desfocada e escura
+        if (base != null && backdropOf !== (flat ?: video)) {
+            val sm = android.graphics.Bitmap.createScaledBitmap(base, max(2, base.width / 28), max(2, base.height / 28), true)
+            backdrop = sm; backdropOf = flat ?: video
+        }
+        backdrop?.let { c.drawBitmap(it, null, RectF(0f, 0f, w, h), bmpPaint) }
+        c.drawRect(0f, 0f, w, h, Paint().apply { color = Color.argb(110, 18, 7, 31) })
+        val card = cardRect(w, h)
+        val pulse = popPulse(t)
+        c.save(); c.rotate(cardTilt(t), card.centerX(), card.centerY())
+        // moldura (polaroid / borda fina) com sombra
+        val bw = when (frameStyle) { 0 -> w * 0.035f; 1 -> w * 0.012f; else -> 0f }
+        val outer = RectF(card.left - bw, card.top - bw, card.right + bw, card.bottom + bw * (if (frameStyle == 0) 3.2f else 1f))
+        c.drawRoundRect(RectF(outer).apply { offset(w * 0.01f, w * 0.018f) }, w * 0.012f, w * 0.012f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(90, 0, 0, 0) })
+        if (bw > 0f) c.drawRoundRect(outer, w * 0.012f, w * 0.012f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(250, 248, 244) })
+        c.save(); c.clipRect(card)
+        if (isVideo) drawVideo(c, w, h, t, pf) else drawFlat(c, w, h, t)
+        c.restore()
+        // a parte saindo: mesma posição da foto (encaixa perfeito) e pulando um pouco para fora
+        val cut = if (isVideo) videoCut(1, videoMasks?.invoke(lastSrcT)?.second) else popCut
+        val pb = popBox
+        if (cut != null && pb != null) {
+            val s = 1f + 0.07f * pulse
+            val px = pb.centerX() * w; val py = pb.centerY() * h
+            val dst = coverRect(cut, w, h)
+            c.save(); c.scale(s, s, px, py)
+            // sombra do recorte (dá a sensação de estar na frente da moldura)
+            c.save(); c.translate(w * 0.008f * (1 + 2 * pulse), w * 0.014f * (1 + 2 * pulse))
+            c.drawBitmap(cut, null, dst, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = PorterDuffColorFilter(Color.argb(110, 0, 0, 0), PorterDuff.Mode.SRC_IN) })
+            c.restore()
+            c.drawBitmap(cut, null, dst, bmpPaint)
+            c.restore()
+        }
+        c.restore()
+    }
+
+    private fun coverRect(b: android.graphics.Bitmap, w: Float, h: Float): RectF {
+        val s = max(w / b.width, h / b.height); val dw = b.width * s; val dh = b.height * s
+        return RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2)
+    }
+
+    /** Depois do filtro: partes sem filtro por cima (no mesmo lugar) e as figurinhas. */
+    private fun drawPartsAndStickers(c: Canvas, w: Float, h: Float, t: Float) {
+        val prot = if (isVideo) videoCut(0, videoMasks?.invoke(lastSrcT)?.first) else protectCut
+        if (prot != null) {
+            c.save()
+            if (popOn) { val card = cardRect(w, h); c.rotate(cardTilt(t), card.centerX(), card.centerY()); c.clipRect(card) }
+            c.drawBitmap(prot, null, coverRect(prot, w, h), bmpPaint)
+            c.restore()
+        }
+        if (isVideo) for (s in stickers) videoSticker(c, s, w, h, t) else flatStickers(c, w, h, t)
     }
 
     /** Aura da pose (0..1), definida a cada quadro da festa. */
@@ -261,10 +422,14 @@ class StudioRenderer {
         val size = s.size * w * scale
         s.lastRect.set(px - size / 2, py - size / 2, px + size / 2, py + size / 2)
         if (alpha <= 0.01f) return
+        // linha do tempo: só aparece no trecho escolhido (o tempo do post)
+        if (s.tIn > 0f || s.tOut < Float.MAX_VALUE) { val pt = postTime(t); if (pt < s.tIn || pt > s.tOut) return }
         val save = if (alpha < 0.99f) c.saveLayerAlpha(s.lastRect.left - size, s.lastRect.top - size, s.lastRect.right + size, s.lastRect.bottom + size, (255 * alpha).toInt())
         else c.save()
         c.translate(px, py); c.rotate(s.rot); c.scale(size, size)
-        try { s.sticker.draw(c, t + s.phase * 3f) } catch (_: Exception) {}
+        // textos animados começam junto com o post (letras caindo etc.)
+        val st = if (s.sticker.id.startsWith("txt:")) postTime(t) - s.tIn.coerceAtMost(postTime(t)) else t + s.phase * 3f
+        try { s.sticker.draw(c, st) } catch (_: Exception) {}
         c.restoreToCount(save)
     }
 

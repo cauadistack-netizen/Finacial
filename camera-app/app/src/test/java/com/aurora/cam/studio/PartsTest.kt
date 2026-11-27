@@ -1,0 +1,79 @@
+package com.aurora.cam.studio
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/** Partes do corpo com a IA rodada fora (Python, mesmos modelos) e a lógica do app aqui. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34])
+class PartsTest {
+    companion object {
+        /** Lê a categoria/pose/mãos salvas e monta a análise no tamanho do app (lado maior 768). */
+        fun analysis(dir: File, id: String, photo: Bitmap): Parts.Analysis? {
+            val pd = File(dir, "../../parts"); val cf = File(pd, "$id.cat.png")
+            if (!cf.exists()) return null
+            val full = BitmapFactory.decodeFile(cf.absolutePath)
+            val w = 576; val h = 768
+            val catB = Bitmap.createScaledBitmap(full, w, h, false)
+            val px = IntArray(w * h); catB.getPixels(px, 0, w, 0, 0, w, h)
+            val cat = ByteArray(w * h) { (px[it] and 255).toByte() }
+            val pose = File(pd, "$id.pose.txt").readLines().filter { it.isNotBlank() }.flatMap { it.trim().split(" ").map(String::toFloat) }.toFloatArray().takeIf { it.isNotEmpty() }
+            val hands = File(pd, "$id.hands.txt").readLines().filter { it.isNotBlank() }.map { l -> l.trim().split(" ").map(String::toFloat).toFloatArray() }
+            return Parts.Analysis(w, h, cat, pose, hands, Parts.lumaOf(Bitmap.createScaledBitmap(photo, w, h, true)))
+        }
+    }
+
+    private val COLORS = mapOf(Parts.Kind.HANDS to Color.rgb(255, 60, 160), Parts.Kind.ARMS to Color.rgb(255, 170, 0), Parts.Kind.NECK to Color.rgb(0, 200, 255),
+        Parts.Kind.FACE to Color.rgb(120, 255, 120), Parts.Kind.HAIR to Color.rgb(160, 90, 255), Parts.Kind.CLOTHES to Color.rgb(255, 255, 80), Parts.Kind.ACCESSORIES to Color.rgb(255, 90, 60))
+
+    @Test
+    fun partesEMolduras() {
+        val dir = File(System.getProperty("aurora.beauty") ?: "")
+        assumeTrue(dir.isDirectory && File(dir, "../../parts").isDirectory)
+        Stickers3D.init(RuntimeEnvironment.getApplication())
+        val sheet = ArrayList<Bitmap>()
+        for (id in listOf("b552abcb", "13aeeaa8", "f0f65866")) {
+            val photo = Bitmap.createScaledBitmap(BitmapFactory.decodeFile(File(dir, "$id.in.png").absolutePath), 810, 1080, true)
+            val a = analysis(dir, id, photo) ?: continue
+            val t0 = System.currentTimeMillis()
+            val parts = Parts.split(a)
+            println("$id: partes ${parts.keys.map { it.name }} em ${System.currentTimeMillis() - t0} ms; mãos IA=${a.hands.size}")
+            assertTrue("$id achou as mãos", Parts.Kind.HANDS in parts)
+            // 1) mapa de partes colorido por cima da foto
+            val vis = photo.copy(Bitmap.Config.ARGB_8888, true); val c = Canvas(vis)
+            for ((k, m) in parts) { val col = COLORS[k] ?: continue
+                val mb = Parts.maskBitmap(m, a.w, a.h)
+                c.drawBitmap(Parts.cutout(Bitmap.createBitmap(a.w, a.h, Bitmap.Config.ARGB_8888).apply { eraseColor(col) }, mb), null, android.graphics.Rect(0, 0, 810, 1080), android.graphics.Paint().apply { alpha = 150; isFilterBitmap = true })
+            }
+            sheet += vis
+            // 2) a mão saindo da moldura + filme no resto (mas o rosto sem filtro nenhum)
+            val film = Adjust(contrast = 15, warmth = -25, saturation = -40, fade = 25).apply(photo)
+            val hm = Parts.maskBitmap(parts[Parts.Kind.HANDS]!!, a.w, a.h)
+            val r = StudioRenderer().apply {
+                flat = film; look = Looks.ALL.first { it.name.contains("VHS") }; lookStrength = 0.6f
+                popCut = Parts.cutout(film, hm); popBox = Parts.bounds(parts[Parts.Kind.HANDS]!!, a.w, a.h)
+                stickers += Placed(Stickers3D.text(Stickers3D.TextSpec("out of frame", 2, 2, Color.rgb(255, 79, 184))), 0.4f, 0.93f, size = 0.6f, mode = Placed.Mode.FRONT)
+            }
+            for (t in listOf(0.2f, 1.4f)) {
+                val b = Bitmap.createBitmap(810, 1080, Bitmap.Config.ARGB_8888)
+                r.draw(Canvas(b), 810f, 1080f, t); sheet += b
+            }
+        }
+        val out = Bitmap.createBitmap(810 * 3, 1080 * 3, Bitmap.Config.ARGB_8888)
+        val oc = Canvas(out)
+        sheet.forEachIndexed { i, b -> oc.drawBitmap(b, (i % 3) * 810f, (i / 3) * 1080f, null) }
+        File(dir, "parts_sheet.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}

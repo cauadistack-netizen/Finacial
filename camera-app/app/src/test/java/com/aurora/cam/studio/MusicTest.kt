@@ -38,3 +38,27 @@ class MusicTest {
         assertTrue(abs(r!! - 128f) < 2f)
     }
 }
+
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [34])
+class LiveBeatTest {
+    /** Graves de uma música a 124 BPM lidos 20x/s (como o Visualizer), com ruído: acha o BPM e a fase. */
+    @org.junit.Test
+    fun batidaAoVivo() {
+        val tr = com.aurora.cam.music.BeatTracker(20f)
+        val rnd = java.util.Random(3)
+        val per = 60.0 / 124.0
+        var t = 0.0
+        while (t < 12.0) {
+            val f = (t / per) - Math.floor(t / per)
+            val kick = Math.exp(-f * 9.0)
+            tr.push((0.05 + kick + 0.15 * rnd.nextDouble()).toFloat(), t)
+            t += 0.05 + rnd.nextGaussian() * 0.004
+        }
+        val bt = tr.beatTime()!!
+        val phaseErr = ((bt / per) - Math.round(bt / per)) * per
+        println("ao vivo: ${"%.1f".format(tr.bpm)} BPM (real 124), fase ${"%.0f".format(phaseErr * 1000)} ms, pulso na batida ${"%.2f".format(tr.pulse(Math.round(t / per) * per))} / no meio ${"%.2f".format(tr.pulse((Math.round(t / per) + 0.5) * per))}")
+        org.junit.Assert.assertTrue(kotlin.math.abs(tr.bpm - 124f) < 3f)
+        org.junit.Assert.assertTrue(kotlin.math.abs(phaseErr) < 0.06)
+    }
+}

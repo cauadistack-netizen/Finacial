@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- batida da música tocando (Visualizer) e busca/baixar GIFs -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:allowBackup="false"
@@ -63,5 +66,10 @@
             android:theme="@android:style/Theme.Material.NoActionBar" android:label="Reels" />
         <activity android:name=".studio.FeedActivity" android:exported="false" android:screenOrientation="portrait"
             android:theme="@android:style/Theme.Material.NoActionBar" android:label="Meu feed" />
+        <!-- só para ver "o que está tocando" (capa, nome e controles), como relógios fazem -->
+        <service android:name=".music.MediaListener" android:exported="true" android:label="Aurora Cam — música tocando"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
+        </service>
     </application>
 </manifest>

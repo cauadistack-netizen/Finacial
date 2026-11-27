@@ -34,6 +34,22 @@ class VideoSource private constructor(val frames: List<ByteArray>, val fps: Floa
     }
 
     companion object {
+        /** GIF como vídeo editável (25 qps, respeitando o tempo de cada quadro; transparência vira branco). */
+        fun fromGif(g: Gif, maxSec: Float = 20f): VideoSource {
+            val fps = 25f
+            val n = max(1, min((g.totalMs / 1000f * fps).roundToInt(), (maxSec * fps).toInt()))
+            val out = ArrayList<ByteArray>()
+            var last: Bitmap? = null; var lastBytes: ByteArray? = null
+            for (k in 0 until n) {
+                val f = g.frameAt(k / fps)
+                if (f === last && lastBytes != null) { out += lastBytes; continue }
+                val flat = Bitmap.createBitmap(f.width, f.height, Bitmap.Config.ARGB_8888).also { b -> android.graphics.Canvas(b).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(f, 0f, 0f, null) } }
+                val bo = ByteArrayOutputStream(); flat.compress(Bitmap.CompressFormat.JPEG, 92, bo); flat.recycle()
+                lastBytes = bo.toByteArray(); last = f; out += lastBytes
+            }
+            return VideoSource(out, fps, g.width, g.height)
+        }
+
         /** Lê até [maxSec] segundos, a no máx. 30 qps, com o lado maior em [maxSide] px. */
         fun load(ctx: Context, uri: Uri, maxSec: Float = 12f, maxSide: Int = 1280, progress: (Float) -> Unit): VideoSource? {
             val mr = MediaMetadataRetriever()

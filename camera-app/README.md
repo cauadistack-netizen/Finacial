@@ -200,3 +200,15 @@ O GitHub Actions (`.github/workflows/camera-apk.yml`) também gera o APK a cada 
   - *RawTherapee Film Simulation Collection* (Pat David e colaboradores) e *PictureFX* (Marc Roovers) — licença **CC BY-SA 4.0**; textos das licenças em `assets/luts/`.
 - **~60 cenas do modo Pro** (dia ensolarado, pôr do sol, lua, noite urbana, interiores, movimento, longa exposição, retrato…) calculadas a partir da tabela de valores de exposição (EV100) da fotometria: ISO e obturador vêm de `t = N²/2^EV · 100/ISO` para a abertura e o ISO máximo do celular.
 - **Receitas (Snapseed/Lightroom)**: cole o texto de uma receita ("Brilho +15, Ambiente +30, Contraste −10, Calor +8…") em Ajustes → Colar receita, e salve as suas. Os looks do próprio Snapseed são compartilhados como QR code em formato fechado, então o app lê as receitas em texto que as pessoas publicam.
+
+## IA de partes, mão no vídeo, linha do tempo, música tocando e GIFs
+
+- **✂ Partes (IA)**: mãos, braços, pernas, pescoço, rosto, cabelo, roupa, acessórios, pessoa, fundo — e os objetos marcados. Escolha o que fica **sem filtro** (cor original) e o que **sai do quadro** (a foto vira uma polaroid/moldura e a parte escapa dela, pulando, balançando ou na batida). Funciona em foto e em vídeo (quadro a quadro). MediaPipe Selfie Multiclass + Hand Landmarker (21 pontos) + Pose Landmarker; bordas refinadas por filtro guiado.
+- **Mão e rosto no vídeo**: figurinha/texto **preso ao rosto** ou **à mão**, ou **🤏 pegar e jogar** — junte polegar e indicador perto do texto para pegar, arraste, abra a mão para jogar (voa, cai, gira e quica); com as duas mãos em pinça, afastar aumenta.
+- **🫳 Jogar com o dedo** (foto e vídeo): solte a figurinha com força e ela é arremessada com física.
+- **Letras animadas**: caindo uma a uma, onda, digitando, pulando, balançando, explodindo.
+- **⏱ Linha do tempo**: tira do vídeo com corte, régua com agulha (pausa no ponto), faixas de cada figurinha/texto (entra/sai/move/dividir) e a música.
+- **Música tocando agora**: com a permissão de "acesso a notificações", a barra mostra capa, nome, artista e controles do Spotify/YouTube Music/etc. A batida ao vivo (som do celular pelo Visualizer, ou microfone) faz os botões e o feed dançarem e sincroniza a prévia do editor e do Reels. O áudio de apps de streaming não é gravado no vídeo exportado (adicione a mesma música no Instagram).
+- **GIFs**: leitor de GIF próprio; figurinhas GIF por arquivo, link (GIPHY, Tenor, páginas com GIF) ou busca no GIPHY/Tenor com a sua chave grátis de desenvolvedor; um GIF aberto no editor vira vídeo editável. GIFs e Live Photos animam no "Meu feed".
+- **Ícones pixelados** estilo desktop anos 2000 (desenhados no app) nas abas e botões.
+- **Dump com variação**: filme base do feed + "🎲 Variar no mesmo estilo" (cada foto com um filme da mesma família) ou filme só numa foto.

@@ -37,7 +37,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** Um trecho do Reels: foto (com movimento de câmera) ou vídeo. */
-class ReelClip(val uri: Uri, val photo: Bitmap?, val video: VideoSource?, val kb: Int)
+class ReelClip(val uri: Uri, val photo: Bitmap?, val video: VideoSource?, val kb: Int) {
+    /** Filme só desta foto (null = o do dump). Diferencia as fotos sem perder a unidade do feed. */
+    var film: Int? = null
+}
 
 /**
  * Reels / photo dump: vários posts em sequência, mesmo filtro, transições e música no ritmo.
@@ -62,11 +65,28 @@ class ReelRenderer {
     var filmStrength = 0.85f
     private val filmed = HashMap<Int, Pair<String, Bitmap>>()
     private fun withFilm(k: ReelClip, b: Bitmap, frameKey: String): Bitmap {
-        if (film < 0) return b
-        val key = "$film/$filmStrength/$frameKey"
+        val fm = k.film ?: film
+        if (fm < 0) return b
+        val key = "$fm/$filmStrength/$frameKey"
         val id = System.identityHashCode(k)
         filmed[id]?.let { if (it.first == key) return it.second }
-        val f = FilmLuts.apply(b, film, filmStrength); filmed[id] = key to f; return f
+        val f = FilmLuts.apply(b, fm, filmStrength); filmed[id] = key to f; return f
+    }
+
+    /** Qual post aparece no tempo t. */
+    fun clipAt(t: Float): Int { val L = effectiveClipLen; val n = clips.size.coerceAtLeast(1); return floor((((t % (n * L)) + n * L) % (n * L)) / L).toInt().coerceIn(0, n - 1) }
+
+    /**
+     * Variar no mesmo estilo: cada foto ganha um filme diferente da MESMA família (ex.: Kodak cor),
+     * então o feed continua unificado, mas as fotos não ficam iguais.
+     */
+    fun vary(seed: Int) {
+        val base = FilmLuts.ALL.getOrNull(film) ?: FilmLuts.ALL.filter { FilmLuts.group(it).startsWith("Cor") }.let { it[(seed and 0x7fffffff) % it.size] }
+        val fam = FilmLuts.ALL.filter { FilmLuts.group(it) == FilmLuts.group(base) }
+        val rnd = java.util.Random(seed.toLong())
+        val order = fam.shuffled(rnd)
+        if (film < 0) film = base.i
+        clips.forEachIndexed { i, c -> c.film = if (i == 0) null else order[i % order.size].i }
     }
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
@@ -158,6 +178,7 @@ class ReelView(ctx: Context, val r: ReelRenderer) : View(ctx) {
     var playing = true
     var onLoop: (() -> Unit)? = null
     fun restart() { t0 = SystemClock.uptimeMillis() }
+    fun time() = (SystemClock.uptimeMillis() - t0) / 1000f
     init { setBackgroundColor(Color.TRANSPARENT) }
     override fun onDraw(canvas: Canvas) {
         val a = 9f / 16f
@@ -217,10 +238,12 @@ class ReelActivity : Activity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6)) }
-        top.addView(chip("←", false) { finish() })
+        top.addView(chip("←", false) { finish() }.also { com.aurora.cam.ui.PixelIcons.iconOnly(it, com.aurora.cam.ui.PixelIcons.Kind.BACK) })
         top.addView(TextView(this).apply { text = "Reels ✦ dump"; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 20f; typeface = com.aurora.cam.ui.Y2K.titleFont(context); setPadding(dp(10), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(chip("⬆ Exportar", true) { export() })
+        top.addView(chip("⬆ Exportar", true) { export() }.also { com.aurora.cam.ui.PixelIcons.decorate(it) })
         col.addView(top)
+        npBar = com.aurora.cam.music.NowPlayingBar(this).apply { onBeat = { bpm, _ -> liveBpm(bpm) } }
+        col.addView(npBar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), dp(4)) })
         view = ReelView(this, r)
         col.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(4), dp(10), dp(10)) }
@@ -234,8 +257,11 @@ class ReelActivity : Activity() {
         load(uris)
     }
 
-    override fun onPause() { view.playing = false; stopMusic(); super.onPause() }
-    override fun onResume() { super.onResume(); view.playing = true; view.invalidate() }
+    override fun onPause() { view.playing = false; stopMusic(); npBar.stop(); super.onPause() }
+    override fun onResume() { super.onResume(); view.playing = true; view.invalidate(); npBar.start() }
+    private lateinit var npBar: com.aurora.cam.music.NowPlayingBar
+    /** Música tocando no celular: as trocas caem na batida dela (se você não escolheu um arquivo). */
+    private fun liveBpm(bpm: Float) { if (musicUri == null) { r.music = MusicSync(bpm); } }
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
 
     private fun setBusy(s: String?) { busy.text = s ?: ""; busy.visibility = if (s == null) View.GONE else View.VISIBLE }
@@ -274,7 +300,7 @@ class ReelActivity : Activity() {
         val ts = ReelRenderer.Trans.entries
         row(ts.map { it.label }, ts.indexOf(r.trans)) { r.trans = ts[it]; build() }
         slider({ "Transição %.2fs".format(0.1f + it / 100f) }, 80, ((r.transDur - 0.1f) * 100).roundToInt()) { r.transDur = 0.1f + it / 100f }
-        label("FILTRO (O MESMO EM TODOS — FEED UNIFICADO)")
+        label("FILTRO DO DUMP (BASE DO FEED)")
         row(Looks.CATEGORIES, Looks.CATEGORIES.indexOf(lookCat)) { lookCat = Looks.CATEGORIES[it]; build() }
         val ls = listOf(Looks.ALL[0]) + Looks.ALL.filter { it.category == lookCat && it.name != "Original" }
         row(ls.map { it.name }, ls.indexOf(r.look)) { r.look = ls[it]; build() }
@@ -287,6 +313,23 @@ class ReelActivity : Activity() {
                 val list = FilmLuts.ALL.filter { FilmLuts.group(it) == groups[g - 1] }
                 android.app.AlertDialog.Builder(this).setTitle(groups[g - 1]).setItems(list.map { it.name }.toTypedArray()) { _, i -> r.film = list[i].i; build() }.show()
             }.show()
+        }
+        // diferenciação entre as fotos sem perder o estilo do feed
+        val k = r.clipAt(view.time())
+        val varied = r.clips.count { it.film != null }
+        row(listOf("🎲 Variar no mesmo estilo", "↺ Igual em todas", "🎞 Só na foto ${k + 1}: " + (r.clips.getOrNull(k)?.film?.let { FilmLuts.ALL[it].name } ?: "a do dump")), if (varied > 0) 0 else 1) { w ->
+            when (w) {
+                0 -> { r.vary((System.nanoTime() % 100000).toInt()); build() }
+                1 -> { r.clips.forEach { it.film = null }; build() }
+                else -> {
+                    val groups = FilmLuts.groups
+                    android.app.AlertDialog.Builder(this).setTitle("Filme da foto ${k + 1}").setItems((listOf("O mesmo do dump") + groups).toTypedArray()) { _, g ->
+                        if (g == 0) { r.clips.getOrNull(k)?.film = null; build(); return@setItems }
+                        val list = FilmLuts.ALL.filter { FilmLuts.group(it) == groups[g - 1] }
+                        android.app.AlertDialog.Builder(this).setTitle(groups[g - 1]).setItems(list.map { it.name }.toTypedArray()) { _, i -> r.clips.getOrNull(k)?.film = list[i].i; build() }.show()
+                    }.show()
+                }
+            }
         }
         label("RITMO")
         if (r.music == null) slider({ "Cada post %.1fs".format(1f + it / 10f) }, 50, ((r.clipLen - 1f) * 10).roundToInt()) { r.clipLen = 1f + it / 10f }

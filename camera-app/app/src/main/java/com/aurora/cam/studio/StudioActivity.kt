@@ -112,14 +112,26 @@ class StudioActivity : Activity() {
 
         // barra de cima
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6)) }
-        top.addView(btn("←") { finish() })
+        top.addView(btn("←") { finish() }.also { com.aurora.cam.ui.PixelIcons.iconOnly(it, com.aurora.cam.ui.PixelIcons.Kind.BACK) })
         top.addView(TextView(this).apply { text = "Editor"; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 20f; typeface = com.aurora.cam.ui.Y2K.titleFont(context); setPadding(dp(8), 0, 0, 0) })
         working = TextView(this).apply { text = "✨ aplicando…"; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 12f; setPadding(dp(8), 0, 0, 0); visibility = View.INVISIBLE }
         top.addView(working, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(btn("⚡ Auto") { autoAll() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
-        top.addView(btn("📂") { pick() })
-        top.addView(btn("⬆ Exportar", primary = true) { export() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
+        top.addView(btn("⚡ Auto") { autoAll() }.also { com.aurora.cam.ui.PixelIcons.decorate(it) }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+        top.addView(btn("📂") { pick() }.also { com.aurora.cam.ui.PixelIcons.iconOnly(it, com.aurora.cam.ui.PixelIcons.Kind.FOLDER) })
+        top.addView(btn("⬆ Exportar", primary = true) { export() }.also { com.aurora.cam.ui.PixelIcons.decorate(it) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
         col.addView(top)
+        // música tocando no celular: capa, controles e a batida ao vivo (o editor e a tela dançam)
+        npBar = com.aurora.cam.music.NowPlayingBar(this).apply {
+            onBeat = { bpm, beatTime ->
+                if (musicUri == null) {
+                    // alinha as batidas da prévia com a música que está tocando
+                    val per = 60f / bpm
+                    val previewAtBeat = view.currentTime() - (com.aurora.cam.music.LiveBeat.now() - beatTime).toFloat()
+                    r.music = MusicSync(bpm, ((previewAtBeat % per) + per) % per); r.bpm = bpm
+                }
+            }
+        }
+        col.addView(npBar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), dp(4)) })
 
         view = StudioView(this, r)
         col.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -142,6 +154,7 @@ class StudioActivity : Activity() {
         }
 
         view.onSelect = { showStickerBar(it) }
+        view.onMoved = { s -> track?.let { tr -> if (s.attach == Interact.Attach.FACE || s.attach == Interact.Attach.HAND) Interact.bind(tr, s, r.currentSrcT, r.aspect) } }
         val uri = intent?.data ?: if (intent?.action == Intent.ACTION_SEND) {
             @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
         } else null
@@ -150,8 +163,9 @@ class StudioActivity : Activity() {
     }
 
     override fun onDestroy() { scope.cancel(); try { faceMesh.close() } catch (_: Exception) {}; ObjectFx.close(); super.onDestroy() }
-    override fun onPause() { view.playing = false; stopMusic(); super.onPause() }
-    override fun onResume() { super.onResume(); view.playing = true; view.invalidate() }
+    override fun onPause() { view.playing = false; stopMusic(); npBar.stop(); super.onPause() }
+    override fun onResume() { super.onResume(); view.playing = true; view.invalidate(); npBar.start() }
+    private lateinit var npBar: com.aurora.cam.music.NowPlayingBar
 
     // ------------------------------------------------------------------ UI helpers
 
@@ -198,8 +212,8 @@ class StudioActivity : Activity() {
 
     // ------------------------------------------------------------------ abas
 
-    private fun tabNames() = if (r.isVideo) listOf("☀ Ajustes", "🎞 Filtros", "✦ Figurinhas", "Aa Texto", "✂ Trecho", "🎧 Festa")
-        else listOf("✨ Beleza", "☀ Ajustes", "🎞 Filtros", "✦ Figurinhas", "🪄 Objetos", "Aa Texto", "▢ Corte", "🌀 3D", "🎧 Festa")
+    private fun tabNames() = if (r.isVideo) listOf("☀ Ajustes", "🎞 Filtros", "✦ Figurinhas", "Aa Texto", "⏱ Tempo", "✂ Partes", "✂ Trecho", "🎧 Festa")
+        else listOf("✨ Beleza", "☀ Ajustes", "🎞 Filtros", "✦ Figurinhas", "🪄 Objetos", "✂ Partes", "Aa Texto", "⏱ Tempo", "▢ Corte", "🌀 3D", "🎧 Festa")
 
     private var builtTab = -1
     private var liveAsked = false
@@ -229,7 +243,7 @@ class StudioActivity : Activity() {
         tabs.removeAllViews()
         val names = tabNames()
         if (tab >= names.size) tab = 0
-        names.forEachIndexed { i, s -> tabs.addView(chip(s, i == tab) { tab = i; buildTabs() }, LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(6) }) }
+        names.forEachIndexed { i, s -> tabs.addView(chip(s, i == tab) { tab = i; buildTabs() }.also { com.aurora.cam.ui.PixelIcons.decorate(it) }, LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(6) }) }
         panel.removeAllViews()
         when (names[tab]) {
             "✨ Beleza" -> beautyPanel()
@@ -241,6 +255,8 @@ class StudioActivity : Activity() {
             "🪄 Objetos" -> objectsPanel()
             "✂ Trecho" -> trimPanel()
             "🌀 3D" -> parallaxPanel()
+            "✂ Partes" -> partsPanel()
+            "⏱ Tempo" -> timelinePanel()
             else -> partyPanel()
         }
     }
@@ -261,6 +277,7 @@ class StudioActivity : Activity() {
             if (bmp != null) {
                 r.flat = bmp
                 if (r.use3D || r.partyPhoto) rebuild3D(bmp)
+                if (protectSel.isNotEmpty() || popSel.isNotEmpty()) ensureParts { applyParts() }
             }
             working.visibility = View.INVISIBLE
             view.invalidate()
@@ -464,6 +481,7 @@ class StudioActivity : Activity() {
         panel.addView(et)
         chipRow(panel, Stickers3D.FONTS.map { it.first }, txt.font) { txt.font = it; buildTabs() }
         chipRow(panel, Stickers3D.STYLES, txt.style) { txt.style = it; buildTabs() }
+        chipRow(panel, Stickers3D.ANIMS, txt.anim) { txt.anim = it; buildTabs() }
         val cr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (c in Stickers3D.COLORS) cr.addView(View(this).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dp(if (c == txt.color) 3 else 1), if (c == txt.color) com.aurora.cam.ui.Y2K.PINK else Color.GRAY) }
@@ -472,11 +490,11 @@ class StudioActivity : Activity() {
         panel.addView(cr)
         panel.addView(chip("＋ Adicionar texto", true) {
             if (txt.text.isBlank()) return@chip
-            val st = Stickers3D.text(Stickers3D.TextSpec(txt.text, txt.font, txt.style, txt.color))
+            val st = Stickers3D.text(Stickers3D.TextSpec(txt.text, txt.font, txt.style, txt.color, txt.anim))
             val p = Placed(st, 0.5f, 0.2f + 0.1f * (r.stickers.size % 5), size = 0.6f, mode = Placed.Mode.FRONT)
             r.stickers += p; r.selected = p; showStickerBar(p)
         }, LinearLayout.LayoutParams(-2, dp(36)).apply { topMargin = dp(8) })
-        hint(panel, "Fontes: Great Vibes, Pacifico, Playfair, Cinzel, Dancing Script e Monoton (Google Fonts, licença livre). Arraste e pince o texto na foto.")
+        hint(panel, "Fontes: Great Vibes, Pacifico, Playfair, Cinzel, Dancing Script e Monoton (Google Fonts, licença livre). Arraste e pince o texto na foto. Animação das letras começa junto com o post; no vídeo, use \"🤏 Pegar e jogar\" para pegar o texto com a mão.")
     }
 
     // ------------------------------------------------------------------ ▢ corte (foto)
@@ -526,7 +544,8 @@ class StudioActivity : Activity() {
     }
 
     private fun stickerPanel() {
-        val packs = Stickers3D.PACKS + Stickers.PACKS.map { "✦ $it" }
+        val packs = listOf("GIF") + Stickers3D.PACKS + Stickers.PACKS.map { "✦ $it" }
+        if (pack == "GIF") { gifPanel(packs); return }
         chipRow(panel, packs, packs.indexOf(pack).coerceAtLeast(0)) { pack = packs[it]; buildTabs() }
         val list = if (pack.startsWith("✦ ")) Stickers.ALL.filter { it.pack == pack.removePrefix("✦ ") } else Stickers3D.ALL.filter { it.pack == pack }
         val grid = android.widget.GridLayout(this).apply { rowCount = 2; orientation = android.widget.GridLayout.VERTICAL }
@@ -568,6 +587,23 @@ class StudioActivity : Activity() {
         stickerBar.visibility = View.VISIBLE
         val modes = if (r.isVideo || !r.use3D) listOf(Placed.Mode.FRONT, Placed.Mode.RAIN) else Placed.Mode.entries
         for (m in modes) stickerBar.addView(chip(m.label, p.mode == m) { p.mode = m; showStickerBar(p) }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
+        // física: jogar com o dedo (solte com velocidade) — e no vídeo, presa ao rosto/mão ou pegar com a pinça
+        stickerBar.addView(chip("🫳 Jogar com o dedo", p.thrown) {
+            p.thrown = !p.thrown; if (p.thrown) { p.attach = Interact.Attach.NONE; Toast.makeText(this, "Arraste e solte com força: ela voa, cai e quica", Toast.LENGTH_SHORT).show() }
+            showStickerBar(p)
+        }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
+        if (r.isVideo) for (a in Interact.Attach.entries.drop(1)) stickerBar.addView(chip(a.label, p.attach == a) {
+            val go = {
+                val tr = track
+                if (tr != null) {
+                    p.attach = if (p.attach == a) Interact.Attach.NONE else a; p.thrown = false
+                    Interact.bind(tr, p, r.currentSrcT, r.aspect)
+                    if (p.attach == Interact.Attach.GRAB) Toast.makeText(this, "Junte polegar e indicador perto do texto para pegar; abra para jogar. Duas mãos em pinça: aumentar.", Toast.LENGTH_LONG).show()
+                    showStickerBar(p)
+                }
+            }
+            if (track == null) ensureTrack { go() } else go()
+        }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
         stickerBar.addView(chip("⧉ Duplicar", false) {
             val q = Placed(p.sticker, (p.x + 0.08f).coerceAtMost(1f), (p.y + 0.06f).coerceAtMost(1f), p.size, p.rot, p.mode)
             r.stickers += q; r.selected = q; showStickerBar(q)
@@ -738,6 +774,15 @@ class StudioActivity : Activity() {
             musicName = try { contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } } catch (_: Exception) { null } ?: "música"
             analyzeMusic(); return
         }
+        if (requestCode == PICK_GIF && resultCode == RESULT_OK) data?.data?.let { u ->
+            scope.launch {
+                working.visibility = View.VISIBLE
+                val g = withContext(Dispatchers.IO) { contentResolver.openInputStream(u)?.use { it.readBytes() }?.let { GifDecoder.decode(it) } }
+                working.visibility = View.INVISIBLE
+                if (g == null) Toast.makeText(this@StudioActivity, "Esse arquivo não é um GIF", Toast.LENGTH_SHORT).show() else addGif(g)
+            }
+            return
+        }
         if (requestCode == PICK && resultCode == RESULT_OK) data?.data?.let { load(it) }
         else if (requestCode == PICK && r.scene == null && r.video == null) finish()
     }
@@ -760,7 +805,26 @@ class StudioActivity : Activity() {
             return
         }
         val mime = if (uri.scheme == "file" && uri.path?.endsWith(".mp4") == true) "video/mp4" else mime0
+        if (mime == "image/gif" || uri.path?.endsWith(".gif") == true) {
+            // GIF vira vídeo editável (figurinhas, filtros, festa) e sai como MP4
+            r.stickers.clear(); r.objects.clear(); r.selected = null; showStickerBar(null)
+            protectSel.clear(); popSel.clear(); partsA = null; partsFor = null; track = null; r.track = null
+            r.protectCut = null; r.popCut = null; r.popBox = null; r.videoMasks = null
+            scope.launch {
+                setBusy("Abrindo o GIF…")
+                val v = withContext(Dispatchers.IO) { contentResolver.openInputStream(uri)?.use { it.readBytes() }?.let { GifDecoder.decode(it, 720, 300) }?.let { VideoSource.fromGif(it) } }
+                setBusy(null)
+                if (v == null) { Toast.makeText(this@StudioActivity, "Não consegui ler esse GIF", Toast.LENGTH_LONG).show(); return@launch }
+                r.video = v; r.scene = null; r.flat = null; edit = null; videoUri = null
+                r.trimA = 0f; r.trimB = v.duration; r.speed = 1f; r.partyOn = false; tab = 0
+                buildTabs(); view.requestLayout(); view.invalidate()
+            }
+            return
+        }
         r.stickers.clear(); r.objects.clear(); r.selected = null; showStickerBar(null)
+        // partes/rastreio são da mídia anterior
+        protectSel.clear(); popSel.clear(); partsA = null; partsFor = null; track = null; r.track = null
+        r.protectCut = null; r.popCut = null; r.popBox = null; r.videoMasks = null
         scope.launch {
             if (mime.startsWith("video")) {
                 setBusy("Lendo o vídeo…")
@@ -789,7 +853,7 @@ class StudioActivity : Activity() {
     private fun export() {
         if (edit == null && r.video == null) { pick(); return }
         if (r.isVideo) { exportVideo(); return }
-        val anim = r.use3D || r.partyPhoto
+        val anim = r.use3D || r.partyPhoto || r.popOn
         android.app.AlertDialog.Builder(this).setTitle("Salvar como")
             .setItems(arrayOf("📷 Foto (JPEG, resolução máxima)" + if (anim) " — sem animação" else "", "🎬 Vídeo animado (MP4)")) { _, w ->
                 if (w == 0) exportPhoto() else exportVideo()
@@ -813,9 +877,15 @@ class StudioActivity : Activity() {
                     val full = e.renderFull()
                     val out = Bitmap.createBitmap(full.width, full.height, Bitmap.Config.ARGB_8888)
                     val keepFlat = r.flat; val k3 = r.use3D; val kp = r.partyPhoto
+                    val keepProt = r.protectCut; val keepPop = r.popCut
+                    // partes em resolução cheia (recortes nítidos)
+                    partsA?.let { a ->
+                        Parts.union(popSel.mapNotNull { partMask(it) })?.let { m -> r.popCut = Parts.cutout(full, Parts.maskBitmap(m, a.w, a.h)) }
+                        Parts.union(protectSel.mapNotNull { partMask(it) })?.let { m -> val raw = e.renderFull(color = false); r.protectCut = Parts.cutout(raw, Parts.maskBitmap(m, a.w, a.h)); raw.recycle() }
+                    }
                     r.flat = full; r.use3D = false; r.partyPhoto = false
                     try { r.draw(Canvas(out), full.width.toFloat(), full.height.toFloat(), 0.6f) }
-                    finally { r.flat = keepFlat; r.use3D = k3; r.partyPhoto = kp }
+                    finally { r.flat = keepFlat; r.use3D = k3; r.partyPhoto = kp; r.protectCut = keepProt; r.popCut = keepPop }
                     Looks.softwareGlow(out, Looks.scaled(r.look, r.lookStrength))
                     full.recycle()
                     val f = java.io.File(cacheDir, "edit_${System.nanoTime()}.jpg")
@@ -866,6 +936,269 @@ class StudioActivity : Activity() {
             Toast.makeText(this@StudioActivity, "Vídeo salvo na galeria ✓", Toast.LENGTH_SHORT).show()
             share(uri, "video/mp4")
         }
+    }
+
+    // ------------------------------------------------------------------ ✂ partes (IA): sem filtro / sai do quadro
+
+    private var partsA: Parts.Analysis? = null
+    private var partsMasks: Map<Parts.Kind, FloatArray> = emptyMap()
+    private var partsFor: String? = null
+    private val protectSel = LinkedHashSet<String>()
+    private val popSel = LinkedHashSet<String>()
+    private var partsBusy = false
+
+    private fun objMask(o: ObjectFx.Tag, w: Int, h: Int): FloatArray {
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(b)
+        val dst = android.graphics.RectF(o.rect.left * w, o.rect.top * h, o.rect.right * w, o.rect.bottom * h)
+        o.mask?.let { c.drawBitmap(it, null, dst, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)) } ?: c.drawRect(dst, android.graphics.Paint().apply { color = Color.WHITE })
+        val px = IntArray(w * h); b.getPixels(px, 0, w, 0, 0, w, h); b.recycle()
+        return FloatArray(w * h) { (px[it] ushr 24) / 255f }
+    }
+
+    private fun partMask(key: String): FloatArray? {
+        val a = partsA ?: return null
+        if (key.startsWith("obj:")) return r.objects.getOrNull(key.removePrefix("obj:").toInt())?.let { objMask(it, a.w, a.h) }
+        return partsMasks[Parts.Kind.valueOf(key)]
+    }
+    private fun partLabel(key: String) = if (key.startsWith("obj:")) "📦 " + (r.objects.getOrNull(key.removePrefix("obj:").toInt())?.label ?: "Objeto") else Parts.Kind.valueOf(key).label
+
+    /** Roda a IA de partes na foto (uma vez por corte). */
+    private fun ensureParts(then: () -> Unit) {
+        if (r.isVideo) { ensureTrack(then); return }
+        val e = edit ?: return
+        if (partsA != null && partsFor == e.geomKey()) { then(); return }
+        if (partsBusy) return
+        partsBusy = true
+        scope.launch {
+            working.visibility = View.VISIBLE
+            val key = e.geomKey()
+            val (a, m) = withContext(Dispatchers.Default) {
+                val g = e.geometryPreview()
+                val a = Parts.analyze(this@StudioActivity, g); g.recycle()
+                a to (a?.let { Parts.split(it) } ?: emptyMap())
+            }
+            partsA = a; partsMasks = m; partsFor = key; partsBusy = false; working.visibility = View.INVISIBLE
+            if (a == null) Toast.makeText(this@StudioActivity, "A IA de partes não rodou neste celular", Toast.LENGTH_LONG).show()
+            then()
+        }
+    }
+
+    /** Refaz os recortes "sem filtro" e "sai do quadro" com a escolha atual. */
+    private fun applyParts() {
+        if (r.isVideo) { applyVideoParts(); return }
+        val a = partsA; val flat = r.flat; val e = edit
+        if (a == null || flat == null || e == null) return
+        val prot = Parts.union(protectSel.mapNotNull { partMask(it) })
+        val pop = Parts.union(popSel.mapNotNull { partMask(it) })
+        scope.launch {
+            val (pc, cc) = withContext(Dispatchers.Default) {
+                val pcut = prot?.let { m -> val raw = e.renderPreview(color = false); Parts.cutout(raw, Parts.maskBitmap(m, a.w, a.h)).also { raw.recycle() } }
+                val ccut = pop?.let { m -> Parts.cutout(flat, Parts.maskBitmap(m, a.w, a.h)) }
+                pcut to ccut
+            }
+            r.protectCut = pc; r.popCut = cc; r.popBox = pop?.let { Parts.bounds(it, a.w, a.h) }
+            view.invalidate()
+        }
+    }
+
+    private fun sec(s: String) = panel.addView(TextView(this).apply {
+        text = s; setTextColor(com.aurora.cam.ui.Y2K.PINK); textSize = 11f; letterSpacing = 0.08f; setPadding(0, dp(10), 0, 0)
+    })
+
+    private fun multiRow(keys: List<String>, sel: MutableSet<String>) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (k in keys) row.addView(chip((if (k in sel) "✓ " else "") + partLabel(k), k in sel) {
+            if (!sel.remove(k)) sel.add(k); applyParts(); buildTabs()
+        }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
+        panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+    }
+
+    private fun partsPanel() {
+        val ready = if (r.isVideo) track != null else partsA != null && partsFor == edit?.geomKey()
+        if (!ready) {
+            hint(panel, if (r.isVideo) "A IA vai seguir suas mãos, rosto, cabelo e roupa em cada quadro do vídeo." else "A IA está separando mãos, braços, rosto, cabelo, roupa e objetos…")
+            if (r.isVideo) panel.addView(chip("🔍 Analisar o vídeo (mãos, rosto e partes)", true) { ensureTrack { buildTabs() } }, LinearLayout.LayoutParams(-2, dp(36)).apply { topMargin = dp(8) })
+            else ensureParts { buildTabs() }
+            return
+        }
+        val keys = (if (r.isVideo) trackKinds() else partsMasks.keys.toList()).map { it.name } +
+            (if (r.isVideo) emptyList() else r.objects.indices.map { "obj:$it" })
+        sec("🚫 SEM FILTRO — ESSAS PARTES FICAM COM A COR ORIGINAL")
+        multiRow(keys, protectSel)
+        sec("🖼 SAI DO QUADRO — A PARTE ESCAPA DA MOLDURA")
+        multiRow(keys, popSel)
+        if (popSel.isNotEmpty()) {
+            val an = StudioRenderer.PopAnim.entries
+            chipRow(panel, an.map { it.label }, an.indexOf(r.popAnim)) { r.popAnim = an[it]; buildTabs() }
+            chipRow(panel, listOf("Sai: auto", "por cima", "por baixo", "pela esquerda", "pela direita"), r.popSide + 1) { r.popSide = it - 1; buildTabs() }
+            chipRow(panel, listOf("Polaroid", "Borda fina", "Sem borda"), r.frameStyle) { r.frameStyle = it; buildTabs() }
+        }
+        hint(panel, "IA de partes (MediaPipe): pele do rosto, cabelo, roupa e acessórios por pixel; mãos, braços e pernas pelo esqueleto (21 pontos por mão). Objetos marcados em 🪄 Objetos também aparecem aqui.")
+    }
+
+    // ------------------------------------------------------------------ ⏱ linha do tempo
+
+    private fun timelinePanel() {
+        val L = r.exportSeconds()
+        fun now() = view.currentTime() % L
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun add(label: String, on: Boolean = false, f: () -> Unit) = row.addView(chip(label, on) { f(); buildTabs() }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
+        add(if (view.paused) "▶ Tocar" else "⏸ Pausar", true) { if (view.paused) view.resume() else view.pauseAt(now()) }
+        val p = r.selected
+        if (p != null) {
+            add("⇤ Entra aqui") { p.tIn = now().coerceAtMost(if (p.tOut < Float.MAX_VALUE) p.tOut - 0.2f else L) }
+            add("Sai aqui ⇥") { p.tOut = now().coerceAtLeast(p.tIn + 0.2f) }
+            add("✂ Dividir aqui") {
+                val t = now()
+                if (t > p.tIn + 0.2f && t < p.tOut - 0.2f) {
+                    val q = Placed(p.sticker, p.x, p.y, p.size, p.rot, p.mode).apply { tIn = t; tOut = p.tOut; attach = p.attach; relX = p.relX; relY = p.relY; relSize = p.relSize; thrown = p.thrown }
+                    p.tOut = t; r.stickers.add(r.stickers.indexOf(p) + 1, q); r.selected = q; showStickerBar(q)
+                }
+            }
+            add("↔ O post todo") { p.tIn = 0f; p.tOut = Float.MAX_VALUE }
+        }
+        panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        val tl = TimelineView(this, r, view).apply {
+            musicLabel = if (r.music != null) musicName.ifEmpty { "Música" } else null
+            onSelect = { showStickerBar(it) }
+            onChange = { view.invalidate() }
+        }
+        panel.addView(tl, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        hint(panel, if (r.stickers.isEmpty()) "Ponha figurinhas ou textos para eles aparecerem aqui como faixas." else
+            "Toque na régua para ir a um momento (a prévia pausa ali). Arraste as pontas de uma faixa para quando ela entra e sai; o meio para mover." +
+                if (r.isVideo) " Na tira de cima, as alças rosa cortam o trecho do vídeo." else "")
+    }
+
+    // ---- vídeo: rastreio de mãos, rosto e partes
+    private var track: Track? = null
+    private var trackBusy = false
+
+    private fun ensureTrack(then: () -> Unit) {
+        val v = r.video ?: return
+        track?.let { then(); return }
+        if (trackBusy) return
+        trackBusy = true
+        setBusy("IA seguindo mãos e rosto… 0%")
+        scope.launch {
+            val tr = withContext(Dispatchers.Default) {
+                try { Track.analyze(this@StudioActivity, v) { p -> runOnUiThread { setBusy("IA seguindo mãos e rosto… ${(p * 100).toInt()}%") } } }
+                catch (t: Throwable) { android.util.Log.e("AuroraEditor", "rastreio", t); null }
+            }
+            setBusy(null); trackBusy = false
+            if (tr == null) { Toast.makeText(this@StudioActivity, "Não consegui analisar o vídeo", Toast.LENGTH_LONG).show(); return@launch }
+            track = tr; r.track = tr
+            val hands = tr.frames.count { (it?.hands?.size ?: 0) > 0 }
+            Toast.makeText(this@StudioActivity, "Mãos em $hands de ${tr.n} quadros", Toast.LENGTH_SHORT).show()
+            then()
+        }
+    }
+
+    private fun trackKinds(): List<Parts.Kind> = track?.kinds ?: emptyList()
+
+    private fun applyVideoParts() {
+        val tr = track ?: return
+        val prot = protectSel.mapNotNull { k -> Parts.Kind.entries.firstOrNull { it.name == k } }.toSet()
+        val pop = popSel.mapNotNull { k -> Parts.Kind.entries.firstOrNull { it.name == k } }.toSet()
+        r.videoMasks = if (prot.isEmpty() && pop.isEmpty()) null else ({ t -> tr.mask(t, prot) to tr.mask(t, pop) })
+        r.popBox = if (pop.isEmpty()) null else tr.boxOver(pop)
+        view.invalidate()
+    }
+
+    // ------------------------------------------------------------------ GIFs (arquivo, link, GIPHY, Tenor)
+
+    private val PICK_GIF = 9
+    private val myGifs = ArrayList<Pair<Gif, Bitmap>>()
+
+    private fun addGif(g: Gif, name: String = "GIF") {
+        if (myGifs.none { it.first === g }) myGifs.add(0, g to Gifs.thumb(g, dp(60)))
+        addSticker(Gifs.sticker(g, name))
+        if (pack == "GIF" && tabNames().getOrNull(tab) == "✦ Figurinhas") buildTabs()
+    }
+
+    private fun gifPanel(packs: List<String>) {
+        chipRow(panel, packs, 0) { pack = packs[it]; buildTabs() }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun add(label: String, f: () -> Unit) = row.addView(chip(label, false) { f() }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
+        add("🔍 GIPHY") { gifSearch("giphy") }
+        add("🔍 Tenor") { gifSearch("tenor") }
+        add("🔗 Colar link") { gifLink() }
+        add("📂 Do celular") { @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/gif"), PICK_GIF) }
+        add("🔑 Chaves") { gifKeys(null) }
+        panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        if (myGifs.isNotEmpty()) {
+            val g = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((gif, th) in myGifs) g.addView(ImageView(this).apply { setImageBitmap(th); setOnClickListener { addSticker(Gifs.sticker(gif)) }
+                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.argb(30, 255, 255, 255)) } }, LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(6) })
+            panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(g) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
+        hint(panel, "GIFs viram figurinhas animadas (no vídeo exportado também). Busca: GIPHY e Tenor pedem uma chave grátis de desenvolvedor — cole a sua em 🔑. Sem chave: cole o link do GIF (GIPHY, Tenor, Pinterest…) ou escolha um GIF salvo no celular. Um GIF aberto pelo 📂 do editor vira vídeo editável.")
+    }
+
+    private fun gifLink() {
+        val et = android.widget.EditText(this).apply { hint = "https://giphy.com/gifs/…  ou  link .gif"; setSingleLine() }
+        val clip = (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip?.getItemAt(0)?.text?.toString()
+        if (clip != null && clip.startsWith("http")) et.setText(clip)
+        android.app.AlertDialog.Builder(this).setTitle("GIF por link").setView(et).setPositiveButton("Pegar") { _, _ ->
+            val link = et.text.toString()
+            scope.launch {
+                setBusy("Baixando o GIF…")
+                val g = withContext(Dispatchers.IO) { try { Gifs.fromLink(link) } catch (_: Exception) { null } }
+                setBusy(null)
+                if (g == null) Toast.makeText(this@StudioActivity, "Não achei um GIF nesse link", Toast.LENGTH_LONG).show() else addGif(g)
+            }
+        }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun gifKeys(then: (() -> Unit)?) {
+        val p = Gifs.keys(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
+        val g = android.widget.EditText(this).apply { hint = "Chave do GIPHY (developers.giphy.com)"; setText(p.getString("giphy", "")); setSingleLine() }
+        val t = android.widget.EditText(this).apply { hint = "Chave do Tenor (Google Cloud → Tenor API)"; setText(p.getString("tenor", "")); setSingleLine() }
+        col.addView(g); col.addView(t)
+        android.app.AlertDialog.Builder(this).setTitle("Chaves de busca de GIF").setMessage("As duas são grátis e ficam só neste celular.").setView(col)
+            .setPositiveButton("Salvar") { _, _ -> p.edit().putString("giphy", g.text.toString().trim()).putString("tenor", t.text.toString().trim()).apply(); then?.invoke() }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun gifSearch(service: String) {
+        val key = Gifs.keys(this).getString(service, "") ?: ""
+        if (key.isBlank()) { gifKeys { gifSearch(service) }; return }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
+        val q = android.widget.EditText(this).apply { hint = "y2k, sparkle, cute…"; setSingleLine() }
+        val st = Switch(this).apply { text = "Só figurinhas (fundo transparente)"; isChecked = true }
+        col.addView(q); col.addView(st)
+        android.app.AlertDialog.Builder(this).setTitle(if (service == "giphy") "Buscar no GIPHY" else "Buscar no Tenor").setView(col).setPositiveButton("Buscar") { _, _ ->
+            scope.launch {
+                setBusy("Buscando GIFs…")
+                val hits = withContext(Dispatchers.IO) { try { if (service == "giphy") Gifs.giphy(key, q.text.toString(), st.isChecked) else Gifs.tenor(key, q.text.toString(), st.isChecked) } catch (_: Exception) { emptyList() } }
+                setBusy(null)
+                if (hits.isEmpty()) { Toast.makeText(this@StudioActivity, "Nada encontrado (confira a chave em 🔑)", Toast.LENGTH_LONG).show(); return@launch }
+                showGifHits(hits)
+            }
+        }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun showGifHits(hits: List<Gifs.Hit>) {
+        val grid = android.widget.GridLayout(this).apply { columnCount = 4; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        val dlg = android.app.AlertDialog.Builder(this).setTitle("Toque para pôr").setView(android.widget.ScrollView(this).apply { addView(grid) }).setNegativeButton("Fechar", null).create()
+        for (h in hits) {
+            val iv = ImageView(this).apply { setBackgroundColor(Color.argb(40, 255, 255, 255)); scaleType = ImageView.ScaleType.FIT_CENTER }
+            grid.addView(iv, android.widget.GridLayout.LayoutParams().apply { width = dp(72); height = dp(72); setMargins(dp(3), dp(3), dp(3), dp(3)) })
+            scope.launch {
+                val g = withContext(Dispatchers.IO) { try { Gifs.download(h.preview)?.first?.let { GifDecoder.decode(it, 160, 40) } } catch (_: Exception) { null } }
+                if (g != null) iv.setImageBitmap(Gifs.thumb(g, dp(72)))
+            }
+            iv.setOnClickListener {
+                dlg.dismiss()
+                scope.launch {
+                    setBusy("Baixando o GIF…")
+                    val g = withContext(Dispatchers.IO) { try { Gifs.download(h.full)?.first?.let { GifDecoder.decode(it) } } catch (_: Exception) { null } }
+                    setBusy(null)
+                    if (g != null) addGif(g, h.title.ifBlank { "GIF" }) else Toast.makeText(this@StudioActivity, "Falha ao baixar", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        dlg.show()
     }
 
     @Suppress("unused") private val keep = R.drawable.chip
