@@ -291,8 +291,10 @@ class StudioActivity : Activity() {
 
     private suspend fun rebuild3D(base: Bitmap) {
         val hint = bgHint?.takeIf { bgHintKey == edit?.geomKey() }
-        val sc = withContext(Dispatchers.Default) { try { Scene3D(base, synchronized(faceMesh) { faceMesh.person(base, 0) }, hint) } catch (t: Throwable) { null } }
+        var err: Throwable? = null
+        val sc = withContext(Dispatchers.Default) { try { Scene3D(base, synchronized(faceMesh) { faceMesh.person(base, 0) }, hint) } catch (t: Throwable) { err = t; android.util.Log.e("AuroraEditor", "3D", t); null } }
         if (sc != null) r.scene = sc
+        else Toast.makeText(this, "O 3D falhou nesta foto (${err?.javaClass?.simpleName ?: "?"}). Tente de novo ou use uma foto menor.", Toast.LENGTH_LONG).show()
     }
 
     // ------------------------------------------------------------------ ✨ beleza / make (prévia na própria foto)
@@ -571,6 +573,10 @@ class StudioActivity : Activity() {
         val ms = Scene3D.Motion.entries
         chipRow(panel, ms.map { it.label }, ms.indexOf(r.motion)) { r.motion = ms[it]; buildTabs() }
         slider(panel, { "Profundidade ${it}%" }, 200, (r.amount * 100).roundToInt()) { r.amount = it / 100f }
+        panel.addView(Switch(this).apply {
+            text = "Sem buracos (você um pouco maior e o movimento volta antes de mostrar o fundo escondido)"; setTextColor(Color.WHITE); textSize = 12f; isChecked = r.noHoles
+            setOnCheckedChangeListener { _, v -> r.noHoles = v; r.scene?.personScale = 1f }
+        })
         slider(panel, { "Ciclo %.1f s".format(2f + it / 10f) }, 60, ((r.period - 2f) * 10).roundToInt()) { r.period = 2f + it / 10f }
         if (r.scene?.personLayer != null && edit != null) {
             val got = bgHint != null && bgHintKey == edit?.geomKey()

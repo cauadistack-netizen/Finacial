@@ -63,5 +63,22 @@ object Matte {
     }
 
     /** Atalho: recorte fino direto da máscara pequena. */
-    fun cut(photo: Bitmap, m: FloatArray, mw: Int, mh: Int) = cutout(photo, refine(photo, m, mw, mh))
+    fun cut(photo: Bitmap, m: FloatArray, mw: Int, mh: Int): Bitmap {
+        // refino numa cópia de até ~1100 px (memória do celular) e o alfa ampliado suave para a foto
+        val s = min(1f, 1100f / max(photo.width, photo.height))
+        if (s >= 1f) return cutout(photo, refine(photo, m, mw, mh))
+        val small = Bitmap.createScaledBitmap(photo, max(1, (photo.width * s).toInt()), max(1, (photo.height * s).toInt()), true)
+        val a = refine(small, m, mw, mh)
+        val sw = small.width; val sh = small.height; small.recycle()
+        val w = photo.width; val h = photo.height
+        val up = FloatArray(w * h)
+        for (y in 0 until h) {
+            val fy = ((y + 0.5f) * sh / h - 0.5f).coerceIn(0f, sh - 1f); val iy = fy.toInt(); val iy1 = min(iy + 1, sh - 1); val ay = fy - iy
+            for (x in 0 until w) {
+                val fx = ((x + 0.5f) * sw / w - 0.5f).coerceIn(0f, sw - 1f); val ix = fx.toInt(); val ix1 = min(ix + 1, sw - 1); val ax = fx - ix
+                up[y * w + x] = (a[iy * sw + ix] * (1 - ax) + a[iy * sw + ix1] * ax) * (1 - ay) + (a[iy1 * sw + ix] * (1 - ax) + a[iy1 * sw + ix1] * ax) * ay
+            }
+        }
+        return cutout(photo, up)
+    }
 }

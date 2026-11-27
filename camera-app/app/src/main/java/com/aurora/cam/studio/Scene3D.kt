@@ -8,6 +8,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -19,6 +20,11 @@ import kotlin.math.sqrt
  * profundidade (perto anda mais), deformando as camadas por malha (drawBitmapMesh).
  */
 class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val hint: BgRecover.Result? = null) {
+    companion object {
+        /** Testes: pinta o buraco do fundo com uma cor (para medir se ele aparece no movimento). */
+        var debugHoleColor: Int? = null
+    }
+
     /** Quanto do fundo escondido veio de quadros reais (0..1); o resto é preenchido pela IA. */
     var realBg = 0f; private set
     val w = photo.width
@@ -31,12 +37,19 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
     val plate: Bitmap
     /** Centro e tamanho da pessoa (normalizados). */
     var pcx = 0.5f; var pcy = 0.55f; var pw = 0.4f; var ph = 0.6f
+    /** Caixa da pessoa (normalizada). */
+    var px0 = 0.3f; var px1 = 0.7f; var py0 = 0.25f; var py1 = 0.85f
+    /**
+     * "Sem buracos": a camada da pessoa fica um pouco maior que o buraco que ela deixa no fundo,
+     * e o movimento é limitado para nunca passar dessa folga (chega no limite e volta).
+     */
+    var personScale = 1f
 
     init {
         val s = 360f / max(w, h)
         mw = max(8, (w * s).toInt()); mh = max(8, (h * s).toInt())
         val small = Bitmap.createScaledBitmap(photo, mw, mh, true)
-        val px = IntArray(mw * mh); small.getPixels(px, 0, mw, 0, 0, mw, mh); small.recycle()
+        val px = IntArray(mw * mh); small.getPixels(px, 0, mw, 0, 0, mw, mh); if (small !== photo) small.recycle()
         if (person != null) {
             val g = FloatArray(mw * mh) { i -> val p = px[i]; (((p shr 16) and 255) * 0.299f + ((p shr 8) and 255) * 0.587f + (p and 255) * 0.114f) / 255f }
             val m0 = FloatArray(mw * mh) { i -> person((i % mw + 0.5f) / mw, (i / mw + 0.5f) / mh) }
@@ -50,7 +63,7 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
             sx += x; sy += y; sm += 1f; x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
         }
         val hasPerson = sm > mask.size * 0.01f
-        if (hasPerson) { pcx = sx / sm; pcy = sy / sm; pw = x1 - x0; ph = y1 - y0 }
+        if (hasPerson) { pcx = sx / sm; pcy = sy / sm; pw = x1 - x0; ph = y1 - y0; px0 = x0; px1 = x1; py0 = y0; py1 = y1 }
 
         // recorte fino na resolução da foto (borda segue o contorno real, sem halo do fundo)
         personLayer = if (!hasPerson) null else try { Matte.cut(photo, mask, mw, mh) } catch (_: Throwable) { cutout() }
@@ -90,7 +103,7 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
         val s = 720f / max(w, h)
         val pw0 = max(16, (w * s).toInt()); val ph0 = max(16, (h * s).toInt())
         val small = Bitmap.createScaledBitmap(photo, pw0, ph0, true)
-        val px = IntArray(pw0 * ph0); small.getPixels(px, 0, pw0, 0, 0, pw0, ph0); small.recycle()
+        val px = IntArray(pw0 * ph0); small.getPixels(px, 0, pw0, 0, 0, pw0, ph0); if (small !== photo) small.recycle()
         // buraco = pessoa dilatada (~2,5% da largura)
         val hole = FloatArray(pw0 * ph0) { i -> maskAt((i % pw0 + 0.5f) / pw0, (i / pw0 + 0.5f) / ph0) }
         // buraco = pessoa bem dilatada: a beirada do cabelo/sombra do corpo não pode ficar no fundo
@@ -107,10 +120,14 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
             }
         }
         // preenchimento sensível ao conteúdo (PatchMatch): textura real do cenário atrás da pessoa
-        val outPx = Inpaint.fill(px, pw0, ph0, BooleanArray(pw0 * ph0) { known[it] < 0.5f })
+        val outPx = debugHoleColor?.let { col -> IntArray(px.size) { if (known[it] < 0.5f) col else px[it] } } ?: Inpaint.fill(px, pw0, ph0, BooleanArray(pw0 * ph0) { known[it] < 0.5f })
         val fill = Bitmap.createBitmap(outPx, pw0, ph0, Bitmap.Config.ARGB_8888)
-        // compõe: foto original onde é conhecido, preenchimento onde era a pessoa
-        val big = Bitmap.createScaledBitmap(fill, w, h, true); fill.recycle()
+        // compõe: foto original onde é conhecido, preenchimento SÓ onde era a pessoa (+ faixa fina de ~1%
+        // para o cabelo/sombra da borda). Antes a faixa larga do buraco (4,5%) também virava preenchimento
+        // e aparecia como um borrão em volta de você mesmo parado.
+        val tight = PortraitEngine.box(hole, pw0, ph0, (pw0 * 0.012f).toInt().coerceAtLeast(2))
+        for (i in hd.indices) hd[i] = tight[i]
+        val big = Bitmap.createScaledBitmap(fill, w, h, true); if (big !== fill) fill.recycle()
         val out = photo.copy(Bitmap.Config.ARGB_8888, true)
         val ro = IntArray(w); val rb = IntArray(w)
         for (y in 0 until h) {
@@ -185,6 +202,63 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
         }
     }
 
+    private val safeCache = HashMap<String, FloatArray>()
+
+    /**
+     * Quanto a pessoa precisa crescer para cobrir o buraco durante TODO o movimento, e a força de
+     * movimento possível com no máx. 12% de aumento. Devolve [escala, força].
+     */
+    fun safe(motion: Motion, amount: Float): FloatArray = safeCache.getOrPut("$motion/$amount") {
+        if (personLayer == null) return@getOrPut floatArrayOf(1f, amount)
+        // simulação pequena (grade da máscara): onde o buraco do fundo aparece descoberto na tela?
+        val gw = 110; val gh = max(8, (110f * h / w).toInt())
+        fun mAt(x: Float, y: Float) = maskAt(x, y)
+        val person = BooleanArray(gw * gh) { mAt((it % gw + 0.5f) / gw, (it / gw + 0.5f) / gh) > 0.5f }
+        // o que cobre de verdade é a parte quase opaca do recorte (a borda meio transparente deixa o fundo passar)
+        val solid = BooleanArray(gw * gh) { mAt((it % gw + 0.5f) / gw, (it / gw + 0.5f) / gh) > 0.85f }
+        // buraco = pessoa + faixa fina (~1,2% + 1 célula)
+        val rr = 3
+        val hole = BooleanArray(gw * gh) { i -> val x = i % gw; val y = i / gw; var any = false
+            for (dy in -rr..rr) for (dx in -rr..rr) { val xx = x + dx; val yy = y + dy; if (xx in 0 until gw && yy in 0 until gh && person[yy * gw + xx]) any = true }; any }
+        val ax = pcx; val ay = pcy
+        fun visible(a: Float, S: Float): Int {
+            var worst = 0
+            val cov = BooleanArray(gw * gh); val hs = BooleanArray(gw * gh)
+            for (k in 0 until 24) {
+                val c = cam(motion, k / 24f, a)
+                java.util.Arrays.fill(cov, false); java.util.Arrays.fill(hs, false)
+                val pa = project(ax, ay, depthPerson(ax, ay), c)
+                // pessoa amostrada no dobro da resolução (sem furos ao crescer) e marcando 1 célula
+                for (j in 0 until gh * 2) for (i2 in 0 until gw * 2) {
+                    val x = (i2 + 0.5f) / (gw * 2); val y = (j + 0.5f) / (gh * 2)
+                    if (!solid[(j / 2) * gw + i2 / 2]) continue
+                    val p = project(x, y, depthPerson(x, y), c)
+                    val cx = ((pa[0] + (p[0] - pa[0]) * S) * gw).toInt(); val cy = ((pa[1] + (p[1] - pa[1]) * S) * gh).toInt()
+                    if (cx in 0 until gw && cy in 0 until gh) cov[cy * gw + cx] = true
+                }
+                for (i in 0 until gw * gh) {
+                    val x = (i % gw + 0.5f) / gw; val y = (i / gw + 0.5f) / gh
+                    if (hole[i]) {
+                        val b = project(x, y, depthBg(x, y), c)
+                        val cx = (b[0] * gw).toInt(); val cy = (b[1] * gh).toInt()
+                        if (cx in 0 until gw && cy in 0 until gh) hs[cy * gw + cx] = true
+                    }
+                }
+                var n = 0; for (i in 0 until gw * gh) if (hs[i] && !cov[i]) n++
+                if (n > worst) worst = n
+            }
+            return worst
+        }
+        val tol = 0   // ~0 (uma ou outra célula de borda)
+        var a = amount
+        repeat(14) {
+            var S = 1f
+            while (S <= 1.12f + 1e-4f) { if (visible(a, S) <= tol) return@getOrPut floatArrayOf(S, a); S += 0.015f }
+            a *= 0.85f    // nem crescendo 12% cobre: o movimento fica menor (chega no limite e volta)
+        }
+        floatArrayOf(1.12f, a)
+    }
+
     /** Projeta um ponto (normalizado) de profundidade d para a tela (normalizado). */
     fun project(x: Float, y: Float, d: Float, c: Cam): FloatArray {
         val m = 1f - d                               // perto anda mais
@@ -201,9 +275,9 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
     /** Desenha uma camada com a malha deformada pela profundidade. Saída em [ow, oh] com sobra [over]. */
     /** Desenha outra camada (ex.: a mão/braço que sai da moldura) com o mesmo movimento 3D da pessoa. */
     fun drawLikePerson(cv: Canvas, bmp: Bitmap, ow: Float, oh: Float, c: Cam, amount: Float, p: Paint? = null) =
-        drawLayer(cv, bmp, ow, oh, overscan(amount), c, ::depthPerson, p ?: paint)
+        drawLayer(cv, bmp, ow, oh, overscan(amount), c, ::depthPerson, p ?: paint, personScale)
 
-    private fun drawLayer(cv: Canvas, bmp: Bitmap, ow: Float, oh: Float, over: Float, c: Cam, depth: (Float, Float) -> Float, p: Paint = paint) {
+    private fun drawLayer(cv: Canvas, bmp: Bitmap, ow: Float, oh: Float, over: Float, c: Cam, depth: (Float, Float) -> Float, p: Paint = paint, grow: Float = 1f) {
         var k = 0
         val bw = bmp.width.toFloat(); val bh = bmp.height.toFloat()
         for (j in 0..GY) for (i in 0..GX) {
@@ -214,7 +288,12 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
             verts[k++] = ((p[1] - 0.5f) * over + 0.5f) * oh
         }
         cv.save()
-        cv.scale(1f, 1f)
+        if (grow != 1f) {
+            // cresce a partir da base (se o corpo sai pela borda de baixo) ou do centro
+            val ax = pcx; val ay = pcy
+            val pa = project(ax, ay, depth(ax, ay), c)
+            cv.scale(grow, grow, ((pa[0] - 0.5f) * over + 0.5f) * ow, ((pa[1] - 0.5f) * over + 0.5f) * oh)
+        }
         cv.drawBitmapMesh(bmp, GX, GY, verts, 0, null, 0, p)
         cv.restore()
     }
@@ -224,7 +303,7 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
 
     fun drawBg(cv: Canvas, ow: Float, oh: Float, c: Cam, amount: Float) = drawLayer(cv, plate, ow, oh, overscan(amount), c, ::depthBg)
     fun drawPerson(cv: Canvas, ow: Float, oh: Float, c: Cam, amount: Float, p: Paint? = null) {
-        personLayer?.let { drawLayer(cv, it, ow, oh, overscan(amount), c, ::depthPerson, p ?: paint) }
+        personLayer?.let { drawLayer(cv, it, ow, oh, overscan(amount), c, ::depthPerson, p ?: paint, personScale) }
     }
     fun toScreen(x: Float, y: Float, d: Float, c: Cam, amount: Float, ow: Float, oh: Float): FloatArray {
         val p = project(x, y, d, c); val o = overscan(amount)

@@ -52,6 +52,8 @@ class StudioRenderer {
     var speed = 1f
     var video: VideoSource? = null
     var motion = Scene3D.Motion.ORBIT
+    /** 3D sem mostrar o fundo escondido (pessoa um pouco maior e movimento limitado). */
+    var noHoles = true
     var amount = 1f
     var period = 4f
     var look: Look = Looks.ALL[0]
@@ -387,8 +389,11 @@ class StudioRenderer {
         // na festa a câmera dá uma volta por compasso (4 batidas) e mais ampla: o vai-e-volta aparece
         val party = partyActive
         val u = if (party) ((t / (music?.let { 4f * 60f / it.bpm } ?: (period * 0.6f))) % 1f) else (t / period) % 1f
-        val amt = if (party) amount * 1.5f else amount
-        return sc.cam(motion, u, amt) to amt
+        val amt0 = if (party) amount * 1.5f else amount
+        // sem buracos: pessoa um pouco maior + movimento que volta antes de mostrar o fundo escondido
+        val sf = if (noHoles) sc.safe(motion, amt0) else floatArrayOf(1f, amt0)
+        sc.personScale = sf[0]
+        return sc.cam(motion, u, sf[1]) to sf[1]
     }
 
     private fun drawPhoto(c: Canvas, w: Float, h: Float, t: Float) {

@@ -127,4 +127,39 @@ class PartsTest {
         c.save(); c.translate(810f, 0f); r.draw(c, 810f, 1080f, 0.5f); c.restore()
         File(dir, "dedos.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+
+    /** Pinta o buraco de magenta e mede quanto dele aparece em todos os movimentos 3D (com e sem "sem buracos"). */
+    @Test
+    fun parallaxSemBuracos() {
+        val dir = File(System.getProperty("aurora.beauty") ?: "")
+        assumeTrue(dir.isDirectory && File(dir, "../../parts").isDirectory)
+        val id = "13aeeaa8"
+        val photo = Bitmap.createScaledBitmap(BitmapFactory.decodeFile(File(dir, "$id.in.png").absolutePath), 540, 720, true)
+        val a = analysis(dir, id, photo)!!
+        val pm = Parts.split(a)[Parts.Kind.PERSON]!!
+        Scene3D.debugHoleColor = Color.MAGENTA
+        val sc = Scene3D(photo, { x, y -> pm[(y * a.h).toInt().coerceIn(0, a.h - 1) * a.w + (x * a.w).toInt().coerceIn(0, a.w - 1)] })
+        Scene3D.debugHoleColor = null
+        val W = 270; val H = 360
+        val frames = ArrayList<Bitmap>(); var safeWorst = 0
+        for (safe in listOf(false, true)) {
+            var worst = 0; var worstM = ""
+            for (m in Scene3D.Motion.entries) {
+                val r = StudioRenderer().apply { flat = photo; scene = sc; use3D = true; motion = m; amount = 1.5f; period = 4f; noHoles = safe }
+                for (k in 0 until 16) {
+                    val b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888); r.draw(Canvas(b), W.toFloat(), H.toFloat(), k * 0.25f)
+                    val px = IntArray(W * H); b.getPixels(px, 0, W, 0, 0, W, H)
+                    val n = px.count { val rr = (it shr 16) and 255; val g = (it shr 8) and 255; val bb = it and 255; rr > 200 && bb > 200 && g < 80 }
+                    if (n > worst) { worst = n; worstM = m.label }
+                    if (m == Scene3D.Motion.VERTIGO && k % 4 == 1) frames += b
+                }
+            }
+            println("3D ${if (safe) "SEM BURACOS" else "antes"}: pior caso ${"%.2f".format(100f * worst / (W * H))}% da tela mostra o buraco ($worstM) — pessoa x${"%.2f".format(sc.personScale)}")
+            if (safe) safeWorst = worst
+        }
+        val out = Bitmap.createBitmap(W * 4, H * 2, Bitmap.Config.ARGB_8888); val c = Canvas(out)
+        frames.forEachIndexed { i, b -> c.drawBitmap(b, (i % 4) * W.toFloat(), (i / 4) * H.toFloat(), null) }
+        File(dir, "parallax_buracos.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertTrue(safeWorst < W * H * 0.002f)
+    }
 }
