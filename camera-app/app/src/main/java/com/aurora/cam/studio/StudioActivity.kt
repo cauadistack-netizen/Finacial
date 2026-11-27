@@ -293,7 +293,7 @@ class StudioActivity : Activity() {
         val hint = bgHint?.takeIf { bgHintKey == edit?.geomKey() }
         var err: Throwable? = null
         val sc = withContext(Dispatchers.Default) { try { Scene3D(base, synchronized(faceMesh) { faceMesh.person(base, 0) }, hint) } catch (t: Throwable) { err = t; android.util.Log.e("AuroraEditor", "3D", t); null } }
-        if (sc != null) r.scene = sc
+        if (sc != null) { sc.onSafeReady = { view.postInvalidate() }; r.scene = sc }
         else Toast.makeText(this, "O 3D falhou nesta foto (${err?.javaClass?.simpleName ?: "?"}). Tente de novo ou use uma foto menor.", Toast.LENGTH_LONG).show()
     }
 
@@ -972,6 +972,7 @@ class StudioActivity : Activity() {
                         keepOrig -> videoUri?.let { Music.decode(this@StudioActivity, it, r.trimA, secs + 0.3f)?.let { d -> Music.encodeAac(d, secs) } }
                         else -> null
                     }
+                    r.blockingSafe = true
                     Mp4Writer.export(contentResolver, cacheDir, w, h, fps, frames, { p -> runOnUiThread { setBusy("Criando o vídeo… ${(p * 100).toInt()}%") } }, aac) { c, _, t ->
                         c.drawColor(Color.BLACK)
                         c.scale((w / 16 * 16).toFloat() / w, (h / 16 * 16).toFloat() / h)
@@ -979,6 +980,7 @@ class StudioActivity : Activity() {
                     }
                 } catch (e: Throwable) { android.util.Log.e("AuroraStudio", "export", e); null }
             }
+            r.blockingSafe = false
             setBusy(null); r.selected = sel; view.playing = true; restartPreview(); view.invalidate()
             if (uri == null) { Toast.makeText(this@StudioActivity, "Falha ao criar o vídeo", Toast.LENGTH_LONG).show(); return@launch }
             Toast.makeText(this@StudioActivity, "Vídeo salvo na galeria ✓", Toast.LENGTH_SHORT).show()

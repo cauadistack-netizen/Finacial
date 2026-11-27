@@ -10,6 +10,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -21,6 +22,8 @@ import kotlin.math.sqrt
  */
 class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val hint: BgRecover.Result? = null) {
     companion object {
+        /** Uma thread só para os cálculos "sem buracos" (fora da thread da tela). */
+        private val SAFE_EXEC = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "aurora-3d-safe").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
         /** Testes: pinta o buraco do fundo com uma cor (para medir se ele aparece no movimento). */
         var debugHoleColor: Int? = null
     }
@@ -202,61 +205,85 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
         }
     }
 
-    private val safeCache = HashMap<String, FloatArray>()
+    private val safeCache = java.util.concurrent.ConcurrentHashMap<String, FloatArray>()
+    private val safePending = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val lastSafe = java.util.concurrent.ConcurrentHashMap<Motion, FloatArray>()
+    /** Chamado (em outra thread) quando um cálculo "sem buracos" fica pronto — a prévia redesenha. */
+    @Volatile var onSafeReady: (() -> Unit)? = null
+
+    private fun q(a: Float) = (a * 20f).roundToInt() / 20f
+
+    /**
+     * Versão para a prévia: NUNCA calcula na thread da tela. Devolve o resultado pronto, ou um
+     * aproximado (o último deste movimento, ou um conservador) enquanto calcula em segundo plano.
+     */
+    fun safeAsync(motion: Motion, amount: Float): FloatArray {
+        val a = q(amount); val key = "$motion/$a"
+        safeCache[key]?.let { lastSafe[motion] = it; return it }
+        if (safePending.add(key)) SAFE_EXEC.execute {
+            try { safeCache[key] = compute(motion, a) } catch (_: Throwable) { safeCache[key] = floatArrayOf(1.06f, a * 0.5f) }
+            safePending.remove(key); onSafeReady?.invoke()
+        }
+        return lastSafe[motion]?.let { floatArrayOf(it[0], min(it[1], a)) } ?: floatArrayOf(1.06f, a * 0.5f)
+    }
+
+    /** Versão que espera o cálculo (exportação e testes). */
+    fun safe(motion: Motion, amount: Float): FloatArray {
+        val a = q(amount); val key = "$motion/$a"
+        return safeCache.getOrPut(key) { compute(motion, a) }.also { lastSafe[motion] = it }
+    }
 
     /**
      * Quanto a pessoa precisa crescer para cobrir o buraco durante TODO o movimento, e a força de
-     * movimento possível com no máx. 12% de aumento. Devolve [escala, força].
+     * movimento possível com no máx. 12% de aumento. Devolve [escala, força]. Busca binária (rápida).
      */
-    fun safe(motion: Motion, amount: Float): FloatArray = safeCache.getOrPut("$motion/$amount") {
-        if (personLayer == null) return@getOrPut floatArrayOf(1f, amount)
-        // simulação pequena (grade da máscara): onde o buraco do fundo aparece descoberto na tela?
-        val gw = 110; val gh = max(8, (110f * h / w).toInt())
-        fun mAt(x: Float, y: Float) = maskAt(x, y)
-        val person = BooleanArray(gw * gh) { mAt((it % gw + 0.5f) / gw, (it / gw + 0.5f) / gh) > 0.5f }
-        // o que cobre de verdade é a parte quase opaca do recorte (a borda meio transparente deixa o fundo passar)
-        val solid = BooleanArray(gw * gh) { mAt((it % gw + 0.5f) / gw, (it / gw + 0.5f) / gh) > 0.85f }
-        // buraco = pessoa + faixa fina (~1,2% + 1 célula)
-        val rr = 3
+    private fun compute(motion: Motion, amount: Float): FloatArray {
+        if (personLayer == null) return floatArrayOf(1f, amount)
+        // simulação pequena: onde o buraco do fundo aparece descoberto na tela?
+        val gw = 84; val gh = max(8, (84f * h / w).toInt())
+        val solid = BooleanArray(gw * gh) { maskAt((it % gw + 0.5f) / gw, (it / gw + 0.5f) / gh) > 0.85f }
+        val person = BooleanArray(gw * gh) { maskAt((it % gw + 0.5f) / gw, (it / gw + 0.5f) / gh) > 0.5f }
+        val rr = 2
         val hole = BooleanArray(gw * gh) { i -> val x = i % gw; val y = i / gw; var any = false
             for (dy in -rr..rr) for (dx in -rr..rr) { val xx = x + dx; val yy = y + dy; if (xx in 0 until gw && yy in 0 until gh && person[yy * gw + xx]) any = true }; any }
+        // pontos pré-calculados (só onde interessa)
+        val pSrc = ArrayList<FloatArray>()
+        for (j in 0 until gh * 2) for (i2 in 0 until gw * 2) if (solid[(j / 2) * gw + i2 / 2]) {
+            val x = (i2 + 0.5f) / (gw * 2); val y = (j + 0.5f) / (gh * 2); pSrc += floatArrayOf(x, y, depthPerson(x, y)) }
+        val hSrc = ArrayList<FloatArray>()
+        for (i in 0 until gw * gh) if (hole[i]) { val x = (i % gw + 0.5f) / gw; val y = (i / gw + 0.5f) / gh; hSrc += floatArrayOf(x, y, depthBg(x, y)) }
         val ax = pcx; val ay = pcy
-        fun visible(a: Float, S: Float): Int {
-            var worst = 0
-            val cov = BooleanArray(gw * gh); val hs = BooleanArray(gw * gh)
-            for (k in 0 until 24) {
-                val c = cam(motion, k / 24f, a)
-                java.util.Arrays.fill(cov, false); java.util.Arrays.fill(hs, false)
+        val cov = BooleanArray(gw * gh)
+        fun visible(a: Float, S: Float): Boolean {
+            for (k in 0 until 16) {
+                val c = cam(motion, k / 16f, a)
+                java.util.Arrays.fill(cov, false)
                 val pa = project(ax, ay, depthPerson(ax, ay), c)
-                // pessoa amostrada no dobro da resolução (sem furos ao crescer) e marcando 1 célula
-                for (j in 0 until gh * 2) for (i2 in 0 until gw * 2) {
-                    val x = (i2 + 0.5f) / (gw * 2); val y = (j + 0.5f) / (gh * 2)
-                    if (!solid[(j / 2) * gw + i2 / 2]) continue
-                    val p = project(x, y, depthPerson(x, y), c)
+                for (p0 in pSrc) {
+                    val p = project(p0[0], p0[1], p0[2], c)
                     val cx = ((pa[0] + (p[0] - pa[0]) * S) * gw).toInt(); val cy = ((pa[1] + (p[1] - pa[1]) * S) * gh).toInt()
                     if (cx in 0 until gw && cy in 0 until gh) cov[cy * gw + cx] = true
                 }
-                for (i in 0 until gw * gh) {
-                    val x = (i % gw + 0.5f) / gw; val y = (i / gw + 0.5f) / gh
-                    if (hole[i]) {
-                        val b = project(x, y, depthBg(x, y), c)
-                        val cx = (b[0] * gw).toInt(); val cy = (b[1] * gh).toInt()
-                        if (cx in 0 until gw && cy in 0 until gh) hs[cy * gw + cx] = true
-                    }
+                for (h0 in hSrc) {
+                    val b = project(h0[0], h0[1], h0[2], c)
+                    val cx = (b[0] * gw).toInt(); val cy = (b[1] * gh).toInt()
+                    if (cx in 0 until gw && cy in 0 until gh && !cov[cy * gw + cx]) return true
                 }
-                var n = 0; for (i in 0 until gw * gh) if (hs[i] && !cov[i]) n++
-                if (n > worst) worst = n
             }
-            return worst
+            return false
         }
-        val tol = 0   // ~0 (uma ou outra célula de borda)
-        var a = amount
-        repeat(14) {
-            var S = 1f
-            while (S <= 1.12f + 1e-4f) { if (visible(a, S) <= tol) return@getOrPut floatArrayOf(S, a); S += 0.015f }
-            a *= 0.85f    // nem crescendo 12% cobre: o movimento fica menor (chega no limite e volta)
+        fun minScale(a: Float): Float? {
+            if (!visible(a, 1f)) return 1f
+            if (visible(a, 1.12f)) return null
+            var lo = 1f; var hi = 1.12f
+            repeat(5) { val m = (lo + hi) / 2; if (visible(a, m)) lo = m else hi = m }
+            return hi
         }
-        floatArrayOf(1.12f, a)
+        minScale(amount)?.let { return floatArrayOf(it, amount) }
+        // nem crescendo 12% cobre: diminui o movimento (chega no limite e volta)
+        var lo = 0f; var hi = amount
+        repeat(6) { val m = (lo + hi) / 2; if (minScale(m) != null) lo = m else hi = m }
+        return floatArrayOf(minScale(lo) ?: 1.12f, lo)
     }
 
     /** Projeta um ponto (normalizado) de profundidade d para a tela (normalizado). */

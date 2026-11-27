@@ -92,7 +92,7 @@ class PartsTest {
         val parts = Parts.split(a)
         val pm = parts[Parts.Kind.PERSON]!!
         val r = StudioRenderer().apply {
-            flat = photo; use3D = true; motion = Scene3D.Motion.ORBIT; amount = 1.2f; period = 4f
+            flat = photo; use3D = true; motion = Scene3D.Motion.ORBIT; amount = 1.2f; period = 4f; blockingSafe = true
             scene = Scene3D(photo, { x, y -> pm[(y * a.h).toInt().coerceIn(0, a.h - 1) * a.w + (x * a.w).toInt().coerceIn(0, a.w - 1)] })
             popBox = Parts.bounds(parts[Parts.Kind.HANDS]!!, a.w, a.h)
             popCut = Matte.cut(photo, Parts.connectOutside(parts[Parts.Kind.HANDS]!!, pm, a.w, a.h, cardRect(1f, 1f), usedSide), a.w, a.h)
@@ -140,12 +140,15 @@ class PartsTest {
         Scene3D.debugHoleColor = Color.MAGENTA
         val sc = Scene3D(photo, { x, y -> pm[(y * a.h).toInt().coerceIn(0, a.h - 1) * a.w + (x * a.w).toInt().coerceIn(0, a.w - 1)] })
         Scene3D.debugHoleColor = null
+        val t0 = System.currentTimeMillis()
+        for (m in Scene3D.Motion.entries) sc.safe(m, 1.0f)
+        println("3D cálculo sem buracos: ${(System.currentTimeMillis() - t0) / Scene3D.Motion.entries.size} ms por movimento")
         val W = 270; val H = 360
         val frames = ArrayList<Bitmap>(); var safeWorst = 0
         for (safe in listOf(false, true)) {
             var worst = 0; var worstM = ""
             for (m in Scene3D.Motion.entries) {
-                val r = StudioRenderer().apply { flat = photo; scene = sc; use3D = true; motion = m; amount = 1.5f; period = 4f; noHoles = safe }
+                val r = StudioRenderer().apply { flat = photo; scene = sc; use3D = true; motion = m; amount = 1.5f; period = 4f; noHoles = safe; blockingSafe = true }
                 for (k in 0 until 16) {
                     val b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888); r.draw(Canvas(b), W.toFloat(), H.toFloat(), k * 0.25f)
                     val px = IntArray(W * H); b.getPixels(px, 0, W, 0, 0, W, H)
