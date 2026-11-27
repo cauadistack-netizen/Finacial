@@ -52,7 +52,8 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
         val hasPerson = sm > mask.size * 0.01f
         if (hasPerson) { pcx = sx / sm; pcy = sy / sm; pw = x1 - x0; ph = y1 - y0 }
 
-        personLayer = if (!hasPerson) null else cutout()
+        // recorte fino na resolução da foto (borda segue o contorno real, sem halo do fundo)
+        personLayer = if (!hasPerson) null else try { Matte.cut(photo, mask, mw, mh) } catch (_: Throwable) { cutout() }
         plate = if (!hasPerson) photo else inpaint()
     }
 

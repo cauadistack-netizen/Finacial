@@ -887,8 +887,8 @@ class StudioActivity : Activity() {
                     val keepProt = r.protectCut; val keepPop = r.popCut
                     // partes em resolução cheia (recortes nítidos)
                     partsA?.let { a ->
-                        Parts.union(popSel.mapNotNull { partMask(it) })?.let { m -> r.popCut = Parts.cutout(full, Parts.maskBitmap(connected(m, a), a.w, a.h)) }
-                        Parts.union(protectSel.mapNotNull { partMask(it) })?.let { m -> val raw = e.renderFull(color = false); r.protectCut = Parts.cutout(raw, Parts.maskBitmap(m, a.w, a.h)); raw.recycle() }
+                        Parts.union(popSel.mapNotNull { partMask(it) })?.let { m -> r.popCut = Matte.cut(full, connected(m, a), a.w, a.h) }
+                        Parts.union(protectSel.mapNotNull { partMask(it) })?.let { m -> val raw = e.renderFull(color = false); r.protectCut = Matte.cut(raw, m, a.w, a.h); raw.recycle() }
                     }
                     r.flat = full; r.use3D = false; r.partyPhoto = false
                     try { r.draw(Canvas(out), full.width.toFloat(), full.height.toFloat(), 0.6f) }
@@ -999,8 +999,8 @@ class StudioActivity : Activity() {
         val pop = Parts.union(popSel.mapNotNull { partMask(it) })
         scope.launch {
             val (pc, cc) = withContext(Dispatchers.Default) {
-                val pcut = prot?.let { m -> val raw = e.renderPreview(color = false); Parts.cutout(raw, Parts.maskBitmap(m, a.w, a.h)).also { raw.recycle() } }
-                val ccut = pop?.let { m -> Parts.cutout(flat, Parts.maskBitmap(connected(m, a), a.w, a.h)) }
+                val pcut = prot?.let { m -> val raw = e.renderPreview(color = false); Matte.cut(raw, m, a.w, a.h).also { raw.recycle() } }
+                val ccut = pop?.let { m -> Matte.cut(flat, connected(m, a), a.w, a.h) }
                 pcut to ccut
             }
             r.protectCut = pc; r.popCut = cc; r.popBox = pop?.let { Parts.bounds(it, a.w, a.h) }

@@ -92,7 +92,7 @@ class PartsTest {
             flat = photo; use3D = true; motion = Scene3D.Motion.ORBIT; amount = 1.2f; period = 4f
             scene = Scene3D(photo, { x, y -> pm[(y * a.h).toInt().coerceIn(0, a.h - 1) * a.w + (x * a.w).toInt().coerceIn(0, a.w - 1)] })
             popBox = Parts.bounds(parts[Parts.Kind.HANDS]!!, a.w, a.h)
-            popCut = Parts.cutout(photo, Parts.maskBitmap(Parts.connectOutside(parts[Parts.Kind.HANDS]!!, pm, a.w, a.h, cardRect(1f, 1f), usedSide), a.w, a.h))
+            popCut = Matte.cut(photo, Parts.connectOutside(parts[Parts.Kind.HANDS]!!, pm, a.w, a.h, cardRect(1f, 1f), usedSide), a.w, a.h)
         }
         val out = Bitmap.createBitmap(810 * 3, 1080, Bitmap.Config.ARGB_8888); val c = Canvas(out)
         for ((k, t) in listOf(0.3f, 1.3f, 2.6f).withIndex()) { c.save(); c.translate(k * 810f, 0f); c.clipRect(0f, 0f, 810f, 1080f); r.draw(c, 810f, 1080f, t); c.restore() }

@@ -153,27 +153,27 @@ object MakeupCatalog {
 
     /** Aplica a escolha de um item ao conjunto de opções (cor + estilo + intensidade padrão). */
     fun apply(o: BeautyOptions, it: Item): BeautyOptions = when (it.cat) {
-        Cat.LIP -> o.copy(enabled = true, lipColor = it.id, lip = if (o.lip == 0f) 0.75f else o.lip,
+        Cat.LIP -> o.copy(enabled = true, lipColor = it.id, lip = if (o.lip == 0f) 0.5f else o.lip,
             gloss = when (it.style) { 0 -> 0f; 1 -> 0.35f; 2 -> 0.9f; else -> 0.6f }, lipGradient = if (it.style == 3) 1f else 0f)
-        Cat.LIPLINER -> o.copy(enabled = true, lipLinerColor = it.id, lipLinerStyle = it.style, lipLiner = if (o.lipLiner == 0f) 0.7f else o.lipLiner)
+        Cat.LIPLINER -> o.copy(enabled = true, lipLinerColor = it.id, lipLinerStyle = it.style, lipLiner = if (o.lipLiner == 0f) 0.4f else o.lipLiner)
         Cat.BLUSH -> o.copy(enabled = true, blushColor = if (it.name.startsWith("Rubor natural")) BeautyOptions.RUBOR else it.id,
-            blush = if (o.blush == 0f) 0.55f else o.blush,
+            blush = if (o.blush == 0f) 0.36f else o.blush,
             blushStyle = when (it.style) { 2 -> BeautyOptions.RUBOR; 3 -> BeautyOptions.SUNBURN; else -> BeautyOptions.CLASSIC },
             blushLift = if (it.style == 1) 0.7f else 0f)
         Cat.HIGHLIGHT -> o.copy(enabled = true, highlightColor = it.id,
-            highlight = when (it.style) { 0 -> 0.5f; 3 -> 1f; else -> 0.8f },
+            highlight = when (it.style) { 0 -> 0.35f; 3 -> 0.7f; else -> 0.55f },
             glow = if (it.style == 1) maxOf(o.glow, 0.7f) else o.glow,
             highlightSparkle = if (it.style == 2) 1f else 0f)
         Cat.SHADOW -> o.copy(enabled = true, shadowColor = it.id,
-            shadow = when (it.style) { 0 -> 0.5f; 1 -> 0.85f; else -> 0.65f },
+            shadow = when (it.style) { 0 -> 0.35f; 1 -> 0.6f; else -> 0.45f },
             shadowSparkle = if (it.style == 2) 1f else 0f,
             liner = if (it.style == 3) maxOf(o.liner, 0.6f) else o.liner,
             linerColor = if (it.style == 3) it.id else o.linerColor, linerStyle = if (it.style == 3) 3 else o.linerStyle)
-        Cat.LINER -> o.copy(enabled = true, linerColor = it.id, linerStyle = it.style, liner = if (o.liner == 0f) 0.85f else o.liner)
-        Cat.MASCARA -> o.copy(enabled = true, mascaraColor = it.id, mascaraLevel = it.style, mascara = if (o.mascara == 0f) 0.85f else o.mascara)
-        Cat.BROW -> o.copy(enabled = true, browColor = it.id, browStyle = it.style, brow = if (o.brow == 0f) 0.6f else o.brow)
-        Cat.CONTOUR -> o.copy(enabled = true, contourColor = it.id, contourStyle = it.style, contour = if (o.contour == 0f) 0.55f else o.contour)
-        Cat.ART -> o.copy(enabled = true, artItem = it.id, art = if (o.art == 0f) 0.9f else o.art)
+        Cat.LINER -> o.copy(enabled = true, linerColor = it.id, linerStyle = it.style, liner = if (o.liner == 0f) 0.6f else o.liner)
+        Cat.MASCARA -> o.copy(enabled = true, mascaraColor = it.id, mascaraLevel = it.style, mascara = if (o.mascara == 0f) 0.65f else o.mascara)
+        Cat.BROW -> o.copy(enabled = true, browColor = it.id, browStyle = it.style, brow = if (o.brow == 0f) 0.42f else o.brow)
+        Cat.CONTOUR -> o.copy(enabled = true, contourColor = it.id, contourStyle = it.style, contour = if (o.contour == 0f) 0.35f else o.contour)
+        Cat.ART -> o.copy(enabled = true, artItem = it.id, art = if (o.art == 0f) 0.75f else o.art)
     }
 
     /** id de um item: cor [c] e estilo [st] (ordem de construção: cor × estilos). */

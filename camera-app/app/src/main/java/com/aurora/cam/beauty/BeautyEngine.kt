@@ -20,6 +20,9 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sqrt
 
+/** Bordas da make mais esfumadas (todas as máscaras de cor ficam ~35% mais suaves). */
+private const val SOFT = 1.35f
+
 /** Cor em Lab (L 0..100). */
 data class LabColor(val l: Float, val a: Float, val b: Float)
 
@@ -690,7 +693,7 @@ object BeautyEngine {
             // escurece multiplicando (mantém textura e subtom); cor muda só um pouco
             val ratio = (T.l / max(mL, 1f)).coerceIn(0.62f, 1f)
             val lK = if (o.contourStyle == 2) 0.55f else 0.9f
-            val skinS = gaussOf(c, skin, fw * 0.025f)   // máscara suave: sem borda dura no meio da bochecha
+            val skinS = gaussOf(c, skin, fw * 0.025f * SOFT)   // máscara suave: sem borda dura no meio da bochecha
             for (i in 0 until n) {
                 val xx = i % cw; val yy = i / cw
                 val fxq = ((xx - q / 2f) / q).coerceIn(0f, qw - 1f); val fyq = ((yy - q / 2f) / q).coerceIn(0f, qh - 1f)
@@ -725,7 +728,7 @@ object BeautyEngine {
                 }
                 FloatArray(n) { max(hull[it], up[it] * 0.7f) }
             } else hull
-            val mask = gaussOf(c, raw, fw * when (st) { 2 -> 0.005f; 4 -> 0.013f; 1 -> 0.007f; else -> 0.009f })
+            val mask = gaussOf(c, raw, SOFT * fw * when (st) { 2 -> 0.005f; 4 -> 0.013f; 1 -> 0.007f; else -> 0.009f })
             val strength = when (st) { 0 -> 0.4f; 1 -> 0.6f; 2 -> 0.55f; 3 -> 0.55f; else -> 0.3f }
             val idx = (0 until n).filter { hull[it] > 0.5f }
             val browL = if (idx.isNotEmpty()) median(idx.map { L[it] }) else mL - 20f
@@ -753,7 +756,7 @@ object BeautyEngine {
             val lid = FloatArray(n) { (lidA[it] - lidH[it]).coerceIn(0f, 1f) }
             val lash = gaussOf(c, c.lines(max(2f, (fw * 0.03f).toInt().toFloat()), LID_R.copyOf(9) to 1f, LID_L.copyOf(9) to 1f), fw * 0.025f)
             val lashMax = (lash.maxOrNull() ?: 1f) + 1e-6f
-            val lidF = gaussOf(c, lid, fw * 0.012f)
+            val lidF = gaussOf(c, lid, fw * 0.012f * SOFT)
             val lidVals = ArrayList<Float>(); for (i in 0 until n) if (lid[i] > 0.5f) lidVals += L[i]
             val lidL = if (lidVals.isNotEmpty()) median(lidVals) else mL
             for (i in 0 until n) {
@@ -773,7 +776,7 @@ object BeautyEngine {
             val inner = c.polys(LIPS_IN, hull = false)
             val lips = FloatArray(n) { (outer[it] - inner[it]).coerceIn(0f, 1f) }
             // borda bem esfumada (batom de verdade "espalha" um pouco), miolo cheio
-            var lipsF = gaussOf(c, lips, fw * 0.009f).let { m -> FloatArray(n) { i -> ((m[i] - 0.15f) / 0.6f).coerceIn(0f, 1f).let { v -> v * v * (3 - 2 * v) } } }
+            var lipsF = gaussOf(c, lips, fw * 0.009f * SOFT).let { m -> FloatArray(n) { i -> ((m[i] - 0.15f) / 0.6f).coerceIn(0f, 1f).let { v -> v * v * (3 - 2 * v) } } }
             val core = ArrayList<Int>(); for (i in 0 until n) if (lipsF[i] > 0.5f) core += i
             if (core.size > 20) {
                 val lipL = median(core.map { L[it] }); val lipA = median(core.map { A[it] }); val lipB = median(core.map { B[it] })
@@ -783,7 +786,7 @@ object BeautyEngine {
                     // degradê coreano: miolo do lábio com cor cheia, esfumando só perto da borda de fora
                     val depth = gaussOf(c, lips, fw * 0.022f)
                     wgt = FloatArray(n) { i -> (1f - gr) + gr * (0.12f + 0.88f * ((depth[i] - 0.45f) / 0.3f).coerceIn(0f, 1f).pow(0.8f)) }
-                    lipsF = gaussOf(c, lips, fw * 0.012f)
+                    lipsF = gaussOf(c, lips, fw * 0.012f * SOFT)
                 }
                 for (i in 0 until n) {
                     val lf = lipsF[i]
@@ -854,7 +857,7 @@ object BeautyEngine {
                 val nose = gaussOf(c, c.polys(NOSE_BRIDGE), fw * 0.02f)
                 bm = FloatArray(n) { i -> band[i] * (1f - 0.35f * nose[i]) * (skin[i] + nose[i] * 0.8f).coerceIn(0f, 1f) }
             } else {
-                bm = gaussOf(c, c.mc.toFloat(), fw * (0.05f + 0.02f * lift))
+                bm = gaussOf(c, c.mc.toFloat(), fw * (0.05f + 0.02f * lift) * SOFT)
             }
             val delta: LabColor? = BeautyOptions.BLUSH_DELTAS[o.blushColor]
                 ?: if (o.blushColor == BeautyOptions.FROM_PHOTO) cust?.blush else null
@@ -891,7 +894,7 @@ object BeautyEngine {
                 val cm = tmp.toFloat(); tmp.bmp.recycle()
                 for (i in 0 until n) if (cm[i] > hm0[i]) hm0[i] = cm[i]
             }
-            val hm = gaussOf(c, hm0, fw * 0.035f)
+            val hm = gaussOf(c, hm0, fw * 0.035f * SOFT)
             for (i in 0 until n) {
                 // brilho onde a luz bate (n·l) e onde ela reflete de volta para a câmera
                 val sheen = if (LT != null) (0.3f + 0.7f * (0.55f * LT.ndl[i] + 0.45f * (LT.spec[i] * 1.5f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
@@ -1116,7 +1119,7 @@ object BeautyEngine {
             lipC = LabColor(lab[0], lab[1], lab[2])
             o = o.copy(lip = (0.4f + (dE - 8f) / 25f).coerceIn(0.4f, 0.95f), lipColor = BeautyOptions.FROM_PHOTO)
             val line = c.lines(max(2f, (fw * 0.02f).toInt().toFloat()), LIPS_IN to 1f, closed = true)
-            val lineF = gaussOf(c, line, fw * 0.01f)
+            val lineF = gaussOf(c, line, fw * 0.01f * SOFT)
             val inn = li.filter { lineF[it] > 0.3f }
             val out = li.filter { lineF[it] <= 0.3f }
             var grad = 0f
