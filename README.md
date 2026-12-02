@@ -18,3 +18,14 @@ Aplicativo simples de finanças pessoais, gamificado, em um único arquivo (`ind
 
 Abra o `index.html` no navegador. Os dados ficam salvos no próprio navegador (localStorage).
 Quando publicado como Artifact no claude.ai, os dados ficam salvos na sua conta.
+
+## Beamwright (`mapping.html`)
+
+Projection mapping studio in a single file. Open `mapping.html` in a desktop browser connected to a projector.
+
+- **Surfaces**: corner-pin quads (true perspective), triangles, ellipses, free polygons, warp meshes for curved objects, black masks.
+- **Sources**: 14 animated generators, colour, gradient, text, test chart, image and video files, camera and screen capture.
+- **Per surface**: opacity, blend modes, colour correction, texture fit, soft-edge blending, beat / microphone pulse.
+- **Physics**: balls with gravity that collide with every surface outline, with each other and with invisible colliders; emitters, rain, burst tool, hit flash.
+- **Show control**: scenes with fades (keys 1-9), master level, blackout, test chart, fullscreen output with on-projector editing, second-window output.
+- **Editing**: snapping, rotate / scale handles, undo / redo, copy / paste, layer order, lock / solo, keyboard nudging, autosave, project copy / paste / file export.
