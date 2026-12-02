@@ -24,7 +24,9 @@ Quando publicado como Artifact no claude.ai, os dados ficam salvos na sua conta.
 Projection mapping studio in a single file. Open `mapping.html` in a desktop browser connected to a projector.
 
 - **Surfaces**: corner-pin quads (true perspective), triangles, ellipses, free polygons, warp meshes for curved objects, black masks.
-- **Sources**: 14 animated generators, colour, gradient, text, test chart, image and video files, camera and screen capture.
+- **Sources**: 26 animated generators with palette presets, colour, gradient, text, test chart, image and video files, camera and screen capture.
+- **GIFs**: animated GIFs with transparency from a file, from the phone keyboard (Tenor in Gboard), from a pasted Giphy / Tenor link, or from in-app Giphy / Tenor search with your own API key.
+- **Presets**: 11 ready-made shapes (star, heart, arrow, arch...) and 7 physics looks (snow, bubbles, sparks, zero-G...).
 - **Per surface**: opacity, blend modes, colour correction, texture fit, soft-edge blending, beat / microphone pulse.
 - **Physics**: balls with gravity that collide with every surface outline, with each other and with invisible colliders; emitters, rain, burst tool, hit flash.
 - **Show control**: scenes with fades (keys 1-9), master level, blackout, test chart, fullscreen output with on-projector editing, second-window output.

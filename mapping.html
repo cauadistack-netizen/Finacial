@@ -92,6 +92,14 @@ textarea{font:11px var(--f-data);height:70px;resize:vertical}
   font:10px/20px var(--f-data);text-align:center;color:var(--dim)}
 .src .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .src .kd{font:11px var(--f-data);color:var(--dim)}
+.drop{border:1px dashed var(--edit);border-radius:4px;padding:12px 10px;min-height:46px;background:var(--ink);font-size:13px;overflow:hidden;margin:4px 0}
+.drop:empty::before{content:attr(data-ph);color:var(--dim)}
+.drop img{max-height:40px}
+.gifs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:8px 0}
+.gif{padding:0;border:1px solid var(--line);border-radius:4px;background:var(--ink);cursor:pointer;aspect-ratio:1;overflow:hidden}
+.gif:hover{border-color:var(--edit)} .gif img{width:100%;height:100%;object-fit:cover;display:block}
+.pals{display:flex;flex-wrap:wrap;gap:4px} .pal{width:22px;height:22px;border-radius:50%;border:1px solid var(--line);cursor:pointer;padding:0}
+select.b{appearance:auto;padding:4px 6px}
 .meter{height:6px;background:var(--ink);border-radius:3px;overflow:hidden;flex:1}
 .meter i{display:block;height:100%;width:0;background:var(--live)}
 kbd{font:11px var(--f-data);background:var(--ink);border:1px solid var(--line);border-radius:3px;padding:1px 4px}
@@ -178,7 +186,32 @@ let audio={level:0,on:false},beat={t0:performance.now(),taps:[]};
 let trans=null,fadeK=1;
 const view={x:0,y:0,z:1};
 
-const GENS=['Plasma','Stripes','Checker','Static','Rays','Tunnel','Waves','Stars','Fire','Neon grid','Kaleido','Scanner','Strobe','Clouds'];
+const GENS=['Plasma','Stripes','Checker','Static','Rays','Tunnel','Waves','Stars','Fire','Neon grid','Kaleido','Scanner','Strobe','Clouds',
+  'Spiral','Dots','Bricks','Code rain','Lava','Lightning','Rainbow sweep','Rainbow swirl','Level bars','Radar','Diamonds','Glitch'];
+const PALS=[['Ice','#3ad6ff','#06324a'],['Sunset','#ffb52e','#7a1048'],['Candy','#ff4fa3','#2b0b5e'],['Lime','#b6ff3a','#06281a'],['Ember','#ffd36b','#c81d00'],
+  ['Ocean','#35f0c0','#0a1a6b'],['Gold','#ffe9a8','#5a3a00'],['Mono','#ffffff','#000000'],['Blood','#ff2a2a','#120000'],['Violet','#c79bff','#1b0638'],
+  ['Mint','#d8fff0','#0b6b55'],['Police','#ff2a2a','#1a3cff'],['Toxic','#e6ff00','#3b0a57'],['Peach','#ffd0b0','#b3305a']];
+const SHAPES={Star:n=>{const o=[];for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,r=i%2?.42:1;o.push([Math.cos(a)*r,Math.sin(a)*r])}return o},
+  Hexagon:()=>[...Array(6)].map((_,i)=>[Math.cos(i*Math.PI/3),Math.sin(i*Math.PI/3)]),
+  Octagon:()=>[...Array(8)].map((_,i)=>[Math.cos((i+.5)*Math.PI/4),Math.sin((i+.5)*Math.PI/4)]),
+  Pentagon:()=>[...Array(5)].map((_,i)=>[Math.cos(-Math.PI/2+i*Math.PI*2/5),Math.sin(-Math.PI/2+i*Math.PI*2/5)]),
+  Diamond:()=>[[0,-1],[.7,0],[0,1],[-.7,0]],
+  Arrow:()=>[[-1,-.3],[.2,-.3],[.2,-.75],[1,0],[.2,.75],[.2,.3],[-1,.3]],
+  Cross:()=>[[-.33,-1],[.33,-1],[.33,-.33],[1,-.33],[1,.33],[.33,.33],[.33,1],[-.33,1],[-.33,.33],[-1,.33],[-1,-.33],[-.33,-.33]],
+  Heart:()=>[...Array(28)].map((_,i)=>{const t=i/28*Math.PI*2;return[Math.pow(Math.sin(t),3),-(13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t))/16]}),
+  Arch:()=>{const o=[[-1,1]];for(let i=0;i<=12;i++){const a=Math.PI+i*Math.PI/12;o.push([Math.cos(a),Math.sin(a)*.9])}o.push([1,1],[.55,1]);
+    for(let i=12;i>=0;i--){const a=Math.PI+i*Math.PI/12;o.push([Math.cos(a)*.55,Math.sin(a)*.5])}o.push([-.55,1]);return o},
+  Bolt:()=>[[.2,-1],[-.6,.1],[-.05,.1],[-.3,1],[.6,-.2],[.05,-.2]],
+  Bubble:()=>{const o=[];for(let i=0;i<20;i++){const a=Math.PI*.62+i/20*Math.PI*1.9;o.push([Math.cos(a),Math.sin(a)*.75-.15])}o.push([-.75,1]);return o}};
+const PHYS={Pinball:{gravity:900,angle:90,bounce:.7,friction:.06,drag:.05,rmin:7,rmax:16,life:14,style:'ball',color:'rainbow',trails:.55,glow:true,walls:false,rain:0,ballCol:true},
+  Snow:{gravity:60,angle:80,bounce:.1,friction:.6,drag:.8,rmin:2,rmax:6,life:30,style:'ball',color:'white',trails:0,glow:true,walls:false,rain:30,ballCol:false},
+  Bubbles:{gravity:160,angle:270,bounce:.9,friction:0,drag:.4,rmin:8,rmax:30,life:20,style:'ring',color:'rainbow',trails:.2,glow:false,walls:false,rain:0,ballCol:true},
+  Sparks:{gravity:1400,angle:90,bounce:.55,friction:.02,drag:.1,rmin:3,rmax:7,life:4,style:'spark',color:'one',c:'#ffb52e',trails:.75,glow:true,walls:false,rain:0,ballCol:false},
+  'Zero-G':{gravity:0,angle:90,bounce:1,friction:0,drag:0,rmin:8,rmax:20,life:0,style:'ball',color:'rainbow',trails:.8,glow:true,walls:true,rain:0,ballCol:true},
+  Storm:{gravity:1800,angle:105,bounce:.25,friction:.1,drag:.05,rmin:2,rmax:4,life:6,style:'spark',color:'one',c:'#9fd0ff',trails:.4,glow:false,walls:false,rain:70,ballCol:false},
+  Marbles:{gravity:1200,angle:90,bounce:.45,friction:.15,drag:.05,rmin:14,rmax:30,life:0,style:'ball',color:'rainbow',trails:0,glow:false,walls:true,rain:0,ballCol:true}};
+let keys={giphy:'',tenor:''};try{Object.assign(keys,JSON.parse(localStorage.getItem('beamwright.keys'))||{})}catch(e){}
+const gifQ={prov:'giphy',type:'gifs',q:'',res:[],busy:false};
 const uid=()=>'i'+(P.seq++);
 const srcById=id=>P.sources.find(s=>s.id===id);
 const curS=()=>P.surfaces.find(s=>s.id===selId);
@@ -309,14 +342,28 @@ float gen(vec2 uv,float t){vec2 p=(uv-.5)*uScale;float r=length(p),a=atan(p.y,p.
  if(uGen==10){float k=3.14159/4.;float b=abs(mod(a+t*.2,k*2.)-k);vec2 q=r*vec2(cos(b),sin(b));return .5+.5*sin(q.x*18.-t*2.)*cos(q.y*22.+t);}
  if(uGen==11)return exp(-pow((uv.x-(.5+.48*sin(t)))*9./max(uScale,.2),2.));
  if(uGen==12)return step(.5,fract(t));
- return smoothstep(.25,.8,fbm(p*3.+vec2(t*.2,t*.07)));}
+ if(uGen==13)return smoothstep(.25,.8,fbm(p*3.+vec2(t*.2,t*.07)));
+ if(uGen==14)return smoothstep(.3,.7,.5+.5*sin(a*3.+r*22.-t*3.));
+ if(uGen==15){vec2 c=floor(p*8.);return 1.-smoothstep(0.,.06,length(fract(p*8.)-.5)-(.24+.16*sin(t*2.+c.x*1.3+c.y*2.1)));}
+ if(uGen==16){vec2 g=p*vec2(5.,10.);g.x+=.5*mod(floor(g.y),2.)+t*.2;vec2 f=abs(fract(g)-.5);return step(max(f.x,f.y),.44);}
+ if(uGen==17){float cl=floor(uv.x*30.*uScale),sp=hash(vec2(cl,1.))*.7+.3,v=fract(t*sp*.5-uv.y+hash(vec2(cl,7.)));
+   return pow(1.-v,3.)*(.45+.55*hash(vec2(cl,floor(uv.y*44.*uScale)+floor(t*6.))))*step(.12,fract(uv.x*30.*uScale));}
+ if(uGen==18)return smoothstep(.3,.7,fbm(p*2.+fbm(p*2.+t*.2)*2.));
+ if(uGen==19)return clamp(.03/abs(p.y+(fbm(vec2(p.x*3.,t*3.))-.5)*1.1)+.02/abs(p.y*.8+(fbm(vec2(p.x*5.+9.,t*4.))-.5)*1.4),0.,1.);
+ if(uGen==20)return (uv.x+uv.y*.4)*uScale+t*.2;
+ if(uGen==21)return r*2.-t*.3+a/6.2832;
+ if(uGen==22){float b=floor(uv.x*16.),hgt=.15+.85*abs(sin(t*2.+b*1.7))*(.5+.5*hash(vec2(b,floor(t*4.))));return step(1.-uv.y,hgt)*step(.14,fract(uv.x*16.))*step(.12,fract(uv.y*24.));}
+ if(uGen==23)return max(pow(fract(a/6.2832-t*.25),8.),.6*smoothstep(.05,0.,abs(fract(r*6.)-.5)));
+ if(uGen==24){vec2 g=abs(fract(p*5.+vec2(0.,t*.3))-.5);return step(g.x+g.y,.36);}
+ float rw=floor(uv.y*22.*uScale),tk=floor(t*9.),sh=hash(vec2(rw,tk));
+ return step(.55,sh)*step(.35,hash(vec2(floor(uv.x*9.+sh*9.),tk+rw)));}
 vec3 hueRot(vec3 c,float a){const vec3 k=vec3(.57735);float ca=cos(a),sa=sin(a);return c*ca+cross(k,c)*sa+k*dot(k,c)*(1.-ca);}
 void main(){vec2 uv=(uTexM*vec3(vUV,1.)).xy;float a=1.;vec3 c;
  if(uTile>.5)uv=fract(uv);else if(uKind==1&&(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.))a=0.;
  if(uKind==0)c=uC1;
  else if(uKind==1){vec4 t=texture2D(uTex,uv);c=t.rgb;a*=t.a;}
  else if(uKind==2){float g=clamp(dot(uv-.5,vec2(cos(uAngle),sin(uAngle)))+.5,0.,1.);c=mix(uC1,uC2,g);}
- else c=mix(uC2,uC1,clamp(gen(uv,uT),0.,1.));
+ else{float gv=gen(uv,uT);c=(uGen==20||uGen==21)?.5+.5*cos(6.2832*(gv+vec3(0.,.33,.67))):mix(uC2,uC1,clamp(gv,0.,1.));}
  c=(c-.5)*uContrast+.5;float l=dot(c,vec3(.299,.587,.114));c=mix(vec3(l),c,uSat);
  if(uHue!=0.)c=hueRot(c,uHue);c=mix(c,1.-c,uInv);c=clamp(c*uTint*uBright,0.,1.)+uFlash;
  vec4 f=uFeather;
@@ -343,8 +390,50 @@ function resizeStage(){const{w,h}=P.stage;glc.width=fxc.width=w;glc.height=fxc.h
 /* ================= sources runtime ================= */
 function rtOf(src){let r=RT[src.id];if(r)return r;r=RT[src.id]={tex:null,phase:0,dirty:true,ready:false,w:16,h:9};
   if(src.kind==='image'&&src.data){r.el=new Image();r.el.onload=()=>{r.ready=true;r.dirty=true;r.w=r.el.naturalWidth;r.h=r.el.naturalHeight};r.el.src=src.data}
+  if(src.kind==='gif'&&src.data){try{setGif(r,b64bytes(src.data))}catch(e){}}
   if(src.kind==='text'||src.kind==='grid'){r.el=document.createElement('canvas');r.el.width=1024;r.el.height=src.kind==='grid'?576:512;r.ready=true}
   return r}
+function b64bytes(u){const b=atob(u.slice(u.indexOf(',')+1)),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a.buffer}
+function parseGIF(buf){const d=new Uint8Array(buf);if(d.length<14||d[0]!==71||d[1]!==73||d[2]!==70)return null;
+  const w=d[6]|d[7]<<8,hh=d[8]|d[9]<<8,pf=d[10];let p=13,gct=null;if(pf&128){const n=3*(2<<(pf&7));gct=d.subarray(p,p+n);p+=n}
+  const frames=[];let g={delay:100,disp:0,tr:-1};
+  while(p<d.length){const b=d[p++];
+    if(b===0x21){const lbl=d[p++];if(lbl===0xF9&&d[p]===4){const fl=d[p+1];g={disp:(fl>>2)&7,delay:(d[p+2]|d[p+3]<<8)*10,tr:fl&1?d[p+4]:-1};p+=6}
+      else{while(p<d.length&&d[p])p+=d[p]+1;p++}}
+    else if(b===0x2C){const x=d[p]|d[p+1]<<8,y=d[p+2]|d[p+3]<<8,fw=d[p+4]|d[p+5]<<8,fh=d[p+6]|d[p+7]<<8,f=d[p+8];p+=9;let lct=null;
+      if(f&128){const n=3*(2<<(f&7));lct=d.subarray(p,p+n);p+=n}
+      const minCode=d[p++],start=p;while(p<d.length&&d[p])p+=d[p]+1;p++;
+      if(fw&&fh&&x+fw<=w&&y+fh<=hh&&minCode<12)frames.push({x,y,w:fw,h:fh,pal:lct||gct,inter:!!(f&64),minCode,start,delay:g.delay<20?100:g.delay,disp:g.disp,tr:g.tr});
+      g={delay:100,disp:0,tr:-1}}
+    else break}
+  return w&&hh&&w*hh<=16e6&&frames.length?{w,h:hh,frames,d}:null}
+const LZ={prefix:new Uint16Array(4096),suffix:new Uint8Array(4096),stack:new Uint8Array(4100)};
+function lzw(d,p,minCode,out){const clear=1<<minCode,eoi=clear+1,{prefix,suffix,stack}=LZ,n=out.length;
+  let size=minCode+1,mask=(1<<size)-1,avail=clear+2,old=-1,bits=0,cur=0,op=0,first=0,sp=0;
+  for(let i=0;i<clear;i++)suffix[i]=i;
+  while(op<n&&p<d.length){let bl=d[p++];if(!bl)return;
+    for(;bl>0;bl--){cur|=d[p++]<<bits;bits+=8;
+      while(bits>=size){let code=cur&mask;cur>>=size;bits-=size;
+        if(code===clear){size=minCode+1;mask=(1<<size)-1;avail=clear+2;old=-1;continue}
+        if(code===eoi)return;
+        if(old===-1){if(op<n)out[op++]=suffix[code];old=code;first=code;continue}
+        const inCode=code;if(code>=avail){stack[sp++]=first;code=old}
+        while(code>=clear&&sp<4098){stack[sp++]=suffix[code];code=prefix[code]}
+        first=suffix[code];stack[sp++]=first;
+        if(avail<4096){prefix[avail]=old;suffix[avail]=first;avail++;if((avail&mask)===0&&avail<4096){size++;mask=(1<<size)-1}}
+        old=inCode;while(sp>0){const v=stack[--sp];if(op<n)out[op++]=v}}}}}
+function setGif(r,buf){const g=parseGIF(buf);if(!g)return false;const cv=document.createElement('canvas');cv.width=g.w;cv.height=g.h;
+  r.el=cv;r.gif={g,i:-1,t:0,ctx:cv.getContext('2d',{willReadFrequently:true}),save:null};r.ready=true;r.dirty=true;r.w=g.w;r.h=g.h;return true}
+function gifStep(G){const fs=G.g.frames,c=G.ctx,pf=G.i>=0?fs[G.i]:null;G.i=(G.i+1)%fs.length;
+  if(G.i===0)c.clearRect(0,0,G.g.w,G.g.h);
+  else if(pf){if(pf.disp===2)c.clearRect(pf.x,pf.y,pf.w,pf.h);else if(pf.disp===3&&G.save)c.putImageData(G.save,pf.x,pf.y)}
+  const f=fs[G.i];if(!f.pal)return f.delay;if(f.disp===3)G.save=c.getImageData(f.x,f.y,f.w,f.h);
+  const idx=new Uint8Array(f.w*f.h);lzw(G.g.d,f.start,f.minCode,idx);
+  const img=c.getImageData(f.x,f.y,f.w,f.h),px=img.data,pal=f.pal;let rows=null;
+  if(f.inter){rows=[];for(const[a,st]of[[0,8],[4,8],[2,4],[1,2]])for(let y=a;y<f.h;y+=st)rows.push(y)}
+  for(let y=0;y<f.h;y++){let o=(rows?rows[y]:y)*f.w*4,k=y*f.w;
+    for(let x=0;x<f.w;x++,o+=4){const ci=idx[k+x];if(ci===f.tr)continue;px[o]=pal[ci*3];px[o+1]=pal[ci*3+1];px[o+2]=pal[ci*3+2];px[o+3]=255}}
+  c.putImageData(img,f.x,f.y);return f.delay}
 function attachVideo(src,stream,url){const r=rtOf(src),v=document.createElement('video');v.muted=true;v.loop=true;v.playsInline=true;
   if(stream)v.srcObject=stream;else v.src=url;v.onloadeddata=()=>{r.ready=true;r.w=v.videoWidth;r.h=v.videoHeight};v.play().catch(()=>{});r.el=v;r.live=true}
 function paintText(src,cv){const c=cv.getContext('2d');c.clearRect(0,0,cv.width,cv.height);
@@ -366,6 +455,7 @@ function updateSource(src,dt){const r=rtOf(src);r.phase+=dt*src.speed;
   if(src.kind==='gen'||src.kind==='color'||src.kind==='gradient'||!gl)return r;
   if(!r.el||!r.ready)return r;
   if(r.live){if(r.el.readyState<2)return r;r.dirty=true}
+  if(r.gif){const G=r.gif;G.t-=dt*1000*(Math.abs(src.speed)||1);let n=0;while(G.t<=0&&n++<4)G.t+=gifStep(G);if(G.t<-500)G.t=0;if(n)r.dirty=true}
   if(r.dirty){if(src.kind==='text')paintText(src,r.el);
     if(src.kind==='grid')paintChart(r.el.getContext('2d'),r.el.width,r.el.height,src.name);
     if(!r.tex){r.tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,r.tex);
@@ -591,6 +681,9 @@ function addShape(kind){const{w,h}=P.stage,cx=w/2+rand(-60,60),cy=h/2+rand(-40,4
     if(kind==='mesh'){toGrid(s,3,3);s.name='Mesh '+(P.surfaces.length+1)}
     if(kind==='collider'){s.src=null;s.name='Collider '+(P.surfaces.length+1);s.pts=[[cx-r*1.5,cy-12],[cx+r*1.5,cy-12],[cx+r*1.5,cy+12],[cx-r*1.5,cy+12]]}}
   P.surfaces.push(s);commit();select(s.id)}
+function addPreset(name){const{w,h}=P.stage,r=Math.min(w,h)*.2,cx=w/2+rand(-60,60),cy=h/2+rand(-40,40);
+  const s=newSurface('poly',SHAPES[name]().map(p=>[Math.round(cx+p[0]*r),Math.round(cy+p[1]*r)]),{name:name+' '+(P.surfaces.length+1),src:selSrc||(P.sources[0]&&P.sources[0].id)||null});
+  P.surfaces.push(s);commit();select(s.id)}
 function addEmitter(){const em={id:uid(),x:P.stage.w/2,y:80,angle:90,spread:30,speed:200,rate:8,on:true};P.emitters.push(em);selEm=em.id;selId=null;commit();setTab('physics')}
 function dupSurface(){const s=curS();if(!s)return;const c=clone(s);c.id=uid();c.name=s.name+' copy';c.pts=c.pts.map(p=>[p[0]+30,p[1]+30]);
   P.surfaces.splice(P.surfaces.indexOf(s)+1,0,c);commit();select(c.id,true)}
@@ -601,17 +694,58 @@ function reorder(d){const s=curS();if(!s)return;const i=P.surfaces.indexOf(s),j=
   P.surfaces.splice(i,1);P.surfaces.splice(j,0,s);commit();renderAll()}
 function xform(fn){const s=curS();if(!s)return;const b=bbox(s.pts);s.pts=s.pts.map(p=>fn(p,b).map(v=>Math.round(v*10)/10));commit();renderPane()}
 function pickFile(accept,cb){const f=$('#filePick');f.accept=accept;f.value='';f.onchange=()=>{if(f.files[0])cb(f.files[0])};f.click()}
+function autoPlace(src,w,hh,at){const sf=curS();
+  if(!at&&sf&&!sf.mask&&!sf.locked){sf.src=src.id;commit();renderAll();return}
+  at=at||[P.stage.w/2,P.stage.h/2];const k=Math.min(P.stage.w*.4/w,P.stage.h*.4/hh),W2=w*k/2,H2=hh*k/2;
+  const s=newSurface('quad',[[at[0]-W2,at[1]-H2],[at[0]+W2,at[1]-H2],[at[0]+W2,at[1]+H2],[at[0]-W2,at[1]+H2]],{src:src.id,name:src.name});
+  P.surfaces.push(s);selId=s.id;selVert=-1;commit();renderAll()}
 function loadMedia(file,at){const isV=file.type.startsWith('video/'),isI=file.type.startsWith('image/');
-  if(!isV&&!isI){toast('Drop an image or video file');return}
-  const src=newSource(isV?'video':'image',{name:file.name.replace(/\.[^.]+$/,'').slice(0,28),fileName:file.name});selSrc=src.id;
-  const place=(w,hh)=>{if(!at)return;const k=Math.min(P.stage.w*.4/w,P.stage.h*.4/hh),W2=w*k/2,H2=hh*k/2;
-    const s=newSurface('quad',[[at[0]-W2,at[1]-H2],[at[0]+W2,at[1]-H2],[at[0]+W2,at[1]+H2],[at[0]-W2,at[1]+H2]],{src:src.id,name:src.name});
-    P.surfaces.push(s);selId=s.id;commit();renderAll()};
-  if(isV){attachVideo(src,null,URL.createObjectURL(file));RT[src.id].el.addEventListener('loadeddata',()=>place(RT[src.id].w,RT[src.id].h),{once:true})}
-  else{const fr=new FileReader();fr.onload=()=>{if(file.size<3e6)src.data=fr.result;const r=rtOf(src);
-      if(!r.el){r.el=new Image();r.el.onload=()=>{r.ready=true;r.dirty=true;r.w=r.el.naturalWidth;r.h=r.el.naturalHeight;place(r.w,r.h)};r.el.src=fr.result}
-      else r.el.addEventListener('load',()=>place(r.w,r.h),{once:true});commit()};fr.readAsDataURL(file)}
-  commit();setTab('sources')}
+  if(file.type==='image/gif'||/\.gif$/i.test(file.name)){importBlob(file,file.name.replace(/\.[^.]+$/,''),at);return}
+  if(!isV&&!isI){toast('Use a GIF, image or video file');return}
+  const src=newSource(isV?'video':'image',{name:file.name.replace(/\.[^.]+$/,'').slice(0,28)||'Media',fileName:file.name});selSrc=src.id;
+  if(isV){attachVideo(src,null,URL.createObjectURL(file));RT[src.id].el.addEventListener('loadeddata',()=>autoPlace(src,RT[src.id].w,RT[src.id].h,at),{once:true})}
+  else{const r=rtOf(src),fr=new FileReader();fr.onload=()=>{if(file.size<3e6)src.data=fr.result;r.el=new Image();
+      r.el.onload=()=>{r.ready=true;r.dirty=true;r.w=r.el.naturalWidth;r.h=r.el.naturalHeight;autoPlace(src,r.w,r.h,at)};r.el.src=fr.result};fr.readAsDataURL(file)}
+  commit();renderAll()}
+async function importBlob(blob,name,at){let buf;try{buf=await blob.arrayBuffer()}catch(e){toast('That file could not be read');return}
+  const d=new Uint8Array(buf,0,Math.min(12,buf.byteLength)),type=blob.type||'';
+  if(d[0]===71&&d[1]===73&&d[2]===70){const src=newSource('gif',{name:(name||'GIF').slice(0,28)}),r=rtOf(src);let ok=false;try{ok=setGif(r,buf)}catch(e){}
+    if(!ok){P.sources=P.sources.filter(x=>x!==src);toast('That GIF could not be decoded');return}
+    if(buf.byteLength<3e6){const fr=new FileReader();fr.onload=()=>{src.data=fr.result;commit()};fr.readAsDataURL(new Blob([buf],{type:'image/gif'}))}
+    selSrc=src.id;autoPlace(src,r.w,r.h,at);toast(`GIF added, ${r.gif.g.frames.length} frames`);return}
+  const vid=type.startsWith('video/')||(d[4]===0x66&&d[5]===0x74&&d[6]===0x79&&d[7]===0x70)||(d[0]===0x1a&&d[1]===0x45);
+  if(vid)loadMedia(new File([buf],name||'Clip',{type:type.startsWith('video/')?type:'video/mp4'}),at);
+  else if(type.startsWith('image/')||d[0]===0x89||d[0]===0xff||(d[0]===0x52&&d[8]===0x57))loadMedia(new File([buf],name||'Image',{type:type.startsWith('image/')?type:'image/png'}),at);
+  else toast('That is not a GIF, image or video')}
+const NOLINK='Links are blocked in this hosted view. Save the GIF to your phone and add it as a file, or pick it from your keyboard.';
+async function importURL(u){u=u.trim();let url;try{url=new URL(u)}catch(e){toast('Paste a full link starting with https://');return}
+  if(!/^https?:$/.test(url.protocol)){toast('Paste a full link starting with https://');return}
+  const host=url.hostname;let name='Linked media';
+  if(/(^|\.)giphy\.com$/.test(host)){name='Giphy';if(!/^(media\d*|i)\./.test(host)){const seg=url.pathname.split('/').filter(Boolean).pop()||'';u=`https://i.giphy.com/${seg.split('-').pop().replace(/\..*$/,'')}.gif`}}
+  else if(/(^|\.)tenor\.com$/.test(host)){name='Tenor';if(!/^(media\d*|c)\./.test(host)){const id=(url.pathname.match(/-(\d+)\/?$/)||[])[1];
+      if(!id||!keys.tenor){toast('Tenor page links need a Tenor API key (add it under Search). Or pick the GIF from your keyboard, or save it and add the file.');return}
+      try{const j=await(await fetch(`https://tenor.googleapis.com/v2/posts?ids=${id}&key=${encodeURIComponent(keys.tenor)}&media_filter=gif`)).json();u=j.results[0].media_formats.gif.url}
+      catch(e){toast(TOP?'Tenor did not return that GIF. Check the API key.':NOLINK);return}}}
+  toast('Loading link…');
+  try{const r=await fetch(u);if(!r.ok)throw 0;const b=await r.blob();if(/html|json|text/.test(b.type))throw 0;await importBlob(b,name)}
+  catch(e){toast(TOP?'That link could not be loaded. Save the GIF and add it as a file instead.':NOLINK)}}
+async function gifSearch(){const k=keys[gifQ.prov];if(!k){toast('Add your '+(gifQ.prov==='giphy'?'Giphy':'Tenor')+' API key first');return}
+  gifQ.busy=true;gifQ.res=[];renderPane();const q=encodeURIComponent(gifQ.q.trim()),st=gifQ.type==='stickers';
+  try{if(gifQ.prov==='giphy'){const j=await(await fetch(`https://api.giphy.com/v1/${st?'stickers':'gifs'}/${q?'search':'trending'}?api_key=${encodeURIComponent(k)}&limit=30&rating=pg-13&q=${q}`)).json();
+      gifQ.res=(j.data||[]).map(g=>({t:(g.images.fixed_width_small||g.images.fixed_width).url,u:(g.images.downsized_medium||g.images.original).url,n:g.title||'Giphy'}))}
+    else{const j=await(await fetch(`https://tenor.googleapis.com/v2/${q?'search':'featured'}?key=${encodeURIComponent(k)}&limit=30&media_filter=gif,tinygif${st?'&searchfilter=sticker':''}&q=${q}`)).json();
+      gifQ.res=(j.results||[]).map(g=>({t:g.media_formats.tinygif.url,u:g.media_formats.gif.url,n:g.content_description||'Tenor'}))}
+    if(!gifQ.res.length)toast('No results. Check the search words and the API key.')}
+  catch(e){toast('Search failed. Check the connection and the API key.')}
+  gifQ.busy=false;renderPane()}
+function pasteBox(){const box=h('div',{id:'gifBox',class:'drop',contenteditable:'true',role:'textbox','aria-label':'GIF drop box','data-ph':'Tap here, then pick a GIF from your keyboard, or paste a GIF or link'});let bt;
+  box.addEventListener('input',()=>{clearTimeout(bt);bt=setTimeout(async()=>{const im=box.querySelector('img'),tx=box.textContent.trim();box.textContent='';
+    if(im){const u=im.src;try{const blob=u.startsWith('data:')?new Blob([b64bytes(u)],{type:u.slice(5,u.indexOf(';'))}):await(await fetch(u)).blob();importBlob(blob,'Keyboard GIF')}
+      catch(e){toast('The keyboard GIF could not be read. Save it to your phone and add the file instead.')}}
+    else if(/^https?:\/\/\S+$/.test(tx))importURL(tx)},450)});return box}
+document.addEventListener('paste',e=>{const t=e.target;if(t.closest&&t.closest('input,textarea'))return;const cd=e.clipboardData;if(!cd)return;
+  if(cd.files&&cd.files.length){e.preventDefault();for(const f of cd.files)loadMedia(f)}
+  else{const tx=(cd.getData('text/plain')||'').trim();if(/^https?:\/\/\S+$/.test(tx)){e.preventDefault();importURL(tx)}}});
 async function liveSource(kind){try{const md=navigator.mediaDevices;
     const st=kind==='webcam'?await md.getUserMedia({video:true}):await md.getDisplayMedia({video:true});
     const src=newSource(kind,{name:kind==='webcam'?'Camera':'Screen capture'});attachVideo(src,st);selSrc=src.id;commit();renderAll()}
@@ -670,6 +804,8 @@ function renderTools(){const T=$('#tools'),sx=T.scrollLeft;const B=(label,fn,o={
     h('span',{class:'sep'}),
     B('+ Quad',()=>addShape('quad'),{t:'Corner-pin surface (Q)'}),B('+ Triangle',()=>addShape('tri')),B('+ Ellipse',()=>addShape('ellipse')),
     B('+ Mesh',()=>addShape('mesh'),{t:'Warp grid for curved surfaces'}),
+    (()=>{const sl=h('select',{class:'b',id:'shapePick','aria-label':'Add a preset shape'},h('option',{value:'',text:'+ Shape…'}),Object.keys(SHAPES).map(n=>h('option',{value:n,text:n})));
+      sl.onchange=()=>{if(sl.value)addPreset(sl.value);sl.value=''};return sl})(),
     B('Draw shape',()=>setTool('draw'),{on:tool==='draw'&&!drawMask,t:'Draw a free polygon (D)'}),
     B('Draw mask',()=>setTool('draw',true),{on:tool==='draw'&&drawMask,t:'Draw a black mask (M)'}),
     B('+ Collider',()=>addShape('collider'),{cls:'phys',t:'Invisible wall for the physics'}),
@@ -737,13 +873,30 @@ function sourcesPane(){PANEL='sr';const o=[H3('Add source'),h('div',{class:'row'
     btn('Test chart',()=>{selSrc=newSource('grid',{name:'Test chart'}).id;commit();renderAll()}),
     btn('Image…',()=>pickFile('image/*',f=>loadMedia(f))),btn('Video…',()=>pickFile('video/*',f=>loadMedia(f))),
     btn('Camera',()=>liveSource('webcam')),btn('Screen',()=>liveSource('screen'))),
-    h('p',{class:'note',text:'You can also drop an image or video file onto the stage.'}),H3('Library')];
-  for(const s of P.sources){const r=RT[s.id],miss=(s.kind==='video'||s.kind==='webcam'||s.kind==='screen'||(s.kind==='image'&&!s.data))&&!(r&&r.el);
+    H3('GIFs · Tenor and Giphy'),pasteBox(),
+    h('div',{class:'row'},btn('GIF file…',()=>pickFile('image/gif,image/*,video/*',f=>loadMedia(f)),'on')),
+    (()=>{const li=h('input',{type:'text',id:'c-sr-link',placeholder:'https://giphy.com/gifs/…',inputmode:'url'});
+      return F('Link',li,btn('Load',()=>{if(li.value.trim()){importURL(li.value);li.value=''}}))})(),
+    h('p',{class:'note',text:'A new GIF goes onto the selected surface, or onto a new quad if nothing is selected. Animated GIFs keep their transparency.'})];
+  if(TOP){PANEL='gq';const ki=h('input',{type:'text',id:'c-gq-key',value:keys[gifQ.prov],placeholder:'Your API key',autocomplete:'off'});
+    ki.onchange=()=>{keys[gifQ.prov]=ki.value.trim();try{localStorage.setItem('beamwright.keys',JSON.stringify(keys))}catch(e){}};
+    const qi=h('input',{type:'text',id:'c-gq-q',value:gifQ.q,placeholder:'fire, neon, cat…'});qi.oninput=()=>gifQ.q=qi.value;qi.onkeydown=e=>{if(e.key==='Enter')gifSearch()};
+    o.push(H3('Search'),pick(gifQ,'prov','Library',[['giphy','Giphy'],['tenor','Tenor']],renderPane),pick(gifQ,'type','Kind',[['gifs','GIFs'],['stickers','Stickers (clear back)']]),
+      F('API key',ki),F('Find',qi,btn(gifQ.busy?'…':'Search',gifSearch,'on')),
+      h('p',{class:'note',text:gifQ.prov==='giphy'?'Free key from developers.giphy.com. Leave Find empty for trending. Results by GIPHY.':'Free key from the Google Cloud console (Tenor API). Leave Find empty for featured. Results by Tenor.'}));
+    if(gifQ.res.length)o.push(h('div',{class:'gifs'},gifQ.res.map(g=>h('button',{class:'gif',type:'button',title:g.n,onclick:()=>{toast('Loading GIF…');fetch(g.u).then(r=>r.blob()).then(b=>importBlob(b,g.n)).catch(()=>toast('That GIF could not be downloaded'))}},
+      h('img',{src:g.t,alt:g.n,loading:'lazy'})))));PANEL='sr'}
+  else o.push(h('p',{class:'note',text:'Links and in-app Giphy / Tenor search need internet access that this hosted view blocks. They work when you open mapping.html directly in your browser. Keyboard GIFs and saved files work here.'}));
+  o.push(H3('Library'));
+  for(const s of P.sources){const r=RT[s.id],miss=(s.kind==='video'||s.kind==='webcam'||s.kind==='screen'||((s.kind==='image'||s.kind==='gif')&&!s.data))&&!(r&&r.el);
     o.push(h('div',{class:'src'+(s.id===selSrc?' sel':''),onclick:()=>{selSrc=s.id;renderPane()}},swatch(s),h('span',{class:'nm',text:s.name}),
       h('span',{class:'kd',text:miss?'offline':s.kind})))}
   const s=srcById(selSrc);if(!s)return o;const d=()=>dirtySrc(s);
   o.push(H3('Edit source'),txt(s,'name','Name',d));
   const r=RT[s.id],live=['video','webcam','screen'].includes(s.kind);
+  if(s.kind==='gif'&&!s.data&&!(r&&r.el))o.push(h('p',{class:'note',text:'This GIF was too large to keep in the project. Link it again to bring it back.'}),
+    h('div',{class:'row'},btn('Relink GIF…',()=>pickFile('image/gif',f=>f.arrayBuffer().then(b=>{if(!setGif(rtOf(s),b))toast('That GIF could not be decoded');renderPane()})))));
+  if(s.kind==='gif')o.push(rng(s,'speed','Speed',.1,4,.05,1));
   if((live||(s.kind==='image'&&!s.data))&&!(r&&r.el))o.push(h('p',{class:'note',text:'This media is not stored in the project. Link it again to bring it back.'}),
     h('div',{class:'row'},s.kind==='video'||s.kind==='image'?btn('Relink file…',()=>pickFile(s.kind+'/*',f=>{if(s.kind==='video')attachVideo(s,null,URL.createObjectURL(f));
         else{const fr=new FileReader();fr.onload=()=>{if(f.size<3e6)s.data=fr.result;delete RT[s.id];const q=rtOf(s);if(!q.el){q.el=new Image();q.el.onload=()=>{q.ready=true;q.dirty=true};q.el.src=fr.result}renderPane()};fr.readAsDataURL(f)}
@@ -757,10 +910,12 @@ function sourcesPane(){PANEL='sr';const o=[H3('Add source'),h('div',{class:'row'
       chk(s,'bold','Bold',d),chk(s,'clearBg','Clear back',d))}
   if(['color','gradient','gen','text'].includes(s.kind))o.push(col(s,'c1',s.kind==='text'?'Text colour':'Colour A',()=>{d()}));
   if(['gradient','gen','text'].includes(s.kind))o.push(col(s,'c2',s.kind==='text'?'Back colour':'Colour B',d));
+  if(['gradient','gen'].includes(s.kind))o.push(F('Palettes',h('div',{class:'pals'},PALS.map(([n,a,b])=>h('button',{class:'pal',type:'button',title:n,'aria-label':n+' palette',style:`background:linear-gradient(135deg,${a} 50%,${b} 50%)`,onclick:()=>{s.c1=a;s.c2=b;commit();renderPane()}})))));
   o.push(h('div',{class:'row'},btn('Use on selected surface',()=>{const sf=curS();if(!sf){toast('Select a surface first');return}sf.src=s.id;sf.mask=false;commit();renderAll()},'on'),
     sureBtn('Delete source',()=>{P.sources=P.sources.filter(x=>x!==s);for(const sf of P.surfaces)if(sf.src===s.id)sf.src=null;dropSrcRT(s.id);selSrc=null;commit();renderAll()})));
   return o}
-function physicsPane(){PANEL='ph';const ph=P.physics,o=[H3('World'),chk(ph,'on','Running'),
+function physicsPane(){PANEL='ph';const ph=P.physics,o=[H3('Presets'),h('div',{class:'row'},Object.keys(PHYS).map(n=>btn(n,()=>{Object.assign(ph,PHYS[n]);balls=[];commit();save();renderPane();toast(n+' physics')}))),
+  H3('World'),chk(ph,'on','Running'),
   rng(ph,'gravity','Gravity',0,3000,10,900),rng(ph,'angle','Direction',0,360,1,90),rng(ph,'bounce','Bounce',0,1.2,.01,.7),
   rng(ph,'friction','Friction',0,1,.01,.06),rng(ph,'drag','Air drag',0,2,.01,.05),chk(ph,'walls','Stage walls'),chk(ph,'ballCol','Ball vs ball'),
   h('p',{class:'note',text:'Balls bounce off the outline of every surface with "Balls collide" on. Surfaces flash when hit.'}),
@@ -829,7 +984,7 @@ matchMedia('(max-width:860px)').addEventListener('change',()=>{renderAll();fitVi
 /* ================= keyboard ================= */
 let clip=null;
 addEventListener('keydown',e=>{const t=e.target,tg=t.tagName;
-  if(tg==='TEXTAREA'||tg==='SELECT'||(tg==='INPUT'&&t.type!=='range'&&t.type!=='checkbox')){if(e.key==='Escape')t.blur();return}
+  if(t.isContentEditable||tg==='TEXTAREA'||tg==='SELECT'||(tg==='INPUT'&&t.type!=='range'&&t.type!=='checkbox')){if(e.key==='Escape')t.blur();return}
   const k=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey,s=curS();
   if(k===' '){spaceDown=true;e.preventDefault();return}
   if(mod){if(k==='z'){e.preventDefault();undo(e.shiftKey?1:-1)}else if(k==='y'){e.preventDefault();undo(1)}
