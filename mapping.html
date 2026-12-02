@@ -149,6 +149,13 @@ body:not(.present) #exit{display:none}
   #pane.flush{padding-left:0;padding-right:0}
   .brand span{display:none}
 }
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:6px;margin:8px 0 12px}
+.tile{aspect-ratio:16/10;border:2px solid var(--line);border-radius:6px;background:var(--ink) center/cover no-repeat;padding:0;cursor:pointer;overflow:hidden;display:flex;align-items:flex-end;min-width:0}
+.tile span{width:100%;background:rgba(0,0,0,.62);color:#fff;font:600 12px/1.2 var(--f-label);letter-spacing:.04em;padding:3px 5px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile.on{border-color:var(--edit);box-shadow:0 0 0 2px var(--edit)}
+details.sec{border-top:1px solid var(--line);margin-top:8px}
+details.sec summary{font:600 13px/1 var(--f-label);letter-spacing:.14em;text-transform:uppercase;color:var(--dim);padding:12px 0;cursor:pointer}
+details.sec[open] summary{color:var(--text)}
 .chip{text-transform:none;letter-spacing:.02em}
 @media (prefers-reduced-motion:reduce){#exit{transition:none}}
 </style>
@@ -182,6 +189,7 @@ Object.assign(PT,{"Sound": "Som", "Music source": "Fonte da música", "Music fil
 Object.assign(PT,{"Handles": "Alças", "Show or hide the edit handles": "Mostrar ou esconder as alças de edição", "Fine move": "Ajuste fino", "Step": "Passo", "In this hosted view only music files work. Microphone and links need the page open in Chrome from its own address. Spotify and other streaming apps never share their sound with other apps.": "Nesta versão hospedada só arquivos de música funcionam. Microfone e links precisam da página aberta no Chrome pelo endereço próprio dela. Spotify e outros apps de streaming nunca compartilham o som com outros apps.", "In this hosted view, use GIF file: save the GIF from Tenor or Giphy to your phone, then pick it here.": "Nesta versão hospedada, use Arquivo GIF: salve o GIF do Tenor ou Giphy no celular e escolha aqui.", "Project file saved": "Arquivo do projeto salvo", "The file was not saved": "O arquivo não foi salvo", "Your work is kept on this device automatically, including images, GIFs and videos up to 80 MB each. Copy project carries images and GIFs under 3 MB.": "Seu trabalho fica salvo neste aparelho automaticamente, incluindo imagens, GIFs e vídeos de até 80 MB cada. Copiar projeto leva junto imagens e GIFs com menos de 3 MB.", "The graphics were reset by the device and have been restored": "Os gráficos foram reiniciados pelo aparelho e já foram restaurados"});
 Object.assign(PT,{"Lock all": "Travar tudo", "Lock every surface in place (K)": "Travar todas as superfícies no lugar (K)", "Everything is locked in place": "Tudo travado no lugar", "Unlocked, you can edit again": "Destravado, dá para editar de novo", "Use screen size": "Usar tamanho da tela", "Fill the whole screen": "Preencher a tela toda", "The stage is empty. Add your first surface:": "O palco está vazio. Adicione sua primeira superfície:", "Tap a surface once to select it, then drag it. Use two fingers to move or zoom the view.": "Toque uma vez na superfície para selecionar e depois arraste. Use dois dedos para mover ou dar zoom na visão.", "Present fills this display. Press E to show or hide the edit handles so you can align corners directly on the projection. Esc exits.": "Projetar ocupa a tela inteira e a imagem fica parada: sem zoom nem movimento da visão. Use o botão Alças para mostrar ou esconder os cantos de edição."});
 Object.assign(PT,{"Reopen last project": "Reabrir projeto anterior", "Last project reopened": "Projeto anterior reaberto", "There is no earlier project to reopen": "Não há projeto anterior para reabrir", "The app always opens with a clean stage. Your last project is kept: use Reopen last project to continue it.": "O app sempre abre com o palco limpo. Seu último projeto fica guardado: use Reabrir projeto anterior para continuar."});
+Object.assign(PT,{"Design": "Desenho", "Tap a picture to put it on this shape.": "Toque em um desenho para colocar nesta forma.", "GIF, photo or video…": "GIF, foto ou vídeo…", "Phrase": "Frase", "Write a phrase": "Escreva uma frase", "OK": "OK", "Solid colour": "Cor lisa", "Colours": "Cores", "More options": "Mais opções", "Position and shape": "Posição e formato", "Colour and brightness": "Cor e brilho", "Picture fit": "Encaixe do desenho", "React to music": "Reagir à música"});
 let lang='pt';try{lang=localStorage.getItem('beamwright.lang')||'pt'}catch(e){}
 const tr=s=>typeof s==='string'&&lang==='pt'&&PT[s]||s;
 const TRA={title:1,placeholder:1,'aria-label':1,'data-ph':1};
@@ -967,15 +975,48 @@ function vertFields(s){if(selVert<0||!s.pts[selVert])return null;const p=s.pts[s
   const mk=(i,l)=>{const n=h('input',{type:'number',id:'c-v-'+l,step:1,value:Math.round(p[i]*10)/10});n.onchange=()=>{s.pts[selVert][i]=+n.value;commit()};return n};
   return F(tr('Point')+' '+(selVert+1),mk(0,'x'),mk(1,'y'))}
 function syncVert(){const s=curS(),x=$('#c-v-x'),y=$('#c-v-y');if(s&&x&&y&&s.pts[selVert]){x.value=s.pts[selVert][0];y.value=s.pts[selVert][1]}}
+const openSec=new Set();let thumbs=null;
+function sec(title,kids){const d=h('details',{class:'sec'},h('summary',{text:title}),...kids.filter(Boolean));d.open=openSec.has(title);d.ontoggle=()=>{d.open?openSec.add(title):openSec.delete(title)};return d}
+function tile(label,on,bg,fn,raw){const t=h('button',{class:'tile'+(on?' on':''),type:'button',onclick:fn},raw?h('span',{raw:label}):h('span',{text:label}));if(bg)t.style.backgroundImage=`url("${bg}")`;return t}
+function genThumbs(){if(thumbs||!gl)return;thumbs=[];const W=128,Hh=80,cv=document.createElement('canvas');cv.width=W;cv.height=Hh;const c=cv.getContext('2d');
+  try{gl.viewport(0,0,W,Hh);gl.uniform2f(U.uRes,W,Hh);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,0,1,0,0,W,0,1,1,0,W,Hh,1,1,1,0,0,1,0,0,W,Hh,1,1,1,0,Hh,1,0,1]),gl.DYNAMIC_DRAW);
+    gl.uniform1i(U.uKind,3);gl.uniform3fv(U.uC1,hex2rgb('#3ad6ff'));gl.uniform3fv(U.uC2,hex2rgb('#1a0b46'));gl.uniform1f(U.uT,1.3);gl.uniform1f(U.uScale,1);gl.uniform1f(U.uAngle,0);
+    gl.uniformMatrix3fv(U.uTexM,false,[1,0,0,0,1,0,0,0,1]);gl.uniform1f(U.uTile,0);gl.uniform1f(U.uOp,1);gl.uniform1f(U.uBright,1);gl.uniform1f(U.uContrast,1);gl.uniform1f(U.uSat,1);
+    gl.uniform1f(U.uHue,0);gl.uniform1f(U.uInv,0);gl.uniform3fv(U.uTint,[1,1,1]);gl.uniform1f(U.uFlash,0);gl.uniform1f(U.uEllipse,0);gl.uniform4f(U.uFeather,0,0,0,0);gl.uniform1f(U.uMul,0);
+    gl.blendFunc(gl.ONE,gl.ZERO);gl.clearColor(0,0,0,1);
+    for(let i=0;i<GENS.length;i++){gl.uniform1i(U.uGen,i);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLES,0,6);c.drawImage(glc,0,glc.height-Hh,W,Hh,0,0,W,Hh);thumbs.push(cv.toDataURL('image/jpeg',.72))}}
+  catch(e){thumbs=null}
+  gl.viewport(0,0,P.stage.w,P.stage.h)}
+function mediaThumb(m){const r=RT[m.id];if(r&&r.gif&&r.gif.i<0)return null;if(!r||!r.el||!r.ready)return m.kind==='image'&&m.data&&m.data.length<400000?m.data:null;if(r.th)return r.th;
+  try{const cv=document.createElement('canvas');cv.width=128;cv.height=80;const c=cv.getContext('2d');c.fillStyle='#000';c.fillRect(0,0,128,80);c.drawImage(r.el,0,0,128,80);r.th=cv.toDataURL('image/jpeg',.72);
+    if(m.kind==='spectrum'||m.kind==='video'||m.kind==='webcam'||m.kind==='screen'){const t=r.th;r.th=null;return t}}catch(e){}
+  return r.th}
+function setDesign(s,i){const cur=s.src&&srcById(s.src),solo=cur&&cur.kind==='gen'&&P.surfaces.filter(x=>x.src===cur.id).length===1;
+  if(solo){cur.gen=i;cur.name=tr(GENS[i])}else s.src=newSource('gen',{name:tr(GENS[i]),gen:i,c1:cur&&cur.kind==='gen'?cur.c1:'#3ad6ff',c2:cur&&cur.kind==='gen'?cur.c2:'#12082e'}).id;
+  commit();renderAll()}
+function setSolid(s,color){const cur=s.src&&srcById(s.src);if(cur&&cur.kind==='color'&&P.surfaces.filter(x=>x.src===cur.id).length===1)cur.c1=color;else s.src=newSource('color',{c1:color}).id}
 function surfacePane(){PANEL='sf';const s=curS(),o=[];
   if(!s&&!P.surfaces.length){o.push(h('p',{class:'note',text:'The stage is empty. Add your first surface:'}),h('div',{class:'row'},btn('+ Quad',()=>addShape('quad'),'on'),btn('+ Ellipse',()=>addShape('ellipse')),btn('Draw shape',()=>setTool('draw')),hasPrev()?btn('Reopen last project',openPrev,'live on'):null,btn('Load demo',()=>{demoProject();loadProject(P)})),
     h('p',{class:'note',text:'Tap a surface once to select it, then drag it. Use two fingers to move or zoom the view.'}));return o}
   if(!s){o.push(h('p',{class:'note',text:'Select a surface on the stage to edit it. Drag corners to pin them to the real object; drag inside to move; the round handle rotates and the triangle scales.'}));return o}
-  o.push(H3(s.mask?'Mask':'Surface'),txt(s,'name','Name',()=>{const n=document.querySelector('.ly.sel .nm');if(n)n.textContent=s.name}));
-  if(!s.mask){o.push(pick(s,'src','Source',srcOpts(),renderAll),rng(s,'opacity','Opacity',0,1,.01,1),
-    pick(s,'blend','Blend',[['normal','Normal'],['add','Add'],['screen','Lighten (screen)'],['multiply','Multiply']]))}
-  if(s.type==='quad'&&!s.mask)o.push(pick(s,'shape','Shape',[['rect','Rectangle'],['ellipse','Ellipse']]));
-  o.push(H3('Geometry'));const vf=vertFields(s);if(vf)o.push(vf);
+  const cur=s.src&&srcById(s.src);
+  if(!s.mask){
+    const media=P.sources.filter(x=>['gif','image','video','text','spectrum','webcam','screen','grid','gradient'].includes(x.kind));
+    const ph=h('input',{type:'text',id:'c-sf-phrase',placeholder:'Write a phrase'}),okP=()=>{if(ph.value.trim())addPhrase(ph.value.trim())};ph.onkeydown=e=>{if(e.key==='Enter')okP()};
+    const cc=h('input',{type:'color',id:'c-sf-solid',value:cur&&cur.kind==='color'?cur.c1:'#ffffff'});cc.oninput=()=>setSolid(s,cc.value);cc.onchange=()=>{commit();renderPane()};
+    o.push(H3('Design'),h('p',{class:'note',text:'Tap a picture to put it on this shape.'}),
+      h('div',{class:'row'},btn('GIF, photo or video…',()=>pickFile('image/*,video/*',f=>loadMedia(f)),'on')),
+      F('Phrase',ph,btn('OK',okP)),F('Solid colour',cc),
+      h('div',{class:'tiles'},media.map(m=>tile(m.name,m.id===s.src,mediaThumb(m),()=>{s.src=m.id;commit();renderAll()},true)),
+        GENS.map((g,i)=>tile(g,!!cur&&cur.kind==='gen'&&cur.gen===i,thumbs&&thumbs[i],()=>setDesign(s,i)))));
+    if(cur&&['gen','gradient','spectrum','text'].includes(cur.kind))o.push(F('Colours',h('div',{class:'pals'},PALS.map(([n,a,b])=>h('button',{class:'pal',type:'button',title:n,
+      style:`background:linear-gradient(135deg,${a} 50%,${b} 50%)`,onclick:()=>{cur.c1=a;cur.c2=b;dirtySrc(cur);commit()}})))));
+    if(cur&&['gen','gif','text'].includes(cur.kind))o.push(rng(cur,'speed','Speed',.1,4,.05,1));
+    o.push(rng(s,'opacity','Opacity',0,1,.01,1))}
+  o.push(sec('More options',[txt(s,'name','Name',()=>{const n=document.querySelector('.ly.sel .nm');if(n)n.textContent=s.name}),
+    s.mask?null:pick(s,'src','Source',srcOpts(),renderAll),s.mask?null:pick(s,'blend','Blend',[['normal','Normal'],['add','Add'],['screen','Lighten (screen)'],['multiply','Multiply']]),
+    s.type==='quad'&&!s.mask?pick(s,'shape','Shape',[['rect','Rectangle'],['ellipse','Ellipse']]):null]));
+  o.push(sec('Position and shape',(()=>{const o=[],vf=vertFields(s);if(vf)o.push(vf);
   const nd=(dx,dy)=>()=>{if(s.locked||P.master.lock)return;const k=nudgeStep;if(selVert>=0&&s.pts[selVert]){s.pts[selVert][0]+=dx*k;s.pts[selVert][1]+=dy*k;syncVert()}else s.pts=s.pts.map(p=>[p[0]+dx*k,p[1]+dy*k]);commit()};
   const stp=h('select',{id:'c-sf-step','aria-label':'Step'},[.5,1,5,20].map(v=>h('option',{value:v,raw:v+' px'})));stp.value=nudgeStep;stp.onchange=()=>nudgeStep=+stp.value;
   o.push(F('Fine move',h('button',{class:'b sm',type:'button',raw:'←','aria-label':'Left',onclick:nd(-1,0)}),h('button',{class:'b sm',type:'button',raw:'↑','aria-label':'Top',onclick:nd(0,-1)}),
@@ -991,17 +1032,17 @@ function surfacePane(){PANEL='sf';const s=curS(),o=[];
   if(s.type==='grid'){const g={cols:s.cols,rows:s.rows};
     o.push(rng(g,'cols','Columns',1,8,1,null,()=>{toGrid(s,g.cols,s.rows)}),rng(g,'rows','Rows',1,8,1,null,()=>{toGrid(s,s.cols,g.rows)}),chk(s,'smooth','Smooth curve'))}
   if(s.type==='poly')o.push(h('p',{class:'note',text:'Double-click an edge to add a point. Select a point and press Delete to remove it.'}));
+return o})()));
   if(!s.mask){
-    o.push(H3('Colour'),rng(s,'bright','Brightness',0,2,.01,1),rng(s,'contrast','Contrast',0,2,.01,1),rng(s,'sat','Saturation',0,2,.01,1),
-      rng(s,'hue','Hue shift',-180,180,1,0),col(s,'tint','Tint'),chk(s,'invert','Invert'));
-    o.push(H3('Texture fit'),rng(s,'sx','Scale X',.1,4,.01,1),rng(s,'sy','Scale Y',.1,4,.01,1),rng(s,'ox','Offset X',-1,1,.005,0),rng(s,'oy','Offset Y',-1,1,.005,0),
-      rng(s,'rot','Rotate',-180,180,1,0),chk(s,'flipH','Flip H'),chk(s,'flipV','Flip V'),chk(s,'tile','Tile'));
-    o.push(H3('Soft edges'),rng(s,'fl','Left',0,.5,.005,0),rng(s,'fr','Right',0,.5,.005,0),rng(s,'ft','Top',0,.5,.005,0),rng(s,'fb','Bottom',0,.5,.005,0),
-      h('p',{class:'note',text:'Use soft edges to blend overlapping projectors or fade a surface into the wall.'}));
-    o.push(H3('React'),pick(s,'mod','Pulse with',[['none','Nothing'],['beat','Beat'],['bass','Bass'],['mid','Mid'],['tre','Treble'],['audio','Music level']]),
-      pick(s,'modTo','Change',[['bright','Brightness'],['zoom','Zoom pulse'],['hue','Hue'],['opacity','Opacity']]),rng(s,'modAmt','Depth',0,1,.01,.6))}
-  o.push(H3('Collision'),chk(s,'collide','Balls collide'),rng(s,'bounce','Bounciness',0,1.6,.01,1));
-  if(!s.mask)o.push(rng(s,'flash','Hit flash',0,1,.01,.6));
+    o.push(sec('Colour and brightness',[rng(s,'bright','Brightness',0,2,.01,1),rng(s,'contrast','Contrast',0,2,.01,1),rng(s,'sat','Saturation',0,2,.01,1),
+      rng(s,'hue','Hue shift',-180,180,1,0),col(s,'tint','Tint'),chk(s,'invert','Invert')]));
+    o.push(sec('Picture fit',[rng(s,'sx','Scale X',.1,4,.01,1),rng(s,'sy','Scale Y',.1,4,.01,1),rng(s,'ox','Offset X',-1,1,.005,0),rng(s,'oy','Offset Y',-1,1,.005,0),
+      rng(s,'rot','Rotate',-180,180,1,0),chk(s,'flipH','Flip H'),chk(s,'flipV','Flip V'),chk(s,'tile','Tile')]));
+    o.push(sec('Soft edges',[rng(s,'fl','Left',0,.5,.005,0),rng(s,'fr','Right',0,.5,.005,0),rng(s,'ft','Top',0,.5,.005,0),rng(s,'fb','Bottom',0,.5,.005,0),
+      h('p',{class:'note',text:'Use soft edges to blend overlapping projectors or fade a surface into the wall.'})]));
+    o.push(sec('React to music',[pick(s,'mod','Pulse with',[['none','Nothing'],['beat','Beat'],['bass','Bass'],['mid','Mid'],['tre','Treble'],['audio','Music level']]),
+      pick(s,'modTo','Change',[['bright','Brightness'],['zoom','Zoom pulse'],['hue','Hue'],['opacity','Opacity']]),rng(s,'modAmt','Depth',0,1,.01,.6)]))}
+  o.push(sec('Collision',[chk(s,'collide','Balls collide'),rng(s,'bounce','Bounciness',0,1.6,.01,1),s.mask?null:rng(s,'flash','Hit flash',0,1,.01,.6)]));
   return o}
 function swatch(s){const e=h('div',{class:'sw'});
   if(s.kind==='color')e.style.background=s.c1;else if(s.kind==='gradient'||s.kind==='gen')e.style.background=`linear-gradient(135deg,${s.c1},${s.c2})`;
@@ -1200,7 +1241,7 @@ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;fps+=(1/Math
   const isDemo=stored&&(stored.name===PT['Demo stage']||stored.name==='Demo stage')&&stored.surfaces&&stored.surfaces.length===6&&stored.sources&&stored.sources.length===7;
   if(stored&&stored.surfaces&&stored.surfaces.length&&!isDemo){try{const raw=localStorage.getItem(KEY);localStorage.removeItem(KEY);localStorage.setItem(KEY+'.prev',raw)}catch(e){}}
   P=blankProject();resizeStage();commit()
-  renderTools();renderAll();fitView();new ResizeObserver(()=>{if(!drag&&(fitted||present))fitView()}).observe(vp);
+  genThumbs();renderTools();renderAll();fitView();new ResizeObserver(()=>{if(!drag&&(fitted||present))fitView()}).observe(vp);
   if(!glOK)toast('WebGL is not available in this browser, so surfaces cannot be drawn.');
   requestAnimationFrame(frame)})();
 </script>
