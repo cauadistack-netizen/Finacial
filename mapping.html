@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Beamwright</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Barlow:wght@400;500&display=swap">
@@ -27,6 +27,7 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{height:100%}
+html{overflow:hidden;overscroll-behavior:none;touch-action:pan-x pan-y}
 body{margin:0;background:var(--panel);color:var(--text);font:14px/1.35 var(--f-body);overflow:hidden;
   display:grid;grid-template-columns:232px minmax(0,1fr) 328px;grid-template-rows:auto minmax(0,1fr);
   grid-template-areas:"top top top" "left view right"}
@@ -179,6 +180,7 @@ const $=s=>document.querySelector(s);
 const PT=Object.assign(Object.create(null),{"Plasma": "Plasma", "Stripes": "Listras", "Checker": "Xadrez", "Static": "Chuvisco", "Rays": "Raios", "Tunnel": "Túnel", "Waves": "Ondas", "Stars": "Estrelas", "Fire": "Fogo", "Neon grid": "Grade neon", "Kaleido": "Caleidoscópio", "Scanner": "Scanner", "Strobe": "Estrobo", "Clouds": "Nuvens", "Spiral": "Espiral", "Dots": "Bolinhas", "Bricks": "Tijolos", "Code rain": "Chuva de código", "Lava": "Lava", "Lightning": "Relâmpago", "Rainbow sweep": "Arco-íris", "Rainbow swirl": "Redemoinho arco-íris", "Level bars": "Barras de som", "Radar": "Radar", "Diamonds": "Losangos", "Glitch": "Glitch", "Ice": "Gelo", "Sunset": "Pôr do sol", "Candy": "Doce", "Lime": "Limão", "Ember": "Brasa", "Ocean": "Oceano", "Gold": "Ouro", "Mono": "Preto e branco", "Blood": "Sangue", "Violet": "Violeta", "Mint": "Menta", "Police": "Polícia", "Toxic": "Tóxico", "Peach": "Pêssego", "Star": "Estrela", "Hexagon": "Hexágono", "Octagon": "Octógono", "Pentagon": "Pentágono", "Diamond": "Losango", "Arrow": "Seta", "Cross": "Cruz", "Heart": "Coração", "Arch": "Arco", "Bolt": "Raio", "Bubble": "Balão", "Pinball": "Pinball", "Snow": "Neve", "Bubbles": "Bolhas", "Sparks": "Faíscas", "Zero-G": "Gravidade zero", "Storm": "Tempestade", "Marbles": "Bolas de gude", "Quad": "Quadro", "Polygon": "Polígono", "Mesh": "Malha", "Triangle": "Triângulo", "Ellipse": "Elipse", "Collider": "Barreira", "Mask": "Máscara", "Scene": "Cena", "Emitter": "Emissor", "Point": "Ponto", "copy": "cópia", "HELLO": "OLÁ", "Untitled show": "Show sem nome", "Demo stage": "Palco de demonstração", "Title text": "Texto do título", "Test chart": "Carta de teste", "Left wall": "Parede esquerda", "Box front": "Frente da caixa", "Roof": "Telhado", "Disc": "Disco", "Ramp": "Rampa", "Curved banner": "Faixa curva", "Full look": "Visual completo", "Color": "Cor", "Gradient": "Degradê", "Gen": "Gerador", "Image": "Imagem", "Video": "Vídeo", "Webcam": "Câmera", "Screen": "Tela", "Text": "Texto", "Grid": "Carta", "Gif": "GIF", "Media": "Mídia", "Clip": "Clipe", "Linked media": "Mídia do link", "Keyboard GIF": "GIF do teclado", "Camera": "Câmera", "Screen capture": "Captura de tela", ": tap to place points (": ": toque para marcar os pontos (", "Finish": "Concluir", "Cancel": "Cancelar", "A shape needs at least 3 points": "Uma forma precisa de pelo menos 3 pontos", "Use a GIF, image or video file": "Use um arquivo GIF, imagem ou vídeo", "That file could not be read": "Não foi possível ler esse arquivo", "That GIF could not be decoded": "Não foi possível decodificar esse GIF", "GIF added, frames: ": "GIF adicionado, quadros: ", "That is not a GIF, image or video": "Isso não é um GIF, imagem ou vídeo", "Links are blocked in this hosted view. Save the GIF to your phone and add it as a file, or pick it from your keyboard.": "Links são bloqueados nesta versão hospedada. Salve o GIF no celular e adicione como arquivo, ou escolha pelo teclado.", "Paste a full link starting with https://": "Cole um link completo começando com https://", "Tenor page links need a Tenor API key (add it under Search). Or pick the GIF from your keyboard, or save it and add the file.": "Links de página do Tenor precisam de uma chave de API do Tenor (adicione em Pesquisa). Ou escolha o GIF pelo teclado, ou salve e adicione o arquivo.", "Tenor did not return that GIF. Check the API key.": "O Tenor não devolveu esse GIF. Confira a chave de API.", "Loading link…": "Carregando link…", "That link could not be loaded. Save the GIF and add it as a file instead.": "Não foi possível carregar esse link. Salve o GIF e adicione como arquivo.", "Add your API key first: ": "Adicione primeiro sua chave de API: ", "No results. Check the search words and the API key.": "Nenhum resultado. Confira as palavras e a chave de API.", "Search failed. Check the connection and the API key.": "A pesquisa falhou. Confira a conexão e a chave de API.", "GIF drop box": "Caixa de GIF", "Tap here, then pick a GIF from your keyboard, or paste a GIF or link": "Toque aqui e escolha um GIF no teclado, ou cole um GIF ou link", "The keyboard GIF could not be read. Save it to your phone and add the file instead.": "Não foi possível ler o GIF do teclado. Salve no celular e adicione o arquivo.", " is not available here. Open the file in a desktop browser to use it.": " não está disponível aqui. Abra o arquivo em um navegador de computador para usar.", "Microphone is not available here. Use Beat sync instead, or open the file in a desktop browser.": "O microfone não está disponível aqui. Use a batida (BPM) ou abra o arquivo em um navegador de computador.", "The output window was blocked. Use Present for fullscreen on this display.": "A janela de saída foi bloqueada. Use Projetar para tela cheia nesta tela.", "Drag the output window to the projector, then double-click it for fullscreen": "Arraste a janela de saída até o projetor e dê dois cliques para tela cheia", "Reset": "Restaurar", "Tap again to confirm": "Toque de novo para confirmar", "Exit output": "Sair da projeção", "Select": "Selecionar", "Select and edit (V)": "Selecionar e editar (V)", "Burst": "Rajada", "Tap the stage to throw balls (X)": "Toque no palco para lançar bolas (X)", "+ Quad": "+ Quadro", "Corner-pin surface (Q)": "Superfície com 4 cantos (Q)", "+ Triangle": "+ Triângulo", "+ Ellipse": "+ Elipse", "+ Mesh": "+ Malha", "Warp grid for curved surfaces": "Grade de deformação para superfícies curvas", "Add a preset shape": "Adicionar forma pronta", "+ Shape…": "+ Forma…", "Draw shape": "Desenhar forma", "Draw a free polygon (D)": "Desenhar polígono livre (D)", "Draw mask": "Desenhar máscara", "Draw a black mask (M)": "Desenhar máscara preta (M)", "+ Collider": "+ Barreira", "Invisible wall for the physics": "Parede invisível para a física", "+ Emitter": "+ Emissor", "Undo": "Desfazer", "Redo": "Refazer", "Snap": "Ímã", "Snap to corners and edges (G). Hold Alt to bypass.": "Grudar em cantos e bordas (G). Segure Alt para ignorar.", "Fit": "Ajustar", "Fit stage to view (0)": "Ajustar palco à tela (0)", "Test": "Teste", "Alignment chart (T)": "Carta de alinhamento (T)", "Blackout": "Blackout", "Blackout (B)": "Blackout (B)", "Present": "Projetar", "Fullscreen output (F)": "Saída em tela cheia (F)", "No surfaces yet. Add a quad from the toolbar, then drag its corners onto the object you are projecting on.": "Nenhuma superfície ainda. Adicione um quadro pela barra e arraste os cantos até o objeto onde você projeta.", "Show / hide": "Mostrar / ocultar", "Solo": "Solo", "Lock": "Travar", "Surfaces · top first": "Superfícies · topo primeiro", "Up": "Subir", "Down": "Descer", "Duplicate": "Duplicar", "Delete": "Excluir", "None (collider only)": "Nenhuma (só barreira)", "Select a surface on the stage to edit it. Drag corners to pin them to the real object; drag inside to move; the round handle rotates and the triangle scales.": "Selecione uma superfície no palco para editar. Arraste os cantos para fixar no objeto real; arraste por dentro para mover; a alça redonda gira e o triângulo redimensiona.", "Surface": "Superfície", "Name": "Nome", "Source": "Fonte", "Opacity": "Opacidade", "Blend": "Mistura", "Normal": "Normal", "Add": "Somar", "Lighten (screen)": "Clarear (tela)", "Multiply": "Multiplicar", "Shape": "Forma", "Rectangle": "Retângulo", "Geometry": "Geometria", "Rotate 90°": "Girar 90°", "Mirror H": "Espelhar H", "Mirror V": "Espelhar V", "Centre": "Centralizar", "Fill stage": "Preencher palco", "Square up": "Endireitar", "To mesh": "Virar malha", "Add point": "Adicionar ponto", "Remove point": "Remover ponto", "Columns": "Colunas", "Rows": "Linhas", "Smooth curve": "Curva suave", "Double-click an edge to add a point. Select a point and press Delete to remove it.": "Dê dois cliques em uma borda para adicionar um ponto. Selecione um ponto e aperte Delete para remover.", "Colour": "Cor", "Brightness": "Brilho", "Contrast": "Contraste", "Saturation": "Saturação", "Hue shift": "Matiz", "Tint": "Tonalidade", "Invert": "Inverter", "Texture fit": "Ajuste da imagem", "Scale X": "Escala X", "Scale Y": "Escala Y", "Offset X": "Deslocar X", "Offset Y": "Deslocar Y", "Rotate": "Girar", "Flip H": "Virar H", "Flip V": "Virar V", "Tile": "Repetir", "Soft edges": "Bordas suaves", "Left": "Esquerda", "Right": "Direita", "Top": "Topo", "Bottom": "Base", "Use soft edges to blend overlapping projectors or fade a surface into the wall.": "Use bordas suaves para fundir projetores sobrepostos ou esmaecer a superfície na parede.", "React": "Reagir", "Pulse with": "Pulsar com", "Nothing": "Nada", "Beat (BPM)": "Batida (BPM)", "Microphone level": "Volume do microfone", "Depth": "Intensidade", "Collision": "Colisão", "Balls collide": "Bolas colidem", "Bounciness": "Elasticidade", "Hit flash": "Clarão ao bater", "Add source": "Adicionar fonte", "Generator": "Gerador", "Image…": "Imagem…", "Video…": "Vídeo…", "GIFs · Tenor and Giphy": "GIFs · Tenor e Giphy", "GIF file…": "Arquivo GIF…", "Link": "Link", "Load": "Carregar", "A new GIF goes onto the selected surface, or onto a new quad if nothing is selected. Animated GIFs keep their transparency.": "O GIF novo vai para a superfície selecionada, ou para um quadro novo se nada estiver selecionado. GIFs animados mantêm a transparência.", "Your API key": "Sua chave de API", "fire, neon, cat…": "fogo, neon, gato…", "Search": "Pesquisar", "Library": "Biblioteca", "Kind": "Tipo", "GIFs": "GIFs", "Stickers (clear back)": "Figurinhas (fundo transparente)", "API key": "Chave de API", "Find": "Buscar", "Free key from developers.giphy.com. Leave Find empty for trending. Results by GIPHY.": "Chave gratuita em developers.giphy.com. Deixe Buscar vazio para ver os populares. Resultados por GIPHY.", "Free key from the Google Cloud console (Tenor API). Leave Find empty for featured. Results by Tenor.": "Chave gratuita no console do Google Cloud (API do Tenor). Deixe Buscar vazio para ver os destaques. Resultados por Tenor.", "Loading GIF…": "Carregando GIF…", "That GIF could not be downloaded": "Não foi possível baixar esse GIF", "In this hosted view, use GIF file: save the GIF from Tenor or Giphy to your phone, then pick it. Keyboard GIFs, links and in-app search only work when the page is open in Chrome from its own address.": "Nesta versão hospedada, use Arquivo GIF: salve o GIF do Tenor ou Giphy no celular e escolha o arquivo. GIF pelo teclado, links e a pesquisa só funcionam com a página aberta no Chrome pelo endereço próprio dela.", "Edit source": "Editar fonte", "This GIF was too large to keep in the project. Link it again to bring it back.": "Este GIF era grande demais para ficar no projeto. Vincule de novo para trazer de volta.", "Relink GIF…": "Vincular GIF…", "Speed": "Velocidade", "This media is not stored in the project. Link it again to bring it back.": "Esta mídia não fica guardada no projeto. Vincule de novo para trazer de volta.", "Relink file…": "Vincular arquivo…", "Reconnect": "Reconectar", "Not available here": "Indisponível aqui", "Play / pause": "Tocar / pausar", "Restart": "Reiniciar", "Sound on / off": "Som liga / desliga", "Video muted": "Vídeo sem som", "Video sound on": "Som do vídeo ligado", "Pattern": "Padrão", "Scale": "Escala", "Angle": "Ângulo", "Typeface": "Fonte da letra", "Sans": "Sem serifa", "Serif": "Com serifa", "Impact": "Impact", "Script": "Cursiva", "Bold": "Negrito", "Clear back": "Fundo transparente", "Text colour": "Cor do texto", "Colour A": "Cor A", "Back colour": "Cor do fundo", "Colour B": "Cor B", "Palettes": "Paletas", "Use on selected surface": "Usar na superfície selecionada", "Select a surface first": "Selecione uma superfície primeiro", "Delete source": "Excluir fonte", "Effect": "Efeito", "None": "Nenhum", "Rainbow": "Arco-íris", "Pulse": "Pulsar", "Blink": "Piscar", "Neon sign": "Letreiro neon", "Wave": "Onda", "Ready phrases": "Frases prontas", "Tap a phrase to put it on the wall. It goes onto the selected surface, or onto a new quad.": "Toque em uma frase para colocar na parede. Ela vai para a superfície selecionada, ou para um quadro novo.", "Themes": "Temas", "Phrase added": "Frase adicionada", "Presets": "Predefinições", "World": "Mundo", "Running": "Ligada", "Gravity": "Gravidade", "Direction": "Direção", "Bounce": "Quique", "Friction": "Atrito", "Air drag": "Resistência do ar", "Stage walls": "Paredes do palco", "Ball vs ball": "Bola contra bola", "Balls bounce off the outline of every surface with \"Balls collide\" on. Surfaces flash when hit.": "As bolas quicam no contorno de toda superfície com \"Bolas colidem\" ligado. As superfícies piscam ao serem atingidas.", "Balls": "Bolas", "Min size": "Tamanho mín.", "Max size": "Tamanho máx.", "Lifetime s": "Duração (s)", "Max count": "Quantidade máx.", "Look": "Aparência", "Solid": "Cheia", "Ring": "Anel", "Spark": "Faísca", "White": "Branco", "Single colour": "Cor única", "Ball colour": "Cor das bolas", "Trails": "Rastros", "Glow": "Brilho neon", "Rain per s": "Chuva por s", "Burst size": "Tamanho da rajada", "Burst tool": "Ferramenta rajada", "Clear balls": "Limpar bolas", "Emitters": "Emissores", "No emitters. Add one and drag its pink handle on the stage.": "Nenhum emissor. Adicione um e arraste a alça rosa no palco.", "Emitting": "Emitindo", "Rate per s": "Taxa por s", "Aim": "Mira", "Spread": "Abertura", "Delete emitter": "Excluir emissor", "Scenes": "Cenas", "A scene stores every surface, emitter and physics setting. Recall with keys 1 to 9.": "Uma cena guarda todas as superfícies, emissores e ajustes de física. Chame com as teclas 1 a 9.", "Scene name": "Nome da cena", "Go": "Ir", "Store": "Gravar", "Stored into ": "Gravado em ", "Delete scene": "Excluir cena", "Save current look as scene": "Salvar visual atual como cena", "Fade time s": "Tempo de fade (s)", "Projector": "Projetor", "Present fullscreen": "Projetar em tela cheia", "Output window": "Janela de saída", "Present fills this display. Press E to show or hide the edit handles so you can align corners directly on the projection. Esc exits.": "Projetar ocupa esta tela inteira e tenta travar a tela deitada. Aperte E para mostrar ou esconder as alças e alinhar os cantos direto na projeção. Esc sai.", "Master": "Geral", "Hide cursor": "Esconder cursor", "Stage": "Palco", "Width": "Largura", "Height": "Altura", "Resolution": "Resolução", "Custom": "Personalizada", "Background": "Fundo", "Match the stage to your projector's native resolution for pixel-accurate mapping.": "Use no palco a resolução nativa do projetor para um mapeamento preciso.", "Rotate stage 90°": "Girar palco 90°", "Language": "Idioma", "Sound and beat": "Som e batida", "BPM": "BPM", "Tap": "Bater", "Microphone": "Microfone", "Stop": "Parar", "Listen": "Ouvir", "Paste a project here, then press Load pasted": "Cole um projeto aqui e toque em Carregar colado", "Project": "Projeto", "Copy project": "Copiar projeto", "Project copied to the clipboard": "Projeto copiado", "Select all and copy from the box below": "Selecione tudo e copie da caixa abaixo", "Load pasted": "Carregar colado", "Project loaded": "Projeto carregado", "That text is not a Beamwright project": "Esse texto não é um projeto do Beamwright", "Save file": "Salvar arquivo", "Open file…": "Abrir arquivo…", "Could not read that file": "Não foi possível ler esse arquivo", "Transfer": "Transferir", "New empty project": "Novo projeto vazio", "Load demo": "Carregar demonstração", "Your work is kept in this browser automatically. Images under 3 MB travel with the project; videos and cameras need relinking.": "Seu trabalho fica salvo neste navegador automaticamente. Imagens e GIFs com menos de 3 MB vão junto com o projeto; vídeos e câmeras precisam ser vinculados de novo.", "Select / burst tool": "Selecionar / rajada", "New quad": "Novo quadro", "Draw shape / mask": "Desenhar forma / máscara", "Arrows": "Setas", "Nudge point or surface (Shift ×10)": "Mover ponto ou superfície (Shift ×10)", "Next point": "Próximo ponto", "Undo / redo": "Desfazer / refazer", "Copy / paste surface": "Copiar / colar superfície", "Send back / bring forward": "Recuar / avançar", "Hide / lock": "Ocultar / travar", "Fit view": "Ajustar visão", "Space drag": "Espaço + arrastar", "Pan": "Mover a visão", "Wheel": "Rolagem", "Zoom": "Zoom", "Edit handles in output": "Alças de edição na projeção", "Blackout / test chart": "Blackout / carta de teste", "Pause physics": "Pausar física", "Recall scene": "Chamar cena", "Shortcuts": "Atalhos", "Layers": "Camadas", "Sources": "Fontes", "Physics": "Física", "Output": "Saída", "Edit handles on": "Alças de edição ligadas", "Edit handles off": "Alças de edição desligadas", "Physics running": "Física ligada", "Physics paused": "Física pausada", "Render error: ": "Erro de renderização: ", "balls": "bolas", "offline": "desconectada", "WebGL is not available in this browser, so surfaces cannot be drawn.": "O WebGL não está disponível neste navegador, então as superfícies não podem ser desenhadas."});
 Object.assign(PT,{"Sound": "Som", "Music source": "Fonte da música", "Music files…": "Arquivos de música…", "Device audio": "Áudio do aparelho", "Play": "Tocar", "Now playing": "Tocando agora", "Previous": "Anterior", "Next": "Próxima", "Volume": "Volume", "Levels": "Níveis", "Bass": "Grave", "Mid": "Médio", "Treble": "Agudo", "Beat": "Batida", "BPM heard": "BPM ouvido", "Sensitivity": "Sensibilidade", "Beat from": "Batida vem de", "Fixed BPM": "BPM fixo", "Music (automatic)": "Música (automático)", "On every beat": "A cada batida", "Throw balls": "Lançar bolas", "Balls per beat": "Bolas por batida", "Scene every N beats": "Cena a cada", "0 keeps the scene. With 8, the app jumps to the next saved scene every 8 beats.": "0 mantém a cena. Com 8, o app pula para a próxima cena salva a cada 8 batidas.", "Party mode": "Modo festa", "Party mode on: surfaces pulse with the bass and balls fly on the beat": "Modo festa ligado: as superfícies pulsam com o grave e as bolas voam na batida", "Reactions off": "Desligar reações", "Reactions off for every surface": "Reações desligadas em todas as superfícies", "Spectrum on the wall": "Espectro na parede", "Quick setup": "Ajuste rápido", "Party mode makes every surface pulse with the bass. For finer control, pick a surface and use React in the Surface tab.": "O modo festa faz todas as superfícies pulsarem com o grave. Para controle fino, escolha uma superfície e use Reagir na aba Superfície.", "Spotify, YouTube and other streaming apps do not let other apps read their sound. Play them out loud and use Microphone: the app listens through the phone. Music files and direct links (mp3, web radio) play right here.": "Spotify, YouTube e outros apps de streaming não deixam outros apps lerem o som deles. Toque a música em voz alta e use o Microfone: o app escuta pelo celular. Arquivos de música e links diretos (mp3, rádio web) tocam aqui mesmo.", "That link is from a streaming app, which blocks its sound. Play it out loud and use Microphone instead.": "Esse link é de um app de streaming, que bloqueia o som. Toque em voz alta e use o Microfone.", "That link could not be played. It must be a direct audio link (mp3 or web radio) that allows other sites to read it.": "Não foi possível tocar esse link. Precisa ser um link direto de áudio (mp3 ou rádio web) que permita leitura por outros sites.", "That audio file could not be played": "Não foi possível tocar esse arquivo de áudio", "The microphone is not available here. Use Music files in this view, or open mapping.html from an https address to use the microphone.": "O microfone não está disponível aqui. Use Arquivos de música nesta versão, ou abra o mapping.html por um endereço https para usar o microfone.", "Device audio is only available in desktop browsers, and you must tick \"share audio\" when choosing what to share.": "O áudio do aparelho só funciona em navegadores de computador, e é preciso marcar \"compartilhar áudio\" ao escolher o que compartilhar.", "Tap Play to start the music": "Toque em Tocar para iniciar a música", "Spectrum": "Espectro", "Style": "Estilo", "Bars": "Barras", "Mirrored bars": "Barras espelhadas", "Waveform": "Onda sonora", "Circle": "Círculo", "Music level": "Volume da música", "Change": "Alterar", "Zoom pulse": "Zoom", "Hue": "Matiz", "Nothing playing. Pick a source above.": "Nada tocando. Escolha uma fonte acima."});
 Object.assign(PT,{"Handles": "Alças", "Show or hide the edit handles": "Mostrar ou esconder as alças de edição", "Fine move": "Ajuste fino", "Step": "Passo", "In this hosted view only music files work. Microphone and links need the page open in Chrome from its own address. Spotify and other streaming apps never share their sound with other apps.": "Nesta versão hospedada só arquivos de música funcionam. Microfone e links precisam da página aberta no Chrome pelo endereço próprio dela. Spotify e outros apps de streaming nunca compartilham o som com outros apps.", "In this hosted view, use GIF file: save the GIF from Tenor or Giphy to your phone, then pick it here.": "Nesta versão hospedada, use Arquivo GIF: salve o GIF do Tenor ou Giphy no celular e escolha aqui.", "Project file saved": "Arquivo do projeto salvo", "The file was not saved": "O arquivo não foi salvo", "Your work is kept on this device automatically, including images, GIFs and videos up to 80 MB each. Copy project carries images and GIFs under 3 MB.": "Seu trabalho fica salvo neste aparelho automaticamente, incluindo imagens, GIFs e vídeos de até 80 MB cada. Copiar projeto leva junto imagens e GIFs com menos de 3 MB.", "The graphics were reset by the device and have been restored": "Os gráficos foram reiniciados pelo aparelho e já foram restaurados"});
+Object.assign(PT,{"Lock all": "Travar tudo", "Lock every surface in place (K)": "Travar todas as superfícies no lugar (K)", "Everything is locked in place": "Tudo travado no lugar", "Unlocked, you can edit again": "Destravado, dá para editar de novo", "Use screen size": "Usar tamanho da tela", "Fill the whole screen": "Preencher a tela toda", "The stage is empty. Add your first surface:": "O palco está vazio. Adicione sua primeira superfície:", "Tap a surface once to select it, then drag it. Use two fingers to move or zoom the view.": "Toque uma vez na superfície para selecionar e depois arraste. Use dois dedos para mover ou dar zoom na visão.", "Present fills this display. Press E to show or hide the edit handles so you can align corners directly on the projection. Esc exits.": "Projetar ocupa a tela inteira e a imagem fica parada: sem zoom nem movimento da visão. Use o botão Alças para mostrar ou esconder os cantos de edição."});
 let lang='pt';try{lang=localStorage.getItem('beamwright.lang')||'pt'}catch(e){}
 const tr=s=>typeof s==='string'&&lang==='pt'&&PT[s]||s;
 const TRA={title:1,placeholder:1,'aria-label':1,'data-ph':1};
@@ -204,7 +206,7 @@ let balls=[],emAcc={},rainAcc=0;
 const audio={on:false,kind:'',ctx:null,an:null,gain:null,node:null,el:null,stream:null,fft:null,td:null,level:0,bass:0,mid:0,tre:0,beatAt:-1e9,hist:[],iv:[],bpm:0,name:'',list:[],idx:0};
 let beat={t0:performance.now(),taps:[]},beatN=0,lastClk=0,sceneI=0;
 let trans=null,fadeK=1;
-const view={x:0,y:0,z:1};
+const view={x:0,y:0,z:1,r:1};let fitted=true;
 
 const GENS=['Plasma','Stripes','Checker','Static','Rays','Tunnel','Waves','Stars','Fire','Neon grid','Kaleido','Scanner','Strobe','Clouds',
   'Spiral','Dots','Bricks','Code rain','Lava','Lightning','Rainbow sweep','Rainbow swirl','Level bars','Radar','Diamonds','Glitch'];
@@ -254,12 +256,14 @@ function newSource(kind,extra){
   const s=Object.assign({id:uid(),name:tr(kind[0].toUpperCase()+kind.slice(1)),kind,c1:'#3ad6ff',c2:'#12082e',gen:0,speed:1,scale:1,angle:0,
     text:tr('HELLO'),font:'sans-serif',bold:true,clearBg:true,fx:'none'},extra||{});
   P.sources.push(s);return s}
-function blankProject(){return{v:1,name:tr('Untitled show'),seq:1,stage:{w:1920,h:1080,bg:'#000000'},surfaces:[],sources:[],emitters:[],scenes:[],
+function screenSize(){const d=Math.min(window.devicePixelRatio||1,3);let w=Math.round(screen.width*d),hh=Math.round(screen.height*d);if(hh>w)[w,hh]=[hh,w];
+  const k=Math.min(1,1920/w);w=Math.round(w*k/2)*2;hh=Math.round(hh*k/2)*2;return w>=320&&hh>=200?[w,hh]:[1920,1080]}
+function blankProject(){const[SW,SH]=screenSize();return{v:1,name:tr('Untitled show'),seq:1,stage:{w:SW,h:SH,bg:'#000000'},surfaces:[],sources:[],emitters:[],scenes:[],
   physics:{on:true,gravity:900,angle:90,bounce:.7,friction:.06,drag:.05,rmin:7,rmax:16,life:14,max:320,color:'rainbow',c:'#ffffff',
     trails:.55,glow:true,walls:false,ballCol:true,rain:0,burst:24,style:'ball'},
-  master:{level:1,blackout:false,test:false,fade:.6,bpm:120,hideCursor:true,sens:1.5,vol:1,beatSrc:'bpm',beatBurst:false,beatBurstN:10,sceneBeats:0}}}
+  master:{level:1,blackout:false,test:false,fade:.6,bpm:120,hideCursor:true,fill:true,lock:false,sens:1.5,vol:1,beatSrc:'bpm',beatBurst:false,beatBurstN:10,sceneBeats:0}}}
 function demoProject(){
-  P=blankProject();P.name=tr('Demo stage');
+  P=blankProject();P.stage.w=1920;P.stage.h=1080;P.name=tr('Demo stage');
   const plasma=newSource('gen',{name:'Plasma',gen:0,c1:'#3ad6ff',c2:'#5b12c9',scale:1.4}),
     rays=newSource('gen',{name:'Rays',gen:4,c1:'#ffb52e',c2:'#2a0612'}),
     neon=newSource('gen',{name:'Neon grid',gen:9,c1:'#ff4fa3',c2:'#080414',scale:1.6}),
@@ -604,7 +608,7 @@ function drawFx(){const ph=P.physics,W=fxc.width,Hh=fxc.height;fx.globalComposit
 
 /* ================= editor overlay ================= */
 const HS=matchMedia('(pointer:coarse)').matches?7:5;
-const S2V=p=>[p[0]*view.z+view.x,p[1]*view.z+view.y];
+const S2V=p=>[p[0]*view.z+view.x,p[1]*view.z*view.r+view.y];
 function handles(s){const b=bbox(s.pts),off=28/view.z;return{b,rot:[b.cx,b.y0-off],scl:[b.x1+off*.6,b.y1+off*.6]}}
 function drawOverlay(){const r=vp.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
   if(ov.width!==Math.round(r.width*dpr)||ov.height!==Math.round(r.height*dpr)){ov.width=Math.round(r.width*dpr);ov.height=Math.round(r.height*dpr)}
@@ -618,7 +622,7 @@ function drawOverlay(){const r=vp.getBoundingClientRect(),dpr=window.devicePixel
     if(s.type==='grid'){c.strokeStyle='rgba(58,214,255,.35)';c.lineWidth=1;const n=s.smooth?6:1;
       for(let i=1;i<s.cols;i++){c.beginPath();for(let j=0;j<=s.rows*n;j++){const q=S2V(gridPt(s,i,j/n));j?c.lineTo(q[0],q[1]):c.moveTo(q[0],q[1])}c.stroke()}
       for(let j=1;j<s.rows;j++){c.beginPath();for(let i=0;i<=s.cols*n;i++){const q=S2V(gridPt(s,i/n,j));i?c.lineTo(q[0],q[1]):c.moveTo(q[0],q[1])}c.stroke()}}
-    if(s.locked)continue;
+    if(s.locked||P.master.lock)continue;
     s.pts.forEach((p,i)=>{const q=S2V(p);c.fillStyle=i===selVert?'#3ad6ff':'#0a0d13';c.strokeStyle='#3ad6ff';c.lineWidth=1.5;
       c.beginPath();c.rect(q[0]-HS,q[1]-HS,HS*2,HS*2);c.fill();c.stroke()});
     const hd=handles(s),rq=S2V(hd.rot),sq=S2V(hd.scl),tc=S2V([hd.b.cx,hd.b.y0]);
@@ -642,10 +646,11 @@ function drawOverlay(){const r=vp.getBoundingClientRect(),dpr=window.devicePixel
       c.font='11px monospace';c.fillStyle='#3ad6ff';c.textAlign='center';c.fillText(Math.round(p[0])+', '+Math.round(p[1]),lx,ly+R+14)}}}
 
 /* ================= view + pointer ================= */
-function applyView(){stageEl.style.transform=`translate(${view.x}px,${view.y}px) scale(${view.z})`}
+function applyView(){stageEl.style.transform=`translate(${view.x}px,${view.y}px) scale(${view.z},${view.z*view.r})`}
 function fitView(){const r=vp.getBoundingClientRect(),pad=present?0:22,{w,h}=P.stage;if(!r.width||!r.height)return;
-  view.z=Math.min((r.width-pad*2)/w,(r.height-pad*2)/h);view.x=(r.width-w*view.z)/2;view.y=(r.height-h*view.z)/2;applyView()}
-function toStage(e){const r=vp.getBoundingClientRect();return[(e.clientX-r.left-view.x)/view.z,(e.clientY-r.top-view.y)/view.z]}
+  fitted=true;const fr=(r.height/h)/(r.width/w);if(present&&P.master.fill&&fr>.6&&fr<1.6){view.z=r.width/w;view.r=fr;view.x=0;view.y=0;applyView();return}
+  view.r=1;view.z=Math.min((r.width-pad*2)/w,(r.height-pad*2)/h);view.x=(r.width-w*view.z)/2;view.y=(r.height-h*view.z)/2;applyView()}
+function toStage(e){const r=vp.getBoundingClientRect();return[(e.clientX-r.left-view.x)/view.z,(e.clientY-r.top-view.y)/(view.z*view.r)]}
 let drag=null,hoverP=null,snapMark=null,spaceDown=false;const ptrs=new Map();let pinch=null;
 function snapTargets(skip){const t=[],{w,h}=P.stage;for(const x of[0,w/2,w])for(const y of[0,h/2,h])t.push([x,y]);
   for(const s of P.surfaces)if(s!==skip&&s.visible)for(const p of s.pts)t.push(p);return t}
@@ -657,36 +662,36 @@ function pickSurface(p){for(let i=P.surfaces.length-1;i>=0;i--){const s=P.surfac
 function select(id,keepTab){selId=id;selVert=-1;selEm=null;if(id&&!keepTab&&tab!=='surface'&&(tab!=='layers'||!isNarrow()))setTab('surface');else renderAll()}
 vp.addEventListener('pointerdown',e=>{if(e.target.closest('button'))return;
   try{vp.setPointerCapture(e.pointerId)}catch(x){}ptrs.set(e.pointerId,[e.clientX,e.clientY]);
-  if(ptrs.size===2){const a=[...ptrs.values()];pinch={d:Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1]),cx:(a[0][0]+a[1][0])/2,cy:(a[0][1]+a[1][1])/2,v:{...view}};
+  if(ptrs.size===2){if(present){if(drag&&drag.orig){const s=curS();if(s)s.pts=drag.orig}drag=null;return}const a=[...ptrs.values()];pinch={d:Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1]),cx:(a[0][0]+a[1][0])/2,cy:(a[0][1]+a[1][1])/2,v:{...view}};
     if(drag&&drag.orig){const s=curS();if(s)s.pts=drag.orig}drag=null;return}
   const p=toStage(e),th=(e.pointerType==='touch'?20:11)/view.z,near=(q)=>Math.hypot(q[0]-p[0],q[1]-p[1])<th;
-  if(e.button===1||spaceDown){drag={t:'pan',sx:e.clientX,sy:e.clientY,v:{...view}};return}
+  if((e.button===1||spaceDown)&&!present){drag={t:'pan',sx:e.clientX,sy:e.clientY,v:{...view}};return}
   if(present&&!editOut)return;
   if(tool==='burst'){burst(p);drag={t:'burst',last:performance.now()};return}
   if(tool==='draw'){if(drawPts.length>2&&near(drawPts[0])){finishDraw();return}drawPts.push(snapPt(p,null,e));showHint();return}
-  const s=curS();
-  if(s&&!s.locked){let vi=-1,bd=th;s.pts.forEach((q,i)=>{const d=Math.hypot(q[0]-p[0],q[1]-p[1]);if(d<bd){bd=d;vi=i}});
+  const s=curS(),LK=P.master.lock;
+  if(s&&!s.locked&&!LK){let vi=-1,bd=th;s.pts.forEach((q,i)=>{const d=Math.hypot(q[0]-p[0],q[1]-p[1]);if(d<bd){bd=d;vi=i}});
     if(vi>=0){selVert=vi;drag={t:'vert',i:vi,off:[s.pts[vi][0]-p[0],s.pts[vi][1]-p[1]]};renderPane();return}
     const hd=handles(s);
     if(near(hd.rot)){drag={t:'rot',orig:clone(s.pts),c:[hd.b.cx,hd.b.cy],a0:Math.atan2(p[1]-hd.b.cy,p[0]-hd.b.cx)};return}
     if(near(hd.scl)){drag={t:'scl',orig:clone(s.pts),c:[hd.b.cx,hd.b.cy],d0:Math.hypot(p[0]-hd.b.cx,p[1]-hd.b.cy)};return}}
-  for(const em of P.emitters)if(near([em.x,em.y])){selEm=em.id;selId=null;drag={t:'em',em,off:[em.x-p[0],em.y-p[1]]};if(tab!=='physics')setTab('physics');else renderAll();return}
+  for(const em of P.emitters)if(near([em.x,em.y])){selEm=em.id;selId=null;if(!LK)drag={t:'em',em,off:[em.x-p[0],em.y-p[1]]};if(tab!=='physics')setTab('physics');else renderAll();return}
   const hit=pickSurface(p);
-  if(hit){if(hit.id!==selId)select(hit.id);if(!hit.locked)drag={t:'move',orig:clone(hit.pts),p0:p,moved:false};return}
+  if(hit){const was=hit.id===selId,touch=e.pointerType==='touch';if(!was)select(hit.id);if(!hit.locked&&!LK&&(was||!touch))drag={t:'move',orig:clone(hit.pts),p0:p,moved:false,th:touch?9:3};return}
   if(selId||selEm){selId=null;selEm=null;selVert=-1;renderAll()}
-  drag={t:'pan',sx:e.clientX,sy:e.clientY,v:{...view}}});
+  if(e.pointerType!=='touch'&&!present)drag={t:'pan',sx:e.clientX,sy:e.clientY,v:{...view}}});
 vp.addEventListener('pointermove',e=>{if(present)pokeExit();
   if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,[e.clientX,e.clientY]);
   if(pinch&&ptrs.size>=2){const a=[...ptrs.values()],d=Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1]),cx=(a[0][0]+a[1][0])/2,cy=(a[0][1]+a[1][1])/2,
       r=vp.getBoundingClientRect(),k=d/pinch.d,z=clamp(pinch.v.z*k,.05,12),kk=z/pinch.v.z;
-    view.z=z;view.x=cx-r.left-(pinch.cx-r.left-pinch.v.x)*kk;view.y=cy-r.top-(pinch.cy-r.top-pinch.v.y)*kk;applyView();return}
+    view.z=z;view.x=cx-r.left-(pinch.cx-r.left-pinch.v.x)*kk;view.y=cy-r.top-(pinch.cy-r.top-pinch.v.y)*kk;fitted=false;applyView();return}
   const p=toStage(e);hoverP=p;if(!drag)return;const s=curS();
-  if(drag.t==='pan'){view.x=drag.v.x+e.clientX-drag.sx;view.y=drag.v.y+e.clientY-drag.sy;applyView()}
+  if(drag.t==='pan'){view.x=drag.v.x+e.clientX-drag.sx;view.y=drag.v.y+e.clientY-drag.sy;fitted=false;applyView()}
   else if(drag.t==='burst'){const n=performance.now();if(n-drag.last>60){drag.last=n;for(let i=0;i<3;i++)spawn(p[0],p[1],rand(0,360),rand(60,300))}}
   else if(drag.t==='em'){drag.em.x=Math.round(p[0]+drag.off[0]);drag.em.y=Math.round(p[1]+drag.off[1])}
   else if(!s)return;
   else if(drag.t==='vert'){const q=snapPt([p[0]+drag.off[0],p[1]+drag.off[1]],s,e);s.pts[drag.i]=[Math.round(q[0]*10)/10,Math.round(q[1]*10)/10];syncVert()}
-  else if(drag.t==='move'){let dx=p[0]-drag.p0[0],dy=p[1]-drag.p0[1];if(Math.hypot(dx,dy)*view.z>3)drag.moved=true;if(!drag.moved)return;
+  else if(drag.t==='move'){let dx=p[0]-drag.p0[0],dy=p[1]-drag.p0[1];if(Math.hypot(dx,dy)*view.z>drag.th)drag.moved=true;if(!drag.moved)return;
     snapMark=null;if(snapOn&&!e.altKey){const th=10/view.z,T=snapTargets(s);let bd=th;
       for(const o of drag.orig)for(const t of T){const ex=t[0]-(o[0]+dx),ey=t[1]-(o[1]+dy),d=Math.hypot(ex,ey);if(d<bd){bd=d;snapMark=t;drag.adj=[ex,ey]}}
       if(snapMark){dx+=drag.adj[0];dy+=drag.adj[1]}}
@@ -698,7 +703,7 @@ vp.addEventListener('pointermove',e=>{if(present)pokeExit();
 function endPtr(e){ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(!drag)return;const d=drag;drag=null;snapMark=null;
   if(d.t!=='pan'&&d.t!=='burst')commit()}
 vp.addEventListener('pointerup',endPtr);vp.addEventListener('pointercancel',endPtr);
-vp.addEventListener('wheel',e=>{e.preventDefault();const r=vp.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top,
+vp.addEventListener('wheel',e=>{e.preventDefault();if(present)return;fitted=false;const r=vp.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top,
   z=clamp(view.z*Math.exp(-e.deltaY*.0015),.05,12),k=z/view.z;view.x=mx-(mx-view.x)*k;view.y=my-(my-view.y)*k;view.z=z;applyView()},{passive:false});
 vp.addEventListener('dblclick',e=>{if(tool==='draw'){drawPts.pop();finishDraw();return}
   const s=curS();if(!s||s.type!=='poly'||s.locked)return;const p=toStage(e);let bi=-1,bd=12/view.z;
@@ -711,9 +716,10 @@ function showHint(){const el=$('#hint');if(tool!=='draw'){el.hidden=true;return}
   h('span',{raw:tr(drawMask?'Mask':'Polygon')+tr(': tap to place points (')+drawPts.length+')'}),
   h('button',{class:'b sm on',type:'button',text:'Finish',onclick:finishDraw}),h('button',{class:'b sm',type:'button',text:'Cancel',onclick:()=>setTool('select')}))}
 function finishDraw(){if(drawPts.length>=3){const s=newSurface('poly',drawPts.map(p=>[Math.round(p[0]),Math.round(p[1])]),
-    drawMask?{mask:true,name:tr('Mask')+' '+(P.surfaces.length+1),collide:false}:{src:selSrc||(P.sources[0]&&P.sources[0].id)||null});
+    drawMask?{mask:true,name:tr('Mask')+' '+(P.surfaces.length+1),collide:false}:{src:defSrc()});
     P.surfaces.push(s);selId=s.id;commit()}else toast('A shape needs at least 3 points');
   drawPts=[];setTool('select')}
+function toggleLock(){P.master.lock=!P.master.lock;save();renderTools();toast(P.master.lock?'Everything is locked in place':'Unlocked, you can edit again')}
 function setTool(t,mask){tool=t;drawPts=[];drawMask=!!mask;vp.style.cursor=t==='select'?'':'crosshair';showHint();renderTools();renderAll()}
 
 /* ================= history + storage ================= */
@@ -736,8 +742,9 @@ function goScene(sc,quiet){if(!sc)return;sceneI=Math.max(0,P.scenes.indexOf(sc))
   if(P.master.fade>0)trans={t:0,dur:P.master.fade,swap,done:false};else swap();if(!quiet)toast(tr('Scene')+': '+sc.name)}
 
 /* ================= actions ================= */
+function defSrc(){if(selSrc&&srcById(selSrc))return selSrc;if(!P.sources.length)newSource('gen',{name:tr(GENS[0])});return P.sources[0].id}
 function addShape(kind){const{w,h}=P.stage,cx=w/2+rand(-60,60),cy=h/2+rand(-40,40),r=Math.min(w,h)*.18;let s;
-  const src=selSrc||(P.sources[0]&&P.sources[0].id)||null;
+  const src=defSrc();
   if(kind==='tri')s=newSurface('poly',[[cx,cy-r],[cx+r,cy+r*.8],[cx-r,cy+r*.8]],{name:tr('Triangle')+' '+(P.surfaces.length+1),src});
   else{s=newSurface('quad',[[cx-r*1.3,cy-r],[cx+r*1.3,cy-r],[cx+r*1.3,cy+r],[cx-r*1.3,cy+r]],{src});
     if(kind==='ellipse'){s.pts=[[cx-r,cy-r],[cx+r,cy-r],[cx+r,cy+r],[cx-r,cy+r]];s.shape='ellipse';s.name=tr('Ellipse')+' '+(P.surfaces.length+1)}
@@ -745,7 +752,7 @@ function addShape(kind){const{w,h}=P.stage,cx=w/2+rand(-60,60),cy=h/2+rand(-40,4
     if(kind==='collider'){s.src=null;s.name=tr('Collider')+' '+(P.surfaces.length+1);s.pts=[[cx-r*1.5,cy-12],[cx+r*1.5,cy-12],[cx+r*1.5,cy+12],[cx-r*1.5,cy+12]]}}
   P.surfaces.push(s);commit();select(s.id)}
 function addPreset(name){const{w,h}=P.stage,r=Math.min(w,h)*.2,cx=w/2+rand(-60,60),cy=h/2+rand(-40,40);
-  const s=newSurface('poly',SHAPES[name]().map(p=>[Math.round(cx+p[0]*r),Math.round(cy+p[1]*r)]),{name:tr(name)+' '+(P.surfaces.length+1),src:selSrc||(P.sources[0]&&P.sources[0].id)||null});
+  const s=newSurface('poly',SHAPES[name]().map(p=>[Math.round(cx+p[0]*r),Math.round(cy+p[1]*r)]),{name:tr(name)+' '+(P.surfaces.length+1),src:defSrc()});
   P.surfaces.push(s);commit();select(s.id)}
 function addEmitter(){const em={id:uid(),x:P.stage.w/2,y:80,angle:90,spread:30,speed:200,rate:8,on:true};P.emitters.push(em);selEm=em.id;selId=null;commit();setTab('physics')}
 function dupSurface(){const s=curS();if(!s)return;const c=clone(s);c.id=uid();c.name=s.name+' '+tr('copy');c.pts=c.pts.map(p=>[p[0]+30,p[1]+30]);
@@ -934,6 +941,7 @@ function renderTools(){const T=$('#tools'),sx=T.scrollLeft;const B=(label,fn,o={
     h('span',{class:'sep'}),
     B('Undo',()=>undo(-1),{dis:hi<=0}),B('Redo',()=>undo(1),{dis:hi>=hist.length-1}),
     B('Snap',()=>{snapOn=!snapOn;renderTools()},{on:snapOn,t:'Snap to corners and edges (G). Hold Alt to bypass.'}),
+    B('Lock all',toggleLock,{on:P.master.lock,cls:'live',t:'Lock every surface in place (K)'}),
     B('Fit',fitView,{t:'Fit stage to view (0)'}),
     h('span',{class:'sep'}),
     B('Test',()=>{P.master.test=!P.master.test;renderTools()},{on:P.master.test,cls:'live',t:'Alignment chart (T)'}),
@@ -957,13 +965,15 @@ function vertFields(s){if(selVert<0||!s.pts[selVert])return null;const p=s.pts[s
   return F(tr('Point')+' '+(selVert+1),mk(0,'x'),mk(1,'y'))}
 function syncVert(){const s=curS(),x=$('#c-v-x'),y=$('#c-v-y');if(s&&x&&y&&s.pts[selVert]){x.value=s.pts[selVert][0];y.value=s.pts[selVert][1]}}
 function surfacePane(){PANEL='sf';const s=curS(),o=[];
+  if(!s&&!P.surfaces.length){o.push(h('p',{class:'note',text:'The stage is empty. Add your first surface:'}),h('div',{class:'row'},btn('+ Quad',()=>addShape('quad'),'on'),btn('+ Ellipse',()=>addShape('ellipse')),btn('Draw shape',()=>setTool('draw')),btn('Load demo',()=>{demoProject();loadProject(P)})),
+    h('p',{class:'note',text:'Tap a surface once to select it, then drag it. Use two fingers to move or zoom the view.'}));return o}
   if(!s){o.push(h('p',{class:'note',text:'Select a surface on the stage to edit it. Drag corners to pin them to the real object; drag inside to move; the round handle rotates and the triangle scales.'}));return o}
   o.push(H3(s.mask?'Mask':'Surface'),txt(s,'name','Name',()=>{const n=document.querySelector('.ly.sel .nm');if(n)n.textContent=s.name}));
   if(!s.mask){o.push(pick(s,'src','Source',srcOpts(),renderAll),rng(s,'opacity','Opacity',0,1,.01,1),
     pick(s,'blend','Blend',[['normal','Normal'],['add','Add'],['screen','Lighten (screen)'],['multiply','Multiply']]))}
   if(s.type==='quad'&&!s.mask)o.push(pick(s,'shape','Shape',[['rect','Rectangle'],['ellipse','Ellipse']]));
   o.push(H3('Geometry'));const vf=vertFields(s);if(vf)o.push(vf);
-  const nd=(dx,dy)=>()=>{if(s.locked)return;const k=nudgeStep;if(selVert>=0&&s.pts[selVert]){s.pts[selVert][0]+=dx*k;s.pts[selVert][1]+=dy*k;syncVert()}else s.pts=s.pts.map(p=>[p[0]+dx*k,p[1]+dy*k]);commit()};
+  const nd=(dx,dy)=>()=>{if(s.locked||P.master.lock)return;const k=nudgeStep;if(selVert>=0&&s.pts[selVert]){s.pts[selVert][0]+=dx*k;s.pts[selVert][1]+=dy*k;syncVert()}else s.pts=s.pts.map(p=>[p[0]+dx*k,p[1]+dy*k]);commit()};
   const stp=h('select',{id:'c-sf-step','aria-label':'Step'},[.5,1,5,20].map(v=>h('option',{value:v,raw:v+' px'})));stp.value=nudgeStep;stp.onchange=()=>nudgeStep=+stp.value;
   o.push(F('Fine move',h('button',{class:'b sm',type:'button',raw:'←','aria-label':'Left',onclick:nd(-1,0)}),h('button',{class:'b sm',type:'button',raw:'↑','aria-label':'Top',onclick:nd(0,-1)}),
     h('button',{class:'b sm',type:'button',raw:'↓','aria-label':'Bottom',onclick:nd(0,1)}),h('button',{class:'b sm',type:'button',raw:'→','aria-label':'Right',onclick:nd(1,0)}),stp));
@@ -1104,7 +1114,7 @@ function outputPane(){PANEL='ou';const m=P.master,st=P.stage,L={v:lang},o=[
   H3('Projector'),
   h('div',{class:'row'},btn('Present fullscreen',()=>setPresent(true),'live on'),TOP?btn('Output window',openOut):null),
   h('p',{class:'note',text:'Present fills this display. Press E to show or hide the edit handles so you can align corners directly on the projection. Esc exits.'}),
-  rng(m,'level','Master',0,1,.01,1),chk(m,'blackout','Blackout',renderTools),chk(m,'test','Test chart',renderTools),chk(m,'hideCursor','Hide cursor'),
+  rng(m,'level','Master',0,1,.01,1),chk(m,'blackout','Blackout',renderTools),chk(m,'test','Test chart',renderTools),chk(m,'hideCursor','Hide cursor'),chk(m,'fill','Fill the whole screen',fitView),
   H3('Stage')];
   const res=[[1280,720],[1920,1080],[1920,1200],[1024,768],[1280,800],[3840,2160],[1080,1920],[720,1280]],cur=st.w+'x'+st.h;
   const rs=h('select',{id:'c-ou-res'},[...res.map(r=>r.join('x')),...(res.some(r=>r.join('x')===cur)?[]:[cur])].map(v=>h('option',{value:v,text:v.replace('x',' × ')})));rs.value=cur;
@@ -1112,7 +1122,7 @@ function outputPane(){PANEL='ou';const m=P.master,st=P.stage,L={v:lang},o=[
   rs.onchange=()=>{const[w,hh]=rs.value.split('x');setRes(+w,+hh)};
   const wi=h('input',{type:'number',id:'c-ou-w',value:st.w,'aria-label':'Width'}),hi2=h('input',{type:'number',id:'c-ou-h',value:st.h,'aria-label':'Height'});
   wi.onchange=hi2.onchange=()=>setRes(+wi.value,+hi2.value);
-  o.push(F('Resolution',rs),F('Custom',wi,hi2),h('div',{class:'row'},btn('Rotate stage 90°',rotateStage)),col(st,'bg','Background'),h('p',{class:'note',text:'Match the stage to your projector\'s native resolution for pixel-accurate mapping.'}));
+  o.push(F('Resolution',rs),F('Custom',wi,hi2),h('div',{class:'row'},btn('Use screen size',()=>setRes(...screenSize()),'on'),btn('Rotate stage 90°',rotateStage)),col(st,'bg','Background'),h('p',{class:'note',text:'Match the stage to your projector\'s native resolution for pixel-accurate mapping.'}));
   const ta=h('textarea',{id:'c-ou-json',placeholder:'Paste a project here, then press Load pasted'});
   o.push(H3('Project'),txt(P,'name','Name'),h('div',{class:'row'},
     btn('Copy project',()=>{const j=exportJSON(false);ta.value=j;const ok=()=>toast('Project copied to the clipboard');
@@ -1153,7 +1163,7 @@ addEventListener('keydown',e=>{const t=e.target,tg=t.tagName;
     else if(k==='v'&&clip){const c=clone(clip);c.id=uid();c.name+=' '+tr('copy');c.pts=c.pts.map(p=>[p[0]+30,p[1]+30]);P.surfaces.push(c);commit();select(c.id,true)}return}
   if(k.startsWith('arrow')){if(tg==='INPUT')return;const em=P.emitters.find(x=>x.id===selEm);if(!s&&!em)return;e.preventDefault();
     const st=e.shiftKey?10:1,dx=k==='arrowleft'?-st:k==='arrowright'?st:0,dy=k==='arrowup'?-st:k==='arrowdown'?st:0;
-    if(em){em.x+=dx;em.y+=dy}else if(s.locked)return;else if(selVert>=0){s.pts[selVert][0]+=dx;s.pts[selVert][1]+=dy;syncVert()}else s.pts=s.pts.map(p=>[p[0]+dx,p[1]+dy]);
+    if(P.master.lock)return;if(em){em.x+=dx;em.y+=dy}else if(s.locked)return;else if(selVert>=0){s.pts[selVert][0]+=dx;s.pts[selVert][1]+=dy;syncVert()}else s.pts=s.pts.map(p=>[p[0]+dx,p[1]+dy]);
     clearTimeout(saveT);saveT=setTimeout(commit,400);return}
   if(k==='tab'&&s){e.preventDefault();selVert=(selVert+(e.shiftKey?-1:1)+s.pts.length+(selVert<0&&e.shiftKey?1:0))%s.pts.length;renderPane();return}
   if(k==='escape'){if(tool!=='select')setTool('select');else if(present)setPresent(false);else{selId=null;selEm=null;selVert=-1;renderAll()}return}
@@ -1161,7 +1171,7 @@ addEventListener('keydown',e=>{const t=e.target,tg=t.tagName;
   if(k==='delete'||k==='backspace'){e.preventDefault();delSelected();return}
   if(k>='1'&&k<='9'){goScene(P.scenes[+k-1]);return}
   const map={v:()=>setTool('select'),x:()=>setTool('burst'),q:()=>addShape('quad'),d:()=>setTool('draw'),m:()=>setTool('draw',true),
-    g:()=>{snapOn=!snapOn;renderTools()},'0':fitView,f:()=>setPresent(!present),
+    g:()=>{snapOn=!snapOn;renderTools()},k:toggleLock,'0':fitView,f:()=>setPresent(!present),
     e:toggleHandles,
     b:()=>{P.master.blackout=!P.master.blackout;renderTools();if(tab==='output')renderPane()},t:()=>{P.master.test=!P.master.test;renderTools();if(tab==='output')renderPane()},
     p:()=>{P.physics.on=!P.physics.on;if(tab==='physics')renderPane();toast(P.physics.on?'Physics running':'Physics paused')},c:()=>{balls=[]},
@@ -1184,8 +1194,9 @@ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;fps+=(1/Math
 /* ================= boot ================= */
 (function boot(){document.documentElement.lang=lang==='pt'?'pt-BR':'en';labelExit();let stored=null;try{stored=JSON.parse(localStorage.getItem(KEY))}catch(e){}
   try{initGL()}catch(e){glOK=false;console.error(e)}
-  if(stored&&stored.surfaces){P=blankProject();loadProject(stored)}else{demoProject();resizeStage();commit()}
-  renderTools();renderAll();fitView();new ResizeObserver(()=>{if(!drag)fitView()}).observe(vp);
+  const isDemo=stored&&(stored.name===PT['Demo stage']||stored.name==='Demo stage')&&stored.surfaces&&stored.surfaces.length===6&&stored.sources&&stored.sources.length===7;
+  if(stored&&stored.surfaces&&!isDemo){P=blankProject();loadProject(stored)}else{P=blankProject();resizeStage();commit()}
+  renderTools();renderAll();fitView();new ResizeObserver(()=>{if(!drag&&(fitted||present))fitView()}).observe(vp);
   if(!glOK)toast('WebGL is not available in this browser, so surfaces cannot be drawn.');
   requestAnimationFrame(frame)})();
 </script>
