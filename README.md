@@ -21,13 +21,12 @@ Quando publicado como Artifact no claude.ai, os dados ficam salvos na sua conta.
 
 ## Beamwright (`mapping.html`)
 
-Projection mapping studio in a single file. Open `mapping.html` in a desktop browser connected to a projector.
+Estúdio de projeção mapeada em um único arquivo, em português do Brasil (inglês opcional na aba Saída). Abra o `mapping.html` no navegador de um aparelho ligado ao projetor.
 
-- **Surfaces**: corner-pin quads (true perspective), triangles, ellipses, free polygons, warp meshes for curved objects, black masks.
-- **Sources**: 26 animated generators with palette presets, colour, gradient, text, test chart, image and video files, camera and screen capture.
-- **GIFs**: animated GIFs with transparency from a file, from the phone keyboard (Tenor in Gboard), from a pasted Giphy / Tenor link, or from in-app Giphy / Tenor search with your own API key.
-- **Presets**: 11 ready-made shapes (star, heart, arrow, arch...) and 7 physics looks (snow, bubbles, sparks, zero-G...).
-- **Per surface**: opacity, blend modes, colour correction, texture fit, soft-edge blending, beat / microphone pulse.
-- **Physics**: balls with gravity that collide with every surface outline, with each other and with invisible colliders; emitters, rain, burst tool, hit flash.
-- **Show control**: scenes with fades (keys 1-9), master level, blackout, test chart, fullscreen output with on-projector editing, second-window output.
-- **Editing**: snapping, rotate / scale handles, undo / redo, copy / paste, layer order, lock / solo, keyboard nudging, autosave, project copy / paste / file export.
+- **Superfícies**: quadros com perspectiva real, triângulos, elipses, polígonos livres, malhas para objetos curvos, máscaras pretas e 11 formas prontas.
+- **Fontes**: 26 geradores animados com paletas, cor, degradê, texto, carta de teste, imagens, vídeos, câmera e captura de tela.
+- **GIFs**: GIFs animados com transparência por arquivo, pelo teclado do celular (Tenor), por link do Giphy / Tenor colado ou pela pesquisa no app com a sua chave de API.
+- **Frases prontas**: frases de decoração de parede com efeitos (neon, arco-íris, onda, pulsar, piscar).
+- **Física**: bolas com gravidade que colidem com o contorno das superfícies, entre si e com barreiras invisíveis; emissores, chuva, rajada e 7 predefinições.
+- **Show**: cenas com fade (teclas 1-9), nível geral, blackout, carta de teste, saída em tela cheia com edição direto na projeção, segunda janela.
+- **Tela deitada**: layout próprio para celular na horizontal, trava de orientação ao projetar e botão para girar o palco 90°.
