@@ -27,6 +27,7 @@ Estúdio de projeção mapeada em um único arquivo, em português do Brasil (in
 - **Fontes**: 26 geradores animados com paletas, cor, degradê, texto, carta de teste, imagens, vídeos, câmera e captura de tela.
 - **GIFs**: GIFs animados com transparência por arquivo, pelo teclado do celular (Tenor), por link do Giphy / Tenor colado ou pela pesquisa no app com a sua chave de API.
 - **Frases prontas**: frases de decoração de parede com efeitos (neon, arco-íris, onda, pulsar, piscar).
+- **Som**: reage a microfone, arquivos de música, link direto de áudio ou áudio do aparelho (computador); níveis de grave / médio / agudo, detecção de batida e BPM, espectro na parede, bolas e troca de cena na batida, modo festa.
 - **Física**: bolas com gravidade que colidem com o contorno das superfícies, entre si e com barreiras invisíveis; emissores, chuva, rajada e 7 predefinições.
 - **Show**: cenas com fade (teclas 1-9), nível geral, blackout, carta de teste, saída em tela cheia com edição direto na projeção, segunda janela.
 - **Tela deitada**: layout próprio para celular na horizontal, trava de orientação ao projetar e botão para girar o palco 90°.
