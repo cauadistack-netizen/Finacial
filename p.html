@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beamwright · projetor</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:sans-serif;color:#fff}
+#stage{position:absolute;left:0;top:0;transform-origin:0 0;overflow:hidden;background:#000}
+#g,#m{position:absolute;left:0;top:0;transform-origin:0 0;display:block}
+#m.adj{outline:3px solid #3ad6ff}
+#cal{position:absolute;inset:0;display:none}
+#dot{position:absolute;border-radius:50%;background:#fff;display:none}
+#pair{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:#000;padding:4vh}
+#pair h1{font-size:5vh;margin:0 0 2vh;font-weight:600;letter-spacing:.1em}
+#code{font-size:22vh;font-weight:700;letter-spacing:.12em;color:#3ad6ff;line-height:1.1}
+#pair p{font-size:3.2vh;max-width:80vw;color:#bbb;margin:1.5vh 0}
+#st{color:#ffb020}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="g" width="96" height="54"></canvas><canvas id="m" width="192" height="108"></canvas><div id="cal"></div><div id="dot"></div></div>
+<div id="pair"><h1>BEAMWRIGHT · AMBILIGHT</h1><p>No celular, abra a aba Ambilight, toque em Projetor Android e digite este código:</p><div id="code">·····</div><p id="st">Conectando…</p><p>Deixe esta página aberta no projetor. O celular não precisa espelhar a tela.</p></div>
+<script src="peerjs.min.js"></script>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)},stage=$('stage'),g=$('g'),m=$('m'),gx=g.getContext('2d'),mx=m.getContext('2d'),cal=$('cal'),dot=$('dot'),pair=$('pair'),st=$('st');
+var geo=null,conn=null,peer=null,code;
+try{code=localStorage.getItem('beamwright.code')}catch(e){}
+if(!/^\d{5}$/.test(code||'')){code=String(10000+Math.floor(Math.random()*90000));try{localStorage.setItem('beamwright.code',code)}catch(e){}}
+$('code').textContent=code;
+function h4(a,b){var M=[],i,k,j;for(i=0;i<4;i++){var x=a[i][0],y=a[i][1],X=b[i][0],Y=b[i][1];M.push([x,y,1,0,0,0,-x*X,-y*X,X],[0,0,0,x,y,1,-x*Y,-y*Y,Y])}
+  for(i=0;i<8;i++){var pv=i;for(k=i+1;k<8;k++)if(Math.abs(M[k][i])>Math.abs(M[pv][i]))pv=k;if(Math.abs(M[pv][i])<1e-12)return null;var t=M[i];M[i]=M[pv];M[pv]=t;
+    for(k=0;k<8;k++){if(k===i)continue;var f=M[k][i]/M[i][i];for(j=i;j<9;j++)M[k][j]-=f*M[i][j]}}
+  return M.map(function(r,i){return r[8]/r[i]})}
+function place(el,w,h,q){var v=h4([[0,0],[w,0],[w,h],[0,h]],q);if(!v){el.style.display='none';return}el.style.display='block';el.style.width=w+'px';el.style.height=h+'px';
+  el.style.transform='matrix3d('+[v[0],v[3],0,v[6],v[1],v[4],0,v[7],0,0,1,0,v[2],v[5],0,1].join(',')+')'}
+function layout(){if(!geo)return;var w=geo.st.w,h=geo.st.h;stage.style.width=w+'px';stage.style.height=h+'px';stage.style.transform='scale('+innerWidth/w+','+innerHeight/h+')';
+  place(g,g.width,g.height,geo.glow);place(m,m.width,m.height,geo.tv);g.style.filter='brightness('+geo.bright+') saturate('+geo.sat+')';g.style.opacity=geo.op;
+  m.className=geo.adj?'adj':'';if(!geo.adj){mx.fillStyle='#000';mx.fillRect(0,0,m.width,m.height)}}
+function fade(){if(!geo)return;var W=g.width,H=g.height,f=geo.fade,gr;gx.globalCompositeOperation='destination-in';
+  function band(x0,y0,x1,y1,rx,ry,rw,rh){gr=gx.createLinearGradient(x0,y0,x1,y1);gr.addColorStop(0,'rgba(0,0,0,0)');gr.addColorStop(1,'rgba(0,0,0,1)');gx.fillStyle=gr;gx.fillRect(rx,ry,rw,rh)}
+  var c=document.createElement('canvas');c.width=W;c.height=H;var cx=c.getContext('2d'),a,x,y;var im=cx.createImageData(W,H);
+  for(y=0;y<H;y++)for(x=0;x<W;x++){var u=(x+.5)/W,v=(y+.5)/H;a=1;if(f[0]>0)a*=Math.min(1,u/f[0]);if(f[1]>0)a*=Math.min(1,(1-u)/f[1]);if(f[2]>0)a*=Math.min(1,v/f[2]);if(f[3]>0)a*=Math.min(1,(1-v)/f[3]);a=a*a*(3-2*a);im.data[(y*W+x)*4+3]=a*255}
+  cx.putImageData(im,0,0);gx.drawImage(c,0,0);gx.globalCompositeOperation='source-over'}
+function calib(c){cal.style.display=c.black||c.flash?'block':'none';cal.style.background=c.flash?'#fff':'#000';
+  if(c.dot&&geo){var r=Math.min(geo.st.w,geo.st.h)*.045;dot.style.display='block';dot.style.width=dot.style.height=2*r+'px';dot.style.left=c.dot[0]-r+'px';dot.style.top=c.dot[1]-r+'px'}else dot.style.display='none'}
+function onData(d){if(typeof d==='string'){var o;try{o=JSON.parse(d)}catch(e){return}if(o.t==='g'){geo=o;layout()}else if(o.t==='c')calib(o);return}
+  var u=new Uint8Array(d.buffer||d,d.byteOffset||0,d.byteLength),kind=u[0],bl=new Blob([u.subarray(1)],{type:'image/jpeg'});
+  createImageBitmap(bl).then(function(bm){if(kind===0){gx.globalCompositeOperation='source-over';gx.drawImage(bm,0,0,g.width,g.height);fade()}else if(geo&&geo.adj)mx.drawImage(bm,0,0,m.width,m.height);if(bm.close)bm.close()}).catch(function(){})}
+function start(){var q=new URLSearchParams(location.search).get('peer'),opt={};if(q){var a=q.split(':');opt={host:a[0],port:+a[1]||9000,path:'/',secure:false}}
+  st.textContent='Conectando…';peer=new Peer('beamwright-'+code,opt);
+  peer.on('open',function(){st.textContent='Pronto. Esperando o celular…';st.style.color='#40e070'});
+  peer.on('connection',function(c){if(conn&&conn!==c)try{conn.close()}catch(e){}conn=c;c.on('open',function(){pair.style.display='none'});c.on('data',onData);
+    c.on('close',function(){if(conn===c){conn=null;pair.style.display='flex';st.textContent='O celular desconectou. Esperando…'}})});
+  peer.on('disconnected',function(){try{peer.reconnect()}catch(e){}});
+  peer.on('error',function(e){st.style.color='#ffb020';st.textContent='Sem conexão com o serviço de pareamento ('+(e&&e.type||'erro')+'). Tentando de novo…';if(e&&(e.type==='unavailable-id'||e.type==='network'||e.type==='server-error'||e.type==='socket-error'))setTimeout(function(){try{peer.destroy()}catch(x){}start()},4000)})}
+addEventListener('resize',layout);
+function fs(){var e=document.documentElement,f=e.requestFullscreen||e.webkitRequestFullscreen;if(f&&!document.fullscreenElement){try{var p=f.call(e);if(p&&p.catch)p.catch(function(){})}catch(x){}}
+  try{navigator.wakeLock&&navigator.wakeLock.request('screen').catch(function(){})}catch(x){}}
+document.addEventListener('click',fs);document.addEventListener('keydown',fs);
+window.BW={get geo(){return geo},get connected(){return!!conn}};
+if(window.Peer)start();else st.textContent='Não consegui carregar o pareamento. Recarregue a página.';
+})();
+</script>
+</body>
+</html>
