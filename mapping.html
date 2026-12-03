@@ -201,6 +201,7 @@ Object.assign(PT,{"Camera: back": "Câmera: traseira", "Camera: front": "Câmera
 Object.assign(PT,{"Done": "Pronto", "Move": "Mover", "Show the camera on the projection": "Mostrar a câmera na projeção", "Only what is inside the blue outline counts. The camera can be far away: the app reads that area at the full sharpness of the camera.": "Só vale o que está dentro do contorno azul. A câmera pode estar longe: o app lê essa área com toda a nitidez da câmera."});
 Object.assign(PT,{"Darken the camera automatically": "Escurecer a câmera sozinho", "Darken camera": "Escurecer câmera", "washed out": "estourado", "camera darkened": "câmera escurecida", "This camera does not let the site control its exposure. Try the other camera, or lower the brightness of the TV.": "Esta câmera não deixa o site controlar a exposição. Tente a outra câmera ou abaixe o brilho da TV.", "When the TV looks white and washed out in the camera, the colours are lost. The app darkens the camera until the colours come back.": "Quando a TV aparece branca e estourada na câmera, as cores se perdem. O app escurece a câmera até as cores voltarem."});
 Object.assign(PT,{"Check and adjust": "Conferir e ajustar", "Corner": "Canto", "Camera": "Câmera", "Fine": "Fino", "Coarse": "Grosso", "Area locked": "Área travada", "The rectangle on the wall now shows what the camera is reading as the TV screen. If a piece of the wall or the TV frame shows up, pick a corner and nudge it with the arrows.": "O retângulo na parede agora mostra o que a câmera está lendo como tela da TV. Se aparecer um pedaço da parede ou da moldura, escolha um canto e empurre com as setas.", "Check and adjust: the rectangle on the wall shows exactly what the camera reads as the screen, and you correct each corner step by step with arrows. The area stays locked until you change it.": "Conferir e ajustar: o retângulo na parede mostra exatamente o que a câmera lê como tela, e você corrige cada canto passo a passo com as setas. A área fica travada até você mudar."});
+Object.assign(PT,{"The camera picture turned with the screen. I turned the locked area with it — check it.": "A imagem da câmera girou junto com a tela. Girei a área travada junto — confira."});
 let lang='pt';try{lang=localStorage.getItem('beamwright.lang')||'pt'}catch(e){}
 const tr=s=>typeof s==='string'&&lang==='pt'&&PT[s]||s;
 const TRA={title:1,placeholder:1,'aria-label':1,'data-ph':1};
@@ -1143,7 +1144,14 @@ AM.ctx=AM.cv.getContext('2d',{willReadFrequently:true});AM.tiny.width=AM.tmp.wid
 const amWait=ms=>new Promise(r=>setTimeout(r,ms)),amLum=(d,i)=>(d[i]*54+d[i+1]*183+d[i+2]*19)>>8;
 function amGrab(){if(AM.grab)return AM.grab();const v=AM.video;if(!v||v.readyState<2)return null;
   const ch=Math.max(40,Math.round(AM.cw*v.videoHeight/(v.videoWidth||1)));if(AM.cv.width!==AM.cw||AM.cv.height!==ch){AM.cv.width=AM.cw;AM.cv.height=ch}AM.ch=ch;
-  AM.ctx.drawImage(v,0,0,AM.cw,ch);return AM.ctx.getImageData(0,0,AM.cw,ch).data}
+  const ang=(screen.orientation&&screen.orientation.angle)||0,turn=AM.tv&&AM.pch&&(AM.pch>AM.cw)!==(ch>AM.cw)?[AM.pch,((ang-(AM.pang||0))%360+360)%360]:null;AM.pch=ch;AM.pang=ang;
+  AM.ctx.drawImage(v,0,0,AM.cw,ch);const d=AM.ctx.getImageData(0,0,AM.cw,ch).data;if(turn){amTurn(turn[0],ch,turn[1],d);toast('The camera picture turned with the screen. I turned the locked area with it — check it.')}return d}
+function amOrder(q){const by=(f,sg)=>q.reduce((a,b)=>sg*f(b)>sg*f(a)?b:a);return[by(c=>c[0]+c[1],-1),by(c=>c[0]-c[1],1),by(c=>c[0]+c[1],1),by(c=>c[0]-c[1],-1)].map(c=>[c[0],c[1]])}
+function amTurn(oh,nh,dl,d){const W=AM.cw;if(dl!==90&&dl!==270)dl=90;if(AM.face==='user')dl=360-dl;
+  const rot=a=>amOrder(AM.tv.map(q=>{const u=q[0]/W,v=q[1]/oh;return a===90?[(1-v)*W,u*nh]:[v*W,(1-u)*nh]})),A=rot(dl),B=rot(360-dl),det=d&&amDetect(d);let pick=A;
+  if(det){const cen=q=>[(q[0][0]+q[1][0]+q[2][0]+q[3][0])/4,(q[0][1]+q[1][1]+q[2][1]+q[3][1])/4],c=cen(det),dist=q=>{const m=cen(q);return Math.hypot(m[0]-c[0],m[1]-c[1])};
+    if(!AM.manual)pick=det;else if(dist(B)<dist(A))pick=B}
+  AM.tv=pick;if(P.ambi)P.ambi.tvCam=pick;AM.vT=0}
 try{AM.face=localStorage.getItem('beamwright.cam')==='user'?'user':'environment'}catch(e){AM.face='environment'}
 async function amFace(){AM.face=AM.face==='user'?'environment':'user';try{localStorage.setItem('beamwright.cam',AM.face)}catch(e){}
   if(AM.on){if(AM.stream)AM.stream.getTracks().forEach(t=>t.stop());AM.stream=null;AM.video=null;AM.on=false;AM.tv=null;AM.manual=false;if(P.ambi)P.ambi.tvCam=null;await amCamera(true)}else renderPane()}
