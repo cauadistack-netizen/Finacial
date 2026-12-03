@@ -198,6 +198,7 @@ Object.assign(PT,{"Measure delay": "Medir atraso", "Measuring the delay…": "Me
 Object.assign(PT,{"Weak projector (push colours to full strength)": "Projetor fraco (cores na força máxima)", "Weak projector: use Set up by hand, which does not depend on the camera seeing the projection. The glow shows best with the room lights low.": "Projetor fraco: use Ajustar à mão, que não depende de a câmera enxergar a projeção. O brilho aparece melhor com a luz do ambiente baixa."});
 Object.assign(PT,{"Camera: back": "Câmera: traseira", "Camera: front": "Câmera: frontal", "Front camera: stand the phone with the screen facing the TV. You see the picture below while you adjust.": "Câmera frontal: deixe o celular em pé com a tela virada para a TV. Você vê a imagem abaixo enquanto ajusta."});
 Object.assign(PT,{"Done": "Pronto", "Move": "Mover", "Show the camera on the projection": "Mostrar a câmera na projeção", "Only what is inside the blue outline counts. The camera can be far away: the app reads that area at the full sharpness of the camera.": "Só vale o que está dentro do contorno azul. A câmera pode estar longe: o app lê essa área com toda a nitidez da câmera."});
+Object.assign(PT,{"Darken the camera automatically": "Escurecer a câmera sozinho", "Darken camera": "Escurecer câmera", "washed out": "estourado", "camera darkened": "câmera escurecida", "This camera does not let the site control its exposure. Try the other camera, or lower the brightness of the TV.": "Esta câmera não deixa o site controlar a exposição. Tente a outra câmera ou abaixe o brilho da TV.", "When the TV looks white and washed out in the camera, the colours are lost. The app darkens the camera until the colours come back.": "Quando a TV aparece branca e estourada na câmera, as cores se perdem. O app escurece a câmera até as cores voltarem."});
 let lang='pt';try{lang=localStorage.getItem('beamwright.lang')||'pt'}catch(e){}
 const tr=s=>typeof s==='string'&&lang==='pt'&&PT[s]||s;
 const TRA={title:1,placeholder:1,'aria-label':1,'data-ph':1};
@@ -1147,10 +1148,16 @@ async function amFace(){AM.face=AM.face==='user'?'environment':'user';try{localS
 async function amCamera(on){if(!on){if(AM.stream)AM.stream.getTracks().forEach(t=>t.stop());AM.stream=null;AM.video=null;AM.on=false;renderPane();return}
   try{const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:AM.face},width:{ideal:640}},audio:false});
     const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=st;await v.play().catch(()=>{});AM.stream=st;AM.video=v;AM.on=true;
-    const tk=st.getVideoTracks()[0];try{const c=tk.getCapabilities?tk.getCapabilities():{};AM.caps=c.exposureCompensation?c.exposureCompensation:null}catch(e){AM.caps=null}
+    const tk=st.getVideoTracks()[0];AM.caps=null;AM.dark=0;AM.clip=null;try{const c=tk.getCapabilities?tk.getCapabilities():{},st=tk.getSettings?tk.getSettings():{};if(c.exposureCompensation||c.exposureTime){AM.caps=c;AM.t0=st.exposureTime||0}}catch(e){}
     if(P.ambi&&P.ambi.tvCam)AM.tv=P.ambi.tvCam}
   catch(e){toast('The camera is not available here. Open the site in Chrome and allow the camera.')}renderPane()}
-function amExposure(v){AM.exp=v;try{AM.stream.getVideoTracks()[0].applyConstraints({advanced:[{exposureMode:'continuous',exposureCompensation:v}]}).catch(()=>{})}catch(e){}}
+function amExpo(L){L=clamp(L,0,1);AM.dark=L;const c=AM.caps;if(!c||!AM.stream)return;const adv={},ec=c.exposureCompensation,et=c.exposureTime,md=c.exposureMode||[];
+  if(ec&&ec.min<0)adv.exposureCompensation=ec.min*Math.min(1,L*2);
+  if(L>.5&&et&&et.max>et.min&&md.includes('manual')){const t0=clamp(AM.t0||Math.sqrt(et.min*et.max),et.min,et.max),lo=Math.max(et.min,t0/64);adv.exposureMode='manual';adv.exposureTime=t0*Math.pow(lo/t0,(L-.5)*2)}
+  else if(md.includes('continuous'))adv.exposureMode='continuous';
+  try{AM.stream.getVideoTracks()[0].applyConstraints({advanced:[adv]}).catch(()=>{})}catch(e){}}
+function amAutoExp(d,now){if(now-(AM.expT||0)<350)return;AM.expT=now;let wh=0,sm=0;const n=d.length>>2;for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2];const m=Math.max(r,g,b);if(m>=250)wh++;sm+=m}
+  AM.clip=wh/n;if(AM.autoExp===false||!AM.caps)return;const pk=sm/n;if(AM.clip>.04&&AM.dark<1)amExpo(AM.dark+(AM.clip>.3?.1:.05));else if(pk<55&&AM.clip<.005&&AM.dark>0)amExpo(AM.dark-.03)}
 function amDetect(d){const W=AM.cw,Hh=AM.ch,n=W*Hh,L=new Uint8Array(n);let mx=0;for(let i=0;i<n;i++){const v=amLum(d,i*4);L[i]=v;if(v>mx)mx=v}
   if(mx<60)return null;const thr=Math.max(45,mx*AM.thr),lab=new Uint8Array(n),st=new Int32Array(n);let best=null;
   for(let i=0;i<n;i++){if(L[i]<thr||lab[i])continue;let sp=0,cnt=0,a=1e9,ap=0,b=-1e9,bp=0,c=-1e9,cp=0,e=1e9,ep=0;st[sp++]=i;lab[i]=1;
@@ -1222,7 +1229,7 @@ async function amAuto(){if(AM.busy)return;if(!AM.on&&!AM.grab){toast('Turn the c
 function amPaint(cv){const now=performance.now();if(AM.busy||!AM.tv||(!AM.on&&!AM.grab)||now-AM.last<30)return false;AM.last=now;const vd=AM.video,hi=!AM.grab&&vd&&vd.readyState>=2&&vd.videoWidth>0;let d,W=AM.cw,Hh=AM.ch,tvq=AM.tv;
   if(hi){const xs=tvq.map(q=>q[0]),ys=tvq.map(q=>q[1]),x0=Math.max(0,Math.min(...xs)),y0=Math.max(0,Math.min(...ys)),bw=Math.max(2,Math.min(W,Math.max(...xs))-x0),bh=Math.max(2,Math.min(Hh,Math.max(...ys))-y0),sc=vd.videoWidth/W;
     const cw2=64,ch2=clamp(Math.round(64*bh/bw),8,128),hc=AM.hi||(AM.hi=document.createElement('canvas'));if(hc.width!==cw2||hc.height!==ch2){hc.width=cw2;hc.height=ch2}
-    const hx=hc.getContext('2d',{willReadFrequently:true});hx.drawImage(vd,x0*sc,y0*sc,bw*sc,bh*sc,0,0,cw2,ch2);d=hx.getImageData(0,0,cw2,ch2).data;tvq=tvq.map(q=>[(q[0]-x0)/bw*cw2,(q[1]-y0)/bh*ch2]);W=cw2;Hh=ch2}
+    const hx=hc.getContext('2d',{willReadFrequently:true});hx.drawImage(vd,x0*sc,y0*sc,bw*sc,bh*sc,0,0,cw2,ch2);d=hx.getImageData(0,0,cw2,ch2).data;tvq=tvq.map(q=>[(q[0]-x0)/bw*cw2,(q[1]-y0)/bh*ch2]);W=cw2;Hh=ch2;amAutoExp(d,now)}
   else d=amGrab();if(!d)return false;
   const Ht=homog(tvq),ok=hOK(Ht),tc=AM.tmp.getContext('2d'),im=tc.createImageData(32,18),o=im.data;
   for(let j=0;j<18;j++)for(let i=0;i<32;i++){const u=.06+.88*(i+.5)/32,v=.06+.88*(j+.5)/18,q=ok?hPt(Ht,u,v):bil(tvq,u,v),x=clamp(q[0]|0,0,W-1),y=clamp(q[1]|0,0,Hh-1),si=(y*W+x)*4,di=(j*32+i)*4;
@@ -1240,7 +1247,7 @@ function amPreview(now){if(!AM.pipEl)amPipInit();const pip=present&&AM.pip&&AM.o
   if(pv.width!==AM.cw*3||pv.height!==AM.ch*3){pv.width=AM.cw*3;pv.height=AM.ch*3}const c=pv.getContext('2d');if(!AM.grab&&AM.video)c.drawImage(AM.video,0,0,pv.width,pv.height);else c.drawImage(AM.cv,0,0,pv.width,pv.height);
   if(tv){c.strokeStyle='#3ad6ff';c.lineWidth=3;c.beginPath();tv.forEach((q,i)=>i?c.lineTo(q[0]*3,q[1]*3):c.moveTo(q[0]*3,q[1]*3));c.closePath();c.stroke()}
   if(tv&&(AM.manual||pip)){c.fillStyle='#3ad6ff';tv.forEach(q=>{c.beginPath();c.arc(q[0]*3,q[1]*3,10,0,7);c.fill()})}
-  if(lb)lb.textContent=tr(AM.manual&&tv?'TV marked by hand':tv?'TV found':'No TV in view yet')}
+  if(lb)lb.textContent=tr(AM.manual&&tv?'TV marked by hand':tv?'TV found':'No TV in view yet')+(AM.clip!=null&&P.ambi?' · '+tr('washed out')+' '+Math.round(AM.clip*100)+'%'+(AM.dark>0?' · '+tr('camera darkened')+' '+Math.round(AM.dark*100)+'%':''):'')}
 function amRemove(){P.surfaces=P.surfaces.filter(x=>!x.ambi);const src=P.sources.find(x=>x.kind==='ambi');if(src){P.sources=P.sources.filter(x=>x!==src);dropSrcRT(src.id)}P.ambi=null;AM.tv=null;AM.H=null;AM.manual=false;AM.key='';commit();renderAll()}
 function tvPane(){PANEL='tv';const gl_=amGlow(),o=[H3('TV glow'),
   h('p',{class:'note',text:'The phone camera finds the TV on the wall, works out where the projector lands, and projects the colours of the TV picture around it.'}),
@@ -1248,7 +1255,9 @@ function tvPane(){PANEL='tv';const gl_=amGlow(),o=[H3('TV glow'),
   h('div',{class:'row'},btn(AM.on?'Camera off':'Camera on',()=>amCamera(!AM.on),AM.on?'live on':'on'),btn(AM.face==='user'?'Camera: front':'Camera: back',amFace),AM.on?btn('Set up automatically',amAuto,'on'):null,AM.on?btn('Set up by hand',amManual):null,AM.on?btn('Measure delay',amMeasure):null,AM.on&&AM.manual?btn('Find TV again',()=>{AM.manual=false;if(!P.ambi)AM.tv=null;else{const d=amGrab(),tv=d&&amDetect(d);if(tv){AM.tv=tv;P.ambi.tvCam=tv}}renderPane()}):null,gl_?sureBtn('Remove TV glow',amRemove):null)];
   if(AM.on&&AM.face==='user')o.push(h('p',{class:'note',text:'Front camera: stand the phone with the screen facing the TV. You see the picture below while you adjust.'}));
   if(AM.on){o.push(h('p',{class:'note',text:'By hand: the camera only needs to see the TV, from anywhere, even close up. You place the rectangle on the wall yourself. If the blue outline is wrong, drag its corners on the picture below.'}),amPrevDrag(h('canvas',{id:'amPrev',class:'prev'})),h('p',{class:'note',text:'Only what is inside the blue outline counts. The camera can be far away: the app reads that area at the full sharpness of the camera.'}),chk(AM,'pip','Show the camera on the projection'),h('p',{class:'note',id:'amState',raw:'…'}),rng(AM,'thr','Detection sensitivity',.3,.95,.01,.6));
-    if(AM.caps&&AM.caps.max>AM.caps.min)o.push(rng(AM,'exp','Camera exposure',AM.caps.min,AM.caps.max,AM.caps.step||.1,0,()=>amExposure(AM.exp)))}
+    o.push(h('p',{class:'note',text:'When the TV looks white and washed out in the camera, the colours are lost. The app darkens the camera until the colours come back.'}));
+    if(AM.caps){if(AM.autoExp==null)AM.autoExp=true;o.push(chk(AM,'autoExp','Darken the camera automatically'),rng(AM,'dark','Darken camera',0,1,.01,0,()=>{AM.autoExp=false;amExpo(AM.dark)}))}
+    else o.push(h('p',{class:'note',text:'This camera does not let the site control its exposure. Try the other camera, or lower the brightness of the TV.'}))}
   else if(gl_)o.push(h('p',{class:'note',text:'The glow is set up. Turn the camera on to make it follow the TV again; if the phone moved, set up again.'}));
   if(gl_&&P.ambi){const fd={v:gl_.fl};
     o.push(H3('Glow colour'),chk(P.ambi,'boost','Weak projector (push colours to full strength)'),rng(P.ambi,'k','Glow size',1.2,3.5,.05,1.9,()=>{gl_.pts=amGrow(P.ambi.tv,P.ambi.k)}),rng(gl_,'bright','Glow brightness',.2,2,.01,1.3),rng(gl_,'sat','Saturation',0,2,.01,1.5),
