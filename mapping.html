@@ -193,6 +193,8 @@ Object.assign(PT,{"Reopen last project": "Reabrir projeto anterior", "Last proje
 Object.assign(PT,{"Design": "Desenho", "Tap a picture to put it on this shape.": "Toque em um desenho para colocar nesta forma.", "GIF, photo or video…": "GIF, foto ou vídeo…", "Phrase": "Frase", "Write a phrase": "Escreva uma frase", "OK": "OK", "Solid colour": "Cor lisa", "Colours": "Cores", "More options": "Mais opções", "Position and shape": "Posição e formato", "Colour and brightness": "Cor e brilho", "Picture fit": "Encaixe do desenho", "React to music": "Reagir à música"});
 Object.assign(PT,{"TV glow": "Ambilight", "TV": "TV", "Camera on": "Ligar câmera", "Camera off": "Desligar câmera", "Set up automatically": "Configurar automaticamente", "Remove TV glow": "Remover Ambilight", "Detection sensitivity": "Sensibilidade", "Camera exposure": "Exposição da câmera", "Glow size": "Tamanho do brilho", "Softness": "Suavidade", "Glow brightness": "Brilho", "Glow colour": "Cor", "Edge fade": "Esmaecer bordas", "Response": "Resposta", "The phone camera finds the TV on the wall, works out where the projector lands, and projects the colours of the TV picture around it.": "A câmera do celular acha a TV na parede, descobre onde o projetor cai e projeta em volta dela as cores da imagem da TV.", "1. Prop the phone so it stays still and the camera sees the whole projection with the TV inside. 2. Leave the TV on with a bright picture. 3. Tap Set up automatically: the projector goes dark and flashes a few dots for about 10 seconds.": "1. Apoie o celular para ele ficar parado, com a câmera vendo a projeção inteira e a TV dentro. 2. Deixe a TV ligada com uma imagem clara. 3. Toque em Configurar automaticamente: o projetor escurece e pisca alguns pontos por uns 10 segundos.", "Turn the camera on first": "Ligue a câmera primeiro", "The camera is not available here. Open the site in Chrome and allow the camera.": "A câmera não está disponível aqui. Abra o site no Chrome e permita o uso da câmera.", "I could not find the TV. Leave it on with a bright picture, dim the room lights and try again, or change the sensitivity.": "Não achei a TV. Deixe ela ligada com uma imagem clara, diminua a luz do ambiente e tente de novo, ou mude a sensibilidade.", "I could not see the projector dots. Make sure this screen is being projected and the camera sees the whole projection.": "Não vi os pontos do projetor. Confira se esta tela está sendo projetada e se a câmera enxerga a projeção inteira.", "TV glow is on. Keep the phone still.": "Ambilight ligado. Mantenha o celular parado.", "Looking for the TV…": "Procurando a TV…", "Measuring the projector…": "Medindo o projetor…", "TV found": "TV encontrada", "No TV in view yet": "Nenhuma TV à vista ainda", "The glow is set up. Turn the camera on to make it follow the TV again; if the phone moved, set up again.": "O Ambilight está montado. Ligue a câmera para ele voltar a seguir a TV; se o celular saiu do lugar, configure de novo.", "This runs on the phone itself, with no internet and no account. Balls from the physics bounce off the TV.": "Tudo roda no próprio celular, sem internet e sem conta. As bolas da física quicam na TV."});
 Object.assign(PT,{"Set up by hand": "Ajustar à mão", "TV marked by hand": "TV marcada à mão", "Find TV again": "Achar a TV de novo", "Now drag the corners of the dark rectangle on the wall until it covers the TV.": "Agora arraste os cantos do retângulo escuro na parede até ele cobrir a TV.", "By hand: the camera only needs to see the TV, from anywhere, even close up. You place the rectangle on the wall yourself. If the blue outline is wrong, drag its corners on the picture below.": "À mão: a câmera só precisa ver a TV, de qualquer lugar, até de perto. Você mesmo coloca o retângulo na parede. Se o contorno azul estiver errado, arraste os cantos dele na imagem abaixo."});
+Object.assign(PT,{"Measure delay": "Medir atraso", "Measuring the delay…": "Medindo o atraso…", "Measured delay": "Atraso medido", "from": "de", "to": "a", "flashes": "piscadas", "With the current Response setting the colours settle after about": "Com o ajuste Resposta atual, as cores assentam depois de uns", "The camera did not see the projector flash. Aim it so that part of the projection is in view and try again.": "A câmera não viu o projetor piscar. Aponte para que uma parte da projeção apareça na imagem e tente de novo.", "Test: the projection flashes white 6 times and the camera times how long each flash takes to arrive. The camera must see part of the projection.": "Teste: a projeção pisca em branco 6 vezes e a câmera cronometra quanto cada piscada demora para chegar. A câmera precisa ver uma parte da projeção."});
+Object.assign(PT,{"Weak projector (push colours to full strength)": "Projetor fraco (cores na força máxima)", "Weak projector: use Set up by hand, which does not depend on the camera seeing the projection. The glow shows best with the room lights low.": "Projetor fraco: use Ajustar à mão, que não depende de a câmera enxergar a projeção. O brilho aparece melhor com a luz do ambiente baixa."});
 let lang='pt';try{lang=localStorage.getItem('beamwright.lang')||'pt'}catch(e){}
 const tr=s=>typeof s==='string'&&lang==='pt'&&PT[s]||s;
 const TRA={title:1,placeholder:1,'aria-label':1,'data-ph':1};
@@ -620,6 +622,7 @@ function drawFx(){const ph=P.physics,W=fxc.width,Hh=fxc.height;fx.globalComposit
   fx.globalAlpha=1;fx.globalCompositeOperation='source-over';
   if(P.master.test)paintChart(fx,W,Hh,W+' × '+Hh);
   if(AM.black){fx.fillStyle='#000';fx.fillRect(0,0,W,Hh)}
+  if(AM.flash){fx.fillStyle='#fff';fx.fillRect(0,0,W,Hh)}
   if(AM.dot){fx.fillStyle='#fff';fx.beginPath();fx.arc(AM.dot[0],AM.dot[1],Math.min(W,Hh)*.045,0,7);fx.fill()}}
 
 /* ================= editor overlay ================= */
@@ -1165,7 +1168,7 @@ async function amCalibrate(){const{w,h}=P.stage,W=AM.cw,Hh=AM.ch,n=W*Hh,inTV=new
   for(const fy of[.14,.5,.86])for(const fxx of[.1,.5,.9]){if(fxx===.5&&fy===.5)continue;AM.dot=null;await amWait(420);const off=amGrab();if(!off)return false;const o=new Uint8ClampedArray(off);
     AM.dot=[fxx*w,fy*h];await amWait(560);const on=amGrab();if(!on)return false;const D=new Int16Array(n);let mx=0;
     for(let i=0;i<n;i++){if(inTV[i])continue;const dv=amLum(on,i*4)-amLum(o,i*4);D[i]=dv;if(dv>mx)mx=dv}
-    if(mx<22)continue;const th=mx*.55;let sx=0,sy=0,sw=0;for(let i=0;i<n;i++)if(D[i]>=th){sx+=(i%W)*D[i];sy+=((i/W)|0)*D[i];sw+=D[i]}
+    if(mx<14)continue;const th=mx*.55;let sx=0,sy=0,sw=0;for(let i=0;i<n;i++)if(D[i]>=th){sx+=(i%W)*D[i];sy+=((i/W)|0)*D[i];sw+=D[i]}
     const cx=sx/sw,cy=sy/sw;let vr=0;for(let i=0;i<n;i++)if(D[i]>=th)vr+=D[i]*((i%W-cx)**2+(((i/W)|0)-cy)**2);
     if(Math.sqrt(vr/sw)>W*.09)continue;pairs.push([[cx+.5,cy+.5],[fxx*w,fy*h]])}
   AM.dot=null;if(pairs.length<4)return false;AM.H=amSolve(pairs);return!!AM.H}
@@ -1181,8 +1184,23 @@ function amPrevDrag(pv){let k=-1;const pos=e=>{const r=pv.getBoundingClientRect(
     AM.tv=AM.tv.map(c=>[c[0],c[1]]);let bd=1e9;AM.tv.forEach((c,i)=>{const dd=Math.hypot(c[0]-q[0],c[1]-q[1]);if(dd<bd){bd=dd;k=i}});AM.manual=true;AM.tv[k]=q;if(P.ambi)P.ambi.tvCam=AM.tv;try{pv.setPointerCapture(e.pointerId)}catch(_){}AM.prevT=0;e.preventDefault()});
   pv.addEventListener('pointermove',e=>{if(k<0)return;AM.tv[k]=pos(e);AM.prevT=0});
   const up=()=>{if(k>=0){k=-1;if(P.ambi){P.ambi.tvCam=AM.tv;commit()}renderPane()}};pv.addEventListener('pointerup',up);pv.addEventListener('pointercancel',up);return pv}
+const amRaf=()=>new Promise(r=>requestAnimationFrame(r));
+function amMean(d,skip){let sm=0,c=0;for(let i=0,n=d.length>>2;i<n;i++){if(skip&&skip[i])continue;sm+=amLum(d,i*4);c++}return c?sm/c:0}
+async function amMeasure(){if(AM.busy||(!AM.on&&!AM.grab))return;AM.busy=true;AM.lag=null;AM.lagMsg='Measuring the delay…';renderPane();const wasBlack=P.master.blackout;P.master.blackout=false;const got=[];
+  try{if(!present)setPresent(true);AM.black=true;AM.flash=false;await amWait(900);let skip=null;
+    const d0=amGrab();if(d0&&AM.tv&&(P.ambi||AM.manual)){const W=AM.cw,n=d0.length>>2,big=amGrow(AM.tv,1.15);skip=new Uint8Array(n);let c=0;for(let i=0;i<n;i++)if(inPoly([i%W+.5,((i/W)|0)+.5],big)){skip[i]=1;c++}if(c>n*.9)skip=null}
+    for(let k=0;k<6;k++){const bs=[];for(let i=0;i<12;i++){await amRaf();const d=amGrab();if(d)bs.push(amMean(d,skip))}
+      if(!bs.length)break;const m=bs.reduce((a,b)=>a+b)/bs.length,sd=Math.sqrt(bs.reduce((a,b)=>a+(b-m)**2,0)/bs.length),th=m+Math.max(5,sd*5);
+      AM.flash=true;const t0=performance.now();let hit=0;while(performance.now()-t0<2500){await amRaf();const d=amGrab();if(d&&amMean(d,skip)>th){hit=performance.now()-t0;break}}
+      AM.flash=false;if(hit)got.push(hit);const t1=performance.now(),wt=700+Math.random()*250;while(performance.now()-t1<wt){await amRaf();amGrab()}}}
+  catch(e){console.error(e)}
+  AM.black=false;AM.flash=false;AM.busy=false;P.master.blackout=wasBlack;
+  if(got.length>=3){got.sort((a,b)=>a-b);AM.lag={med:Math.round(got[got.length>>1]),min:Math.round(got[0]),max:Math.round(got[got.length-1]),n:got.length};AM.lagMsg=''}
+  else{AM.lag=null;AM.lagMsg='The camera did not see the projector flash. Aim it so that part of the projection is in view and try again.'}renderPane()}
+function amLagNote(){if(AM.lagMsg)return h('p',{class:'note',text:AM.lagMsg});if(!AM.lag)return null;const L=AM.lag,a=clamp(AM.resp,.05,1),st=a>=1?0:Math.round(Math.log(.1)/Math.log(1-a)*33);
+  return h('p',{class:'note',raw:tr('Measured delay')+': '+L.med+' ms ('+tr('from')+' '+L.min+' '+tr('to')+' '+L.max+' ms, '+L.n+' '+tr('flashes')+'). '+tr('With the current Response setting the colours settle after about')+' '+(L.med+st)+' ms.'})}
 function amGlow(){return P.surfaces.find(s=>s.ambi===1)}
-function amBuild(){const tvS=AM.tv.map(AM.H),k=P.ambi&&P.ambi.k||1.9;P.ambi={tv:tvS,tvCam:AM.tv,k};
+function amBuild(){const tvS=AM.tv.map(AM.H),k=P.ambi&&P.ambi.k||1.9;P.ambi={tv:tvS,tvCam:AM.tv,k,boost:!P.ambi||P.ambi.boost!==false};
   let src=P.sources.find(x=>x.kind==='ambi');if(!src)src=newSource('ambi',{name:tr('TV glow')});
   P.surfaces=P.surfaces.filter(x=>!x.ambi);
   P.surfaces.unshift(newSurface('quad',amGrow(tvS,k),{name:tr('TV glow'),src:src.id,ambi:1,collide:false,fl:.3,fr:.3,ft:.3,fb:.3,bright:1.3,sat:1.5}));
@@ -1199,6 +1217,7 @@ function amPaint(cv){const now=performance.now();if(AM.busy||!AM.tv||(!AM.on&&!A
   const W=AM.cw,Hh=AM.ch,Ht=homog(AM.tv),ok=hOK(Ht),tc=AM.tmp.getContext('2d'),im=tc.createImageData(32,18),o=im.data;
   for(let j=0;j<18;j++)for(let i=0;i<32;i++){const u=.06+.88*(i+.5)/32,v=.06+.88*(j+.5)/18,q=ok?hPt(Ht,u,v):bil(AM.tv,u,v),x=clamp(q[0]|0,0,W-1),y=clamp(q[1]|0,0,Hh-1),si=(y*W+x)*4,di=(j*32+i)*4;
     o[di]=d[si];o[di+1]=d[si+1];o[di+2]=d[si+2];o[di+3]=255}
+  if(!P.ambi||P.ambi.boost!==false)for(let i=0;i<o.length;i+=4){let r=o[i],g=o[i+1],b=o[i+2];const l=(r*54+g*183+b*19)>>8;r=l+(r-l)*1.5;g=l+(g-l)*1.5;b=l+(b-l)*1.5;const m=Math.max(r,g,b,1);if(m>26){const gn=Math.min(255/m,4);r*=gn;g*=gn;b*=gn}o[i]=r;o[i+1]=g;o[i+2]=b}
   tc.putImageData(im,0,0);const t=AM.tiny.getContext('2d');t.globalAlpha=clamp(AM.resp,.05,1);t.drawImage(AM.tmp,0,0);
   const k=P.ambi&&P.ambi.k||1.9,CW=256,CH=144,hw=CW/k,hh=CH/k,hx=(CW-hw)/2,hy=(CH-hh)/2,c=AM.comp.getContext('2d'),T=AM.tiny;c.imageSmoothingEnabled=true;
   c.drawImage(T,0,0,32,18,hx,hy,hw,hh);c.drawImage(T,0,0,1,18,0,hy,hx,hh);c.drawImage(T,31,0,1,18,hx+hw,hy,hx,hh);c.drawImage(T,0,0,32,1,hx,0,hw,hy);c.drawImage(T,0,17,32,1,hx,hy+hh,hw,hy);
@@ -1214,13 +1233,15 @@ function amRemove(){P.surfaces=P.surfaces.filter(x=>!x.ambi);const src=P.sources
 function tvPane(){PANEL='tv';const gl_=amGlow(),o=[H3('TV glow'),
   h('p',{class:'note',text:'The phone camera finds the TV on the wall, works out where the projector lands, and projects the colours of the TV picture around it.'}),
   h('p',{class:'note',text:'1. Prop the phone so it stays still and the camera sees the whole projection with the TV inside. 2. Leave the TV on with a bright picture. 3. Tap Set up automatically: the projector goes dark and flashes a few dots for about 10 seconds.'}),
-  h('div',{class:'row'},btn(AM.on?'Camera off':'Camera on',()=>amCamera(!AM.on),AM.on?'live on':'on'),AM.on?btn('Set up automatically',amAuto,'on'):null,AM.on?btn('Set up by hand',amManual):null,AM.on&&AM.manual?btn('Find TV again',()=>{AM.manual=false;if(!P.ambi)AM.tv=null;else{const d=amGrab(),tv=d&&amDetect(d);if(tv){AM.tv=tv;P.ambi.tvCam=tv}}renderPane()}):null,gl_?sureBtn('Remove TV glow',amRemove):null)];
+  h('div',{class:'row'},btn(AM.on?'Camera off':'Camera on',()=>amCamera(!AM.on),AM.on?'live on':'on'),AM.on?btn('Set up automatically',amAuto,'on'):null,AM.on?btn('Set up by hand',amManual):null,AM.on?btn('Measure delay',amMeasure):null,AM.on&&AM.manual?btn('Find TV again',()=>{AM.manual=false;if(!P.ambi)AM.tv=null;else{const d=amGrab(),tv=d&&amDetect(d);if(tv){AM.tv=tv;P.ambi.tvCam=tv}}renderPane()}):null,gl_?sureBtn('Remove TV glow',amRemove):null)];
   if(AM.on){o.push(h('p',{class:'note',text:'By hand: the camera only needs to see the TV, from anywhere, even close up. You place the rectangle on the wall yourself. If the blue outline is wrong, drag its corners on the picture below.'}),amPrevDrag(h('canvas',{id:'amPrev',class:'prev'})),h('p',{class:'note',id:'amState',raw:'…'}),rng(AM,'thr','Detection sensitivity',.3,.95,.01,.6));
     if(AM.caps&&AM.caps.max>AM.caps.min)o.push(rng(AM,'exp','Camera exposure',AM.caps.min,AM.caps.max,AM.caps.step||.1,0,()=>amExposure(AM.exp)))}
   else if(gl_)o.push(h('p',{class:'note',text:'The glow is set up. Turn the camera on to make it follow the TV again; if the phone moved, set up again.'}));
   if(gl_&&P.ambi){const fd={v:gl_.fl};
-    o.push(H3('Glow colour'),rng(P.ambi,'k','Glow size',1.2,3.5,.05,1.9,()=>{gl_.pts=amGrow(P.ambi.tv,P.ambi.k)}),rng(gl_,'bright','Glow brightness',.2,2,.01,1.3),rng(gl_,'sat','Saturation',0,2,.01,1.5),
+    o.push(H3('Glow colour'),chk(P.ambi,'boost','Weak projector (push colours to full strength)'),rng(P.ambi,'k','Glow size',1.2,3.5,.05,1.9,()=>{gl_.pts=amGrow(P.ambi.tv,P.ambi.k)}),rng(gl_,'bright','Glow brightness',.2,2,.01,1.3),rng(gl_,'sat','Saturation',0,2,.01,1.5),
       rng(fd,'v','Edge fade',0,.5,.01,.3,()=>{gl_.fl=gl_.fr=gl_.ft=gl_.fb=fd.v}),rng(AM,'blur','Softness',0,20,1,7),rng(AM,'resp','Response',.05,1,.01,.35))}
+  o.push(h('p',{class:'note',text:'Weak projector: use Set up by hand, which does not depend on the camera seeing the projection. The glow shows best with the room lights low.'}));
+  if(AM.on){o.push(h('p',{class:'note',text:'Test: the projection flashes white 6 times and the camera times how long each flash takes to arrive. The camera must see part of the projection.'}));const ln=amLagNote();if(ln)o.push(ln)}
   o.push(h('p',{class:'note',text:'This runs on the phone itself, with no internet and no account. Balls from the physics bounce off the TV.'}));
   return o}
 function audioPane(){PANEL='au';const m=P.master,meter=(l,id)=>F(l,h('div',{class:'meter'},h('i',{id})));
