@@ -149,6 +149,7 @@ body:not(.present) #exit{display:none}
   #pane.flush{padding-left:0;padding-right:0}
   .brand span{display:none}
 }
+#amBar{position:fixed;left:10px;top:10px;z-index:81;display:flex;flex-wrap:wrap;gap:5px;align-items:center;max-width:calc(100vw - 20px);background:rgba(0,0,0,.72);border:1px solid var(--line);border-radius:6px;padding:5px}#amBar .b{min-width:38px}#amBar .note{margin:0 2px}
 #amPip{position:fixed;left:10px;bottom:10px;width:min(44vw,340px);z-index:80;background:#000;border:1px solid var(--line);border-radius:6px;padding:4px}#amPip.r{left:auto;right:10px}#amPip canvas{width:100%;display:block;touch-action:none}#amPip .row{margin-top:4px;justify-content:flex-end}
 .prev{width:100%;display:block;border:1px solid var(--line);border-radius:4px;background:#000;margin:6px 0}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:6px;margin:8px 0 12px}
@@ -199,6 +200,7 @@ Object.assign(PT,{"Weak projector (push colours to full strength)": "Projetor fr
 Object.assign(PT,{"Camera: back": "Câmera: traseira", "Camera: front": "Câmera: frontal", "Front camera: stand the phone with the screen facing the TV. You see the picture below while you adjust.": "Câmera frontal: deixe o celular em pé com a tela virada para a TV. Você vê a imagem abaixo enquanto ajusta."});
 Object.assign(PT,{"Done": "Pronto", "Move": "Mover", "Show the camera on the projection": "Mostrar a câmera na projeção", "Only what is inside the blue outline counts. The camera can be far away: the app reads that area at the full sharpness of the camera.": "Só vale o que está dentro do contorno azul. A câmera pode estar longe: o app lê essa área com toda a nitidez da câmera."});
 Object.assign(PT,{"Darken the camera automatically": "Escurecer a câmera sozinho", "Darken camera": "Escurecer câmera", "washed out": "estourado", "camera darkened": "câmera escurecida", "This camera does not let the site control its exposure. Try the other camera, or lower the brightness of the TV.": "Esta câmera não deixa o site controlar a exposição. Tente a outra câmera ou abaixe o brilho da TV.", "When the TV looks white and washed out in the camera, the colours are lost. The app darkens the camera until the colours come back.": "Quando a TV aparece branca e estourada na câmera, as cores se perdem. O app escurece a câmera até as cores voltarem."});
+Object.assign(PT,{"Check and adjust": "Conferir e ajustar", "Corner": "Canto", "Camera": "Câmera", "Fine": "Fino", "Coarse": "Grosso", "Area locked": "Área travada", "The rectangle on the wall now shows what the camera is reading as the TV screen. If a piece of the wall or the TV frame shows up, pick a corner and nudge it with the arrows.": "O retângulo na parede agora mostra o que a câmera está lendo como tela da TV. Se aparecer um pedaço da parede ou da moldura, escolha um canto e empurre com as setas.", "Check and adjust: the rectangle on the wall shows exactly what the camera reads as the screen, and you correct each corner step by step with arrows. The area stays locked until you change it.": "Conferir e ajustar: o retângulo na parede mostra exatamente o que a câmera lê como tela, e você corrige cada canto passo a passo com as setas. A área fica travada até você mudar."});
 let lang='pt';try{lang=localStorage.getItem('beamwright.lang')||'pt'}catch(e){}
 const tr=s=>typeof s==='string'&&lang==='pt'&&PT[s]||s;
 const TRA={title:1,placeholder:1,'aria-label':1,'data-ph':1};
@@ -532,7 +534,7 @@ function updateSource(src,dt){const r=rtOf(src);r.phase+=dt*src.speed;
   if(r.live){if(r.el.readyState<2)return r;r.dirty=true}
   if(src.kind==='text'&&src.fx&&src.fx!=='none')r.dirty=true;
   if(src.kind==='spectrum'){paintSpectrum(src,r.el,r.phase);r.dirty=true}
-  if(src.kind==='ambi'&&amPaint(r.el))r.dirty=true;
+  if(src.kind==='ambi'&&(src.view?amPaintView(r.el):amPaint(r.el)))r.dirty=true;
   if(r.gif){const G=r.gif;G.t-=dt*1000*(Math.abs(src.speed)||1);let n=0;while(G.t<=0&&n++<4)G.t+=gifStep(G);if(G.t<-500)G.t=0;if(n)r.dirty=true}
   if(r.dirty){if(src.kind==='text')paintText(src,r.el,r.phase);
     if(src.kind==='grid')paintChart(r.el.getContext('2d'),r.el.width,r.el.height,src.name);
@@ -1187,11 +1189,11 @@ async function amCalibrate(){const{w,h}=P.stage,W=AM.cw,Hh=AM.ch,n=W*Hh,inTV=new
   AM.dot=null;if(pairs.length<4)return false;AM.H=amSolve(pairs);return!!AM.H}
 function amSync(){if(!P.ambi)return;const m=P.surfaces.find(x=>x.ambi===2),g=amGlow();if(!m||!g||m.pts.length!==4)return;const key=m.pts.join()+'|'+P.ambi.k;if(key===AM.key)return;AM.key=key;
   P.ambi.tv=m.pts.map(q=>[q[0],q[1]]);g.pts=amGrow(P.ambi.tv,P.ambi.k)}
-function amManual(){if(AM.busy)return;const d=amGrab();if(!AM.tv||!AM.manual){const tv=d&&amDetect(d);if(tv)AM.tv=tv}
+function amManual(){if(AM.busy)return;const d=amGrab();if(!AM.tv||(!AM.manual&&!P.ambi)){const tv=d&&amDetect(d);if(tv)AM.tv=tv}
   if(!AM.tv){const W=AM.cw,Hh=AM.ch;AM.tv=[[W*.25,Hh*.25],[W*.75,Hh*.25],[W*.75,Hh*.75],[W*.25,Hh*.75]];AM.manual=true}
   const{w,h}=P.stage,old=P.ambi&&P.ambi.tv,tw=w*.4,th=tw*9/16,x=(w-tw)/2,y=(h-th)/2;AM.H=q=>q;const cam=AM.tv;
   AM.tv=old||[[x,y],[x+tw,y],[x+tw,y+th],[x,y+th]];amBuild();AM.tv=cam;P.ambi.tvCam=cam;const m=P.surfaces.find(s=>s.ambi===2);if(m)selId=m.id;
-  AM.pip=true;if(!editOut)toggleHandles();if(!present)setPresent(true);renderAll();toast('Now drag the corners of the dark rectangle on the wall until it covers the TV.')}
+  AM.pip=false;if(!editOut)toggleHandles();if(!present)setPresent(true);amAdjust(true);renderAll();toast('Now drag the corners of the dark rectangle on the wall until it covers the TV.')}
 function amPrevDrag(pv){let k=-1;const pos=e=>{const r=pv.getBoundingClientRect();return[(e.clientX-r.left)/r.width*AM.cw,(e.clientY-r.top)/r.height*AM.ch]};
   pv.style.touchAction='none';pv.addEventListener('pointerdown',e=>{const q=pos(e);if(!AM.tv){const W=AM.cw,Hh=AM.ch;AM.tv=[[W*.25,Hh*.25],[W*.75,Hh*.25],[W*.75,Hh*.75],[W*.25,Hh*.75]]}
     AM.tv=AM.tv.map(c=>[c[0],c[1]]);let bd=1e9;AM.tv.forEach((c,i)=>{const dd=Math.hypot(c[0]-q[0],c[1]-q[1]);if(dd<bd){bd=dd;k=i}});AM.manual=true;AM.tv[k]=q;if(P.ambi)P.ambi.tvCam=AM.tv;try{pv.setPointerCapture(e.pointerId)}catch(_){}AM.prevT=0;e.preventDefault()});
@@ -1212,9 +1214,26 @@ async function amMeasure(){if(AM.busy||(!AM.on&&!AM.grab))return;AM.busy=true;AM
   else{AM.lag=null;AM.lagMsg='The camera did not see the projector flash. Aim it so that part of the projection is in view and try again.'}renderPane()}
 function amLagNote(){if(AM.lagMsg)return h('p',{class:'note',text:AM.lagMsg});if(!AM.lag)return null;const L=AM.lag,a=clamp(AM.resp,.05,1),st=a>=1?0:Math.round(Math.log(.1)/Math.log(1-a)*33);
   return h('p',{class:'note',raw:tr('Measured delay')+': '+L.med+' ms ('+tr('from')+' '+L.min+' '+tr('to')+' '+L.max+' ms, '+L.n+' '+tr('flashes')+'). '+tr('With the current Response setting the colours settle after about')+' '+(L.med+st)+' ms.'})}
+function amAdjust(on){const m=P.surfaces.find(x=>x.ambi===2),was=AM.adjust;AM.adjust=!!on&&!!m;if(!AM.barEl){AM.barEl=h('div',{id:'amBar',hidden:true});vp.appendChild(AM.barEl);for(const ev of['pointerdown','pointermove','pointerup','wheel','touchstart','touchmove','dblclick'])AM.barEl.addEventListener(ev,e=>e.stopPropagation())}
+  if(m){if(AM.adjust){let vs=P.sources.find(x=>x.kind==='ambi'&&x.view);if(!vs)vs=newSource('ambi',{view:1,name:tr('TV')});m.mask=false;m.src=vs.id}else{m.mask=true;m.src=null}}
+  AM.barEl.hidden=!AM.adjust;if(AM.adjust)amBar();else if(was){AM.pip=false;commit();renderPane()}}
+function amNudge(dx,dy){if(!AM.tv)return;const st=AM.fine===false?1.5:.3,k=AM.corner||0;AM.tv=AM.tv.map(q=>[q[0],q[1]]);AM.tv[k]=[clamp(AM.tv[k][0]+dx*st,0,AM.cw),clamp(AM.tv[k][1]+dy*st,0,AM.ch)];AM.manual=true;if(P.ambi)P.ambi.tvCam=AM.tv;AM.vT=0}
+function amBar(){const b=AM.barEl,k=AM.corner||0;b.textContent='';const hold=(lb,dx,dy)=>{const e=btn(lb,()=>{},'');let tm=0,iv=0;const stop=()=>{clearTimeout(tm);clearInterval(iv)};
+    e.addEventListener('pointerdown',()=>{amNudge(dx,dy);stop();tm=setTimeout(()=>{iv=setInterval(()=>amNudge(dx,dy),60)},350)});for(const ev of['pointerup','pointerleave','pointercancel'])e.addEventListener(ev,stop);return e};
+  b.append(h('span',{class:'note',text:'Corner'}),...['↖','↗','↘','↙'].map((c,i)=>btn(c,()=>{AM.corner=i;AM.vT=0;amBar()},i===k?'on':'')),
+    hold('←',-1,0),hold('↑',0,-1),hold('↓',0,1),hold('→',1,0),btn(AM.fine===false?'Coarse':'Fine',()=>{AM.fine=AM.fine===false;amBar()}),
+    btn('Camera',()=>{AM.pip=!AM.pip;amBar()},AM.pip?'on':''),btn('Done',()=>amAdjust(false),'on'))}
+function amPaintView(cv){const now=performance.now();if(!AM.adjust||!AM.tv||AM.busy||now-(AM.vT||0)<70)return false;AM.vT=now;const vd=AM.video,hi=!AM.grab&&vd&&vd.readyState>=2&&vd.videoWidth>0;let d,W=AM.cw,Hh=AM.ch,tvq=AM.tv;
+  if(hi){const xs=tvq.map(q=>q[0]),ys=tvq.map(q=>q[1]),x0=Math.max(0,Math.min(...xs)),y0=Math.max(0,Math.min(...ys)),bw=Math.max(2,Math.min(W,Math.max(...xs))-x0),bh=Math.max(2,Math.min(Hh,Math.max(...ys))-y0),sc=vd.videoWidth/W;
+    const cw2=Math.round(clamp(bw*sc,32,256)),ch2=Math.round(clamp(cw2*bh/bw,16,256)),hc=AM.hv||(AM.hv=document.createElement('canvas'));if(hc.width!==cw2||hc.height!==ch2){hc.width=cw2;hc.height=ch2}
+    const hx=hc.getContext('2d',{willReadFrequently:true});hx.drawImage(vd,x0*sc,y0*sc,bw*sc,bh*sc,0,0,cw2,ch2);d=hx.getImageData(0,0,cw2,ch2).data;tvq=tvq.map(q=>[(q[0]-x0)/bw*cw2,(q[1]-y0)/bh*ch2]);W=cw2;Hh=ch2}
+  else d=amGrab();if(!d)return false;
+  const Ht=homog(tvq),ok=hOK(Ht),g=cv.getContext('2d'),cw=cv.width,chh=cv.height,im=AM.vim&&AM.vim.width===cw?AM.vim:(AM.vim=g.createImageData(cw,chh)),o=im.data;
+  for(let j=0;j<chh;j++)for(let i=0;i<cw;i++){const u=(i+.5)/cw,v=(j+.5)/chh,q=ok?hPt(Ht,u,v):bil(tvq,u,v),x=clamp(q[0]|0,0,W-1),y=clamp(q[1]|0,0,Hh-1),si=(y*W+x)*4,di=(j*cw+i)*4;o[di]=d[si];o[di+1]=d[si+1];o[di+2]=d[si+2];o[di+3]=255}
+  g.putImageData(im,0,0);const k=AM.corner||0,cx=k===1||k===2?cw:0,cy=k>=2?chh:0,sx=cx?-1:1,sy=cy?-1:1;g.fillStyle='#3ad6ff';g.beginPath();g.moveTo(cx,cy);g.lineTo(cx+sx*22,cy);g.lineTo(cx,cy+sy*22);g.closePath();g.fill();return true}
 function amGlow(){return P.surfaces.find(s=>s.ambi===1)}
 function amBuild(){const tvS=AM.tv.map(AM.H),k=P.ambi&&P.ambi.k||1.9;P.ambi={tv:tvS,tvCam:AM.tv,k,boost:!P.ambi||P.ambi.boost!==false};
-  let src=P.sources.find(x=>x.kind==='ambi');if(!src)src=newSource('ambi',{name:tr('TV glow')});
+  let src=P.sources.find(x=>x.kind==='ambi'&&!x.view);if(!src)src=newSource('ambi',{name:tr('TV glow')});
   P.surfaces=P.surfaces.filter(x=>!x.ambi);
   P.surfaces.unshift(newSurface('quad',amGrow(tvS,k),{name:tr('TV glow'),src:src.id,ambi:1,collide:false,fl:.3,fr:.3,ft:.3,fb:.3,bright:1.3,sat:1.5}));
   P.surfaces.push(newSurface('quad',amGrow(tvS,1.03),{name:tr('TV'),mask:true,ambi:2,collide:true}));selId=null;commit();renderAll()}
@@ -1241,19 +1260,20 @@ function amPaint(cv){const now=performance.now();if(AM.busy||!AM.tv||(!AM.on&&!A
   c.drawImage(T,0,0,1,1,0,0,hx,hy);c.drawImage(T,31,0,1,1,hx+hw,0,hx,hy);c.drawImage(T,0,17,1,1,0,hy+hh,hx,hy);c.drawImage(T,31,17,1,1,hx+hw,hy+hh,hx,hy);
   const g=cv.getContext('2d');try{g.filter=AM.blur>0?`blur(${AM.blur}px)`:'none'}catch(e){}g.drawImage(AM.comp,0,0,cv.width,cv.height);return true}
 function amPipInit(){const cv=amPrevDrag(h('canvas',{id:'amPipC'}));AM.pipEl=h('div',{id:'amPip',hidden:true},cv,h('div',{class:'row'},btn('Move',()=>AM.pipEl.classList.toggle('r')),btn('Done',()=>{AM.pip=false},'on')));vp.appendChild(AM.pipEl);for(const ev of['pointerdown','pointermove','pointerup','wheel','touchstart','touchmove','dblclick'])AM.pipEl.addEventListener(ev,e=>e.stopPropagation())}
-function amPreview(now){if(!AM.pipEl)amPipInit();const pip=present&&AM.pip&&AM.on&&!AM.busy;if(AM.pipEl.hidden===pip)AM.pipEl.hidden=!pip;
+function amPreview(now){if(!AM.pipEl)amPipInit();if(AM.adjust&&!present)amAdjust(false);const pip=present&&AM.pip&&AM.on&&!AM.busy;if(AM.pipEl.hidden===pip)AM.pipEl.hidden=!pip;
   const pv=pip?AM.pipEl.firstChild:tab==='tv'?document.getElementById('amPrev'):null;if(!pv||now-AM.prevT<(pip?90:200))return;AM.prevT=now;const lb=document.getElementById('amState');
   if(!AM.on||AM.busy){return}const d=amGrab();if(!d)return;const tv=AM.tv&&(P.ambi||AM.manual)?AM.tv:amDetect(d);AM.seen=tv;if(!AM.manual&&(!P.ambi||!AM.tv)){AM.tv=tv;if(P.ambi&&tv)P.ambi.tvCam=tv}
   if(pv.width!==AM.cw*3||pv.height!==AM.ch*3){pv.width=AM.cw*3;pv.height=AM.ch*3}const c=pv.getContext('2d');if(!AM.grab&&AM.video)c.drawImage(AM.video,0,0,pv.width,pv.height);else c.drawImage(AM.cv,0,0,pv.width,pv.height);
   if(tv){c.strokeStyle='#3ad6ff';c.lineWidth=3;c.beginPath();tv.forEach((q,i)=>i?c.lineTo(q[0]*3,q[1]*3):c.moveTo(q[0]*3,q[1]*3));c.closePath();c.stroke()}
   if(tv&&(AM.manual||pip)){c.fillStyle='#3ad6ff';tv.forEach(q=>{c.beginPath();c.arc(q[0]*3,q[1]*3,10,0,7);c.fill()})}
-  if(lb)lb.textContent=tr(AM.manual&&tv?'TV marked by hand':tv?'TV found':'No TV in view yet')+(AM.clip!=null&&P.ambi?' · '+tr('washed out')+' '+Math.round(AM.clip*100)+'%'+(AM.dark>0?' · '+tr('camera darkened')+' '+Math.round(AM.dark*100)+'%':''):'')}
-function amRemove(){P.surfaces=P.surfaces.filter(x=>!x.ambi);const src=P.sources.find(x=>x.kind==='ambi');if(src){P.sources=P.sources.filter(x=>x!==src);dropSrcRT(src.id)}P.ambi=null;AM.tv=null;AM.H=null;AM.manual=false;AM.key='';commit();renderAll()}
+  if(lb)lb.textContent=tr(P.ambi&&tv?'Area locked':AM.manual&&tv?'TV marked by hand':tv?'TV found':'No TV in view yet')+(AM.clip!=null&&P.ambi?' · '+tr('washed out')+' '+Math.round(AM.clip*100)+'%'+(AM.dark>0?' · '+tr('camera darkened')+' '+Math.round(AM.dark*100)+'%':''):'')}
+function amRemove(){P.surfaces=P.surfaces.filter(x=>!x.ambi);amAdjust(false);for(const src of P.sources.filter(x=>x.kind==='ambi'))dropSrcRT(src.id);P.sources=P.sources.filter(x=>x.kind!=='ambi');P.ambi=null;AM.tv=null;AM.H=null;AM.manual=false;AM.key='';commit();renderAll()}
 function tvPane(){PANEL='tv';const gl_=amGlow(),o=[H3('TV glow'),
   h('p',{class:'note',text:'The phone camera finds the TV on the wall, works out where the projector lands, and projects the colours of the TV picture around it.'}),
   h('p',{class:'note',text:'1. Prop the phone so it stays still and the camera sees the whole projection with the TV inside. 2. Leave the TV on with a bright picture. 3. Tap Set up automatically: the projector goes dark and flashes a few dots for about 10 seconds.'}),
-  h('div',{class:'row'},btn(AM.on?'Camera off':'Camera on',()=>amCamera(!AM.on),AM.on?'live on':'on'),btn(AM.face==='user'?'Camera: front':'Camera: back',amFace),AM.on?btn('Set up automatically',amAuto,'on'):null,AM.on?btn('Set up by hand',amManual):null,AM.on?btn('Measure delay',amMeasure):null,AM.on&&AM.manual?btn('Find TV again',()=>{AM.manual=false;if(!P.ambi)AM.tv=null;else{const d=amGrab(),tv=d&&amDetect(d);if(tv){AM.tv=tv;P.ambi.tvCam=tv}}renderPane()}):null,gl_?sureBtn('Remove TV glow',amRemove):null)];
+  h('div',{class:'row'},btn(AM.on?'Camera off':'Camera on',()=>amCamera(!AM.on),AM.on?'live on':'on'),btn(AM.face==='user'?'Camera: front':'Camera: back',amFace),AM.on?btn('Set up automatically',amAuto,'on'):null,AM.on?btn(gl_?'Check and adjust':'Set up by hand',amManual,gl_?'on':''):null,AM.on?btn('Measure delay',amMeasure):null,AM.on&&(AM.manual||gl_)?btn('Find TV again',()=>{AM.manual=false;if(!P.ambi)AM.tv=null;else{const d=amGrab(),tv=d&&amDetect(d);if(tv){AM.tv=tv;P.ambi.tvCam=tv}}renderPane()}):null,gl_?sureBtn('Remove TV glow',amRemove):null)];
   if(AM.on&&AM.face==='user')o.push(h('p',{class:'note',text:'Front camera: stand the phone with the screen facing the TV. You see the picture below while you adjust.'}));
+  if(AM.on&&gl_)o.push(h('p',{class:'note',text:'Check and adjust: the rectangle on the wall shows exactly what the camera reads as the screen, and you correct each corner step by step with arrows. The area stays locked until you change it.'}));
   if(AM.on){o.push(h('p',{class:'note',text:'By hand: the camera only needs to see the TV, from anywhere, even close up. You place the rectangle on the wall yourself. If the blue outline is wrong, drag its corners on the picture below.'}),amPrevDrag(h('canvas',{id:'amPrev',class:'prev'})),h('p',{class:'note',text:'Only what is inside the blue outline counts. The camera can be far away: the app reads that area at the full sharpness of the camera.'}),chk(AM,'pip','Show the camera on the projection'),h('p',{class:'note',id:'amState',raw:'…'}),rng(AM,'thr','Detection sensitivity',.3,.95,.01,.6));
     o.push(h('p',{class:'note',text:'When the TV looks white and washed out in the camera, the colours are lost. The app darkens the camera until the colours come back.'}));
     if(AM.caps){if(AM.autoExp==null)AM.autoExp=true;o.push(chk(AM,'autoExp','Darken the camera automatically'),rng(AM,'dark','Darken camera',0,1,.01,0,()=>{AM.autoExp=false;amExpo(AM.dark)}))}
