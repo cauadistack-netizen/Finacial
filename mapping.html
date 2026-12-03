@@ -150,6 +150,7 @@ body:not(.present) #exit{display:none}
   .brand span{display:none}
 }
 .lnk{font-size:11px;word-break:break-all;flex:1;min-width:120px;user-select:all;-webkit-user-select:all;color:var(--ink,#cfe)}
+#amCnt{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:82;background:rgba(0,0,0,.82);color:#fff;font-size:4.5vh;padding:14px 22px;border-radius:10px;border:1px solid var(--line);pointer-events:none;text-align:center;max-width:86vw}
 #amBar{position:fixed;left:10px;top:10px;z-index:81;display:flex;flex-wrap:wrap;gap:5px;align-items:center;max-width:calc(100vw - 20px);background:rgba(0,0,0,.72);border:1px solid var(--line);border-radius:6px;padding:5px}#amBar .b{min-width:38px}#amBar .note{margin:0 2px}
 #amPip{position:fixed;left:10px;bottom:10px;width:min(44vw,340px);z-index:80;background:#000;border:1px solid var(--line);border-radius:6px;padding:4px}#amPip.r{left:auto;right:10px}#amPip canvas{width:100%;display:block;touch-action:none}#amPip .row{margin-top:4px;justify-content:flex-end}
 .prev{width:100%;display:block;border:1px solid var(--line);border-radius:4px;background:#000;margin:6px 0}
@@ -205,6 +206,7 @@ Object.assign(PT,{"Check and adjust": "Conferir e ajustar", "Corner": "Canto", "
 Object.assign(PT,{"The camera picture turned with the screen. I turned the locked area with it — check it.": "A imagem da câmera girou junto com a tela. Girei a área travada junto — confira."});
 Object.assign(PT,{"Follow the TV (makes up for small phone movements)": "Seguir a TV (compensa as mexidinhas do celular)", "following the TV": "seguindo a TV", "waiting for a clear picture to hold on to": "esperando imagem clara para se prender", "Follow the TV: the app holds on to the edges of the screen and moves the locked area with them when the phone shifts a little. It needs the TV picture to be brighter than what is around it; in dark scenes it waits.": "Seguir a TV: o app se prende às bordas da tela e leva a área travada junto quando o celular mexe um pouco. Precisa que a imagem da TV esteja mais clara que o entorno; em cenas escuras ele espera."});
 Object.assign(PT,{"Calibration screen for the TV": "Tela de calibragem para a TV", "Copy link": "Copiar link", "Link copied": "Link copiado", "Open one of these links on the TV (on a PS5, send it to yourself in a message and open it there). The all-white screen makes the TV easy to find and hold on to: with it on the TV, tap Find TV again. The 4-colour one is for checking that each side of the glow shows the right colour.": "Abra um destes links na TV (no PS5, mande para você mesmo numa mensagem e abra por lá). A tela toda branca deixa a TV fácil de achar e de prender: com ela na TV, toque em Achar a TV de novo. A de 4 cores serve para conferir se cada lado do brilho mostra a cor certa.", "White image": "Imagem branca", "4-colour image": "Imagem de 4 cores", "Page (press to switch)": "Página (aperte para trocar)"});
+Object.assign(PT,{"Take your hand away from the camera. Photo in": "Tire a mão da frente da câmera. Foto em", "Take your hand away. Following the TV in": "Tire a mão. Começo a seguir a TV em", "New photo": "Nova foto", "frozen photo: nothing automatic runs": "foto congelada: nada automático roda", "While you adjust, the app works on a frozen photo taken after a 3-second countdown, so your hand and your movement in front of the camera change nothing. Nothing automatic runs until you tap Done; then it counts 3 seconds and starts following the TV.": "Enquanto você ajusta, o app trabalha em cima de uma foto congelada, tirada depois de uma contagem de 3 segundos. Assim sua mão e seus movimentos na frente da câmera não mudam nada. Nada automático roda até você tocar em Pronto; aí ele conta 3 segundos e começa a seguir a TV."});
 let lang='pt';try{lang=localStorage.getItem('beamwright.lang')||'pt'}catch(e){}
 const tr=s=>typeof s==='string'&&lang==='pt'&&PT[s]||s;
 const TRA={title:1,placeholder:1,'aria-label':1,'data-ph':1};
@@ -1145,7 +1147,7 @@ const AM={on:false,stream:null,video:null,cw:160,ch:90,cv:document.createElement
   tiny:document.createElement('canvas'),tmp:document.createElement('canvas'),comp:document.createElement('canvas'),thr:.6,blur:7,resp:.35,caps:null,exp:0};
 AM.ctx=AM.cv.getContext('2d',{willReadFrequently:true});AM.track=true;AM.tiny.width=AM.tmp.width=32;AM.tiny.height=AM.tmp.height=18;AM.comp.width=256;AM.comp.height=144;
 const amWait=ms=>new Promise(r=>setTimeout(r,ms)),amLum=(d,i)=>(d[i]*54+d[i+1]*183+d[i+2]*19)>>8;
-function amGrab(){if(AM.grab)return AM.grab();const v=AM.video;if(!v||v.readyState<2)return null;
+function amGrab(){if(AM.grab)return AM.frzD||AM.grab();const v=AM.video;if(!v||v.readyState<2)return null;
   const ch=Math.max(40,Math.round(AM.cw*v.videoHeight/(v.videoWidth||1)));if(AM.cv.width!==AM.cw||AM.cv.height!==ch){AM.cv.width=AM.cw;AM.cv.height=ch}AM.ch=ch;
   const ang=(screen.orientation&&screen.orientation.angle)||0,turn=AM.tv&&AM.pch&&(AM.pch>AM.cw)!==(ch>AM.cw)?[AM.pch,((ang-(AM.pang||0))%360+360)%360]:null;AM.pch=ch;AM.pang=ang;
   AM.ctx.drawImage(v,0,0,AM.cw,ch);const d=AM.ctx.getImageData(0,0,AM.cw,ch).data;if(turn){amTurn(turn[0],ch,turn[1],d);toast('The camera picture turned with the screen. I turned the locked area with it — check it.')}return d}
@@ -1158,7 +1160,7 @@ function amTurn(oh,nh,dl,d){const W=AM.cw;if(dl!==90&&dl!==270)dl=90;if(AM.face=
 try{AM.face=localStorage.getItem('beamwright.cam')==='user'?'user':'environment'}catch(e){AM.face='environment'}
 async function amFace(){AM.face=AM.face==='user'?'environment':'user';try{localStorage.setItem('beamwright.cam',AM.face)}catch(e){}
   if(AM.on){if(AM.stream)AM.stream.getTracks().forEach(t=>t.stop());AM.stream=null;AM.video=null;AM.on=false;AM.tv=null;AM.manual=false;if(P.ambi)P.ambi.tvCam=null;await amCamera(true)}else renderPane()}
-async function amCamera(on){if(!on){if(AM.stream)AM.stream.getTracks().forEach(t=>t.stop());AM.stream=null;AM.video=null;AM.on=false;renderPane();return}
+async function amCamera(on){AM.frz=false;AM.frzD=null;AM.live=null;if(!on){if(AM.stream)AM.stream.getTracks().forEach(t=>t.stop());AM.stream=null;AM.video=null;AM.on=false;renderPane();return}
   try{const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:AM.face},width:{ideal:640}},audio:false});
     const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=st;await v.play().catch(()=>{});AM.stream=st;AM.video=v;AM.on=true;
     const tk=st.getVideoTracks()[0];AM.caps=null;AM.dark=0;AM.clip=null;try{const c=tk.getCapabilities?tk.getCapabilities():{},st=tk.getSettings?tk.getSettings():{};if(c.exposureCompensation||c.exposureTime){AM.caps=c;AM.t0=st.exposureTime||0}}catch(e){}
@@ -1169,7 +1171,7 @@ function amExpo(L){L=clamp(L,0,1);AM.dark=L;const c=AM.caps;if(!c||!AM.stream)re
   if(L>.5&&et&&et.max>et.min&&md.includes('manual')){const t0=clamp(AM.t0||Math.sqrt(et.min*et.max),et.min,et.max),lo=Math.max(et.min,t0/64);adv.exposureMode='manual';adv.exposureTime=t0*Math.pow(lo/t0,(L-.5)*2)}
   else if(md.includes('continuous'))adv.exposureMode='continuous';
   try{AM.stream.getVideoTracks()[0].applyConstraints({advanced:[adv]}).catch(()=>{})}catch(e){}}
-function amAutoExp(d,now){if(now-(AM.expT||0)<350)return;AM.expT=now;let wh=0,sm=0;const n=d.length>>2;for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2];const m=Math.max(r,g,b);if(m>=250)wh++;sm+=m}
+function amAutoExp(d,now){if(AM.frz)return;if(now-(AM.expT||0)<350)return;AM.expT=now;let wh=0,sm=0;const n=d.length>>2;for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2];const m=Math.max(r,g,b);if(m>=250)wh++;sm+=m}
   AM.clip=wh/n;if(AM.autoExp===false||!AM.caps)return;const pk=sm/n;if(AM.clip>.04&&AM.dark<1)amExpo(AM.dark+(AM.clip>.3?.1:.05));else if(pk<55&&AM.clip<.005&&AM.dark>0)amExpo(AM.dark-.03)}
 function amDetect(d){const W=AM.cw,Hh=AM.ch,n=W*Hh,L=new Uint8Array(n);let mx=0;for(let i=0;i<n;i++){const v=amLum(d,i*4);L[i]=v;if(v>mx)mx=v}
   if(mx<60)return null;const thr=Math.max(45,mx*AM.thr),lab=new Uint8Array(n),st=new Int32Array(n);let best=null;
@@ -1200,7 +1202,7 @@ async function amCalibrate(){const{w,h}=P.stage,W=AM.cw,Hh=AM.ch,n=W*Hh,inTV=new
   AM.dot=null;if(pairs.length<4)return false;AM.H=amSolve(pairs);return!!AM.H}
 function amSync(){if(!P.ambi)return;const m=P.surfaces.find(x=>x.ambi===2),g=amGlow();if(!m||!g||m.pts.length!==4)return;const key=m.pts.join()+'|'+P.ambi.k;if(key===AM.key)return;AM.key=key;
   P.ambi.tv=m.pts.map(q=>[q[0],q[1]]);g.pts=amGrow(P.ambi.tv,P.ambi.k)}
-function amManual(){if(AM.busy)return;const d=amGrab();if(!AM.tv||(!AM.manual&&!P.ambi)){const tv=d&&amDetect(d);if(tv)AM.tv=tv}
+function amManual(){if(AM.busy)return;AM.needDet=!P.ambi&&!AM.manual;const d=amGrab();if(!AM.tv||(!AM.manual&&!P.ambi)){const tv=d&&amDetect(d);if(tv)AM.tv=tv}
   if(!AM.tv){const W=AM.cw,Hh=AM.ch;AM.tv=[[W*.25,Hh*.25],[W*.75,Hh*.25],[W*.75,Hh*.75],[W*.25,Hh*.75]];AM.manual=true}
   const{w,h}=P.stage,old=P.ambi&&P.ambi.tv,tw=w*.4,th=tw*9/16,x=(w-tw)/2,y=(h-th)/2;AM.H=q=>q;const cam=AM.tv;
   AM.tv=old||[[x,y],[x+tw,y],[x+tw,y+th],[x,y+th]];amBuild();AM.tv=cam;P.ambi.tvCam=cam;const m=P.surfaces.find(s=>s.ambi===2);if(m)selId=m.id;
@@ -1227,13 +1229,19 @@ function amLagNote(){if(AM.lagMsg)return h('p',{class:'note',text:AM.lagMsg});if
   return h('p',{class:'note',raw:tr('Measured delay')+': '+L.med+' ms ('+tr('from')+' '+L.min+' '+tr('to')+' '+L.max+' ms, '+L.n+' '+tr('flashes')+'). '+tr('With the current Response setting the colours settle after about')+' '+(L.med+st)+' ms.'})}
 function amAdjust(on){const m=P.surfaces.find(x=>x.ambi===2),was=AM.adjust;AM.adjust=!!on&&!!m;if(!AM.barEl){AM.barEl=h('div',{id:'amBar',hidden:true});vp.appendChild(AM.barEl);for(const ev of['pointerdown','pointermove','pointerup','wheel','touchstart','touchmove','dblclick'])AM.barEl.addEventListener(ev,e=>e.stopPropagation())}
   if(m){if(AM.adjust){let vs=P.sources.find(x=>x.kind==='ambi'&&x.view);if(!vs)vs=newSource('ambi',{view:1,name:tr('TV')});m.mask=false;m.src=vs.id}else{m.mask=true;m.src=null}}
-  AM.barEl.hidden=!AM.adjust;if(AM.adjust)amBar();else if(was){AM.pip=false;commit();renderPane()}}
+  AM.barEl.hidden=!AM.adjust;if(AM.adjust){amBar();if(!was)amFreeze()}else if(was){AM.pip=false;commit();renderPane();amThaw()}}
+function amCount(n,msg){if(!AM.cntEl){AM.cntEl=h('div',{id:'amCnt',hidden:true});vp.appendChild(AM.cntEl)}AM.count=true;return new Promise(res=>{const tick=()=>{if(n<=0){AM.cntEl.hidden=true;AM.count=false;res();return}AM.cntEl.hidden=false;AM.cntEl.textContent=tr(msg)+' '+n;n--;setTimeout(tick,1000)};tick()})}
+async function amFreeze(){if(AM.count)return;if(AM.frz){AM.frz=false;AM.frzD=null;if(AM.live&&AM.video===AM.frzC)AM.video=AM.live}
+  await amCount(3,'Take your hand away from the camera. Photo in');if(!AM.adjust)return;
+  if(AM.grab)AM.frzD=new Uint8ClampedArray(AM.grab());else{const v=AM.video;if(!v||!v.videoWidth)return;AM.live=v;const c=AM.frzC||(AM.frzC=document.createElement('canvas'));c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);c.videoWidth=c.width;c.videoHeight=c.height;c.readyState=4;AM.video=c}
+  AM.frz=true;if(AM.needDet){AM.needDet=false;const d=amGrab(),tv=d&&amDetect(d);if(tv){const rf=amFit(tv,d,AM.cw,AM.ch,1);AM.tv=rf&&rf.conf>=3?rf.q:tv;AM.manual=false;if(P.ambi)P.ambi.tvCam=AM.tv}}AM.vT=0;AM.prevT=0;if(AM.adjust)amBar()}
+async function amThaw(){if(!AM.frz)return;if(AM.on||AM.grab)await amCount(3,'Take your hand away. Following the TV in');AM.frz=false;AM.frzD=null;if(AM.live&&AM.video===AM.frzC)AM.video=AM.live;AM.anc=null;AM.tvOut=null}
 function amNudge(dx,dy){if(!AM.tv)return;const st=AM.fine===false?1.5:.3,k=AM.corner||0;AM.tv=AM.tv.map(q=>[q[0],q[1]]);AM.tv[k]=[clamp(AM.tv[k][0]+dx*st,0,AM.cw),clamp(AM.tv[k][1]+dy*st,0,AM.ch)];AM.manual=true;if(P.ambi)P.ambi.tvCam=AM.tv;AM.vT=0}
 function amBar(){const b=AM.barEl,k=AM.corner||0;b.textContent='';const hold=(lb,dx,dy)=>{const e=btn(lb,()=>{},'');let tm=0,iv=0;const stop=()=>{clearTimeout(tm);clearInterval(iv)};
     e.addEventListener('pointerdown',()=>{amNudge(dx,dy);stop();tm=setTimeout(()=>{iv=setInterval(()=>amNudge(dx,dy),60)},350)});for(const ev of['pointerup','pointerleave','pointercancel'])e.addEventListener(ev,stop);return e};
   b.append(h('span',{class:'note',text:'Corner'}),...['↖','↗','↘','↙'].map((c,i)=>btn(c,()=>{AM.corner=i;AM.vT=0;amBar()},i===k?'on':'')),
     hold('←',-1,0),hold('↑',0,-1),hold('↓',0,1),hold('→',1,0),btn(AM.fine===false?'Coarse':'Fine',()=>{AM.fine=AM.fine===false;amBar()}),
-    btn('Camera',()=>{AM.pip=!AM.pip;amBar()},AM.pip?'on':''),btn('Done',()=>amAdjust(false),'on'))}
+    btn('Camera',()=>{AM.pip=!AM.pip;amBar()},AM.pip?'on':''),btn('New photo',()=>amFreeze()),btn('Done',()=>amAdjust(false),'on'))}
 function amPaintView(cv){const now=performance.now();if(!AM.adjust||!AM.tv||AM.busy||now-(AM.vT||0)<70)return false;AM.vT=now;const vd=AM.video,hi=!AM.grab&&vd&&vd.readyState>=2&&vd.videoWidth>0;let d,W=AM.cw,Hh=AM.ch,tvq=AM.tv;
   if(hi){const xs=tvq.map(q=>q[0]),ys=tvq.map(q=>q[1]),x0=Math.max(0,Math.min(...xs)),y0=Math.max(0,Math.min(...ys)),bw=Math.max(2,Math.min(W,Math.max(...xs))-x0),bh=Math.max(2,Math.min(Hh,Math.max(...ys))-y0),sc=vd.videoWidth/W;
     const cw2=Math.round(clamp(bw*sc,32,256)),ch2=Math.round(clamp(cw2*bh/bw,16,256)),hc=AM.hv||(AM.hv=document.createElement('canvas'));if(hc.width!==cw2||hc.height!==ch2){hc.width=cw2;hc.height=ch2}
@@ -1264,18 +1272,18 @@ function amFit(E,d,W,Hh,sc){const cx=(E[0][0]+E[1][0]+E[2][0]+E[3][0])/4,cy=(E[0
     const t=((p3[0]-p1[0])*d2y-(p3[1]-p1[1])*d2x)/dn;q.push([p1[0]+d1x*t,p1[1]+d1y*t])}
   return{q,conf,n:np,g:sg}}
 function amSane(o,n){const r=amArea(n)/amArea(o);if(!(r>.8&&r<1.25))return false;for(let i=0;i<4;i++)if(Math.hypot(n[i][0]-o[i][0],n[i][1]-o[i][1])>7)return false;return true}
-function amTrack(now){if((!AM.on&&!AM.grab)||AM.busy||!AM.tv||!(P.ambi||AM.manual)||now-(AM.tkT||0)<110)return;AM.tkT=now;if(AM.track===false){AM.anc=null;AM.tkOk=false;return}
+function amTrack(now){if((!AM.on&&!AM.grab)||AM.busy||AM.adjust||AM.frz||AM.count||!AM.tv||!(P.ambi||AM.manual)||now-(AM.tkT||0)<110)return;AM.tkT=now;if(AM.track===false){AM.anc=null;AM.tkOk=false;return}
   const g=amGrab();if(!g||!AM.tv)return;let d=g,W=AM.cw,Hh=AM.ch,sc=1;const vd=AM.video;
   if(!AM.grab&&vd&&vd.videoWidth){sc=2;const c=AM.tk||(AM.tk=document.createElement('canvas'));W=AM.cw*2;Hh=AM.ch*2;if(c.width!==W||c.height!==Hh){c.width=W;c.height=Hh}const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(vd,0,0,W,Hh);d=x.getImageData(0,0,W,Hh).data}
   if(AM.tv!==AM.tvOut){const f=AM.anc&&AM.tvOut&&AM.tv.every((q,i)=>Math.hypot(q[0]-AM.tvOut[i][0],q[1]-AM.tvOut[i][1])<10)?h4(AM.anc,AMU):null;if(f)AM.uv=AM.tv.map(f);else AM.anc=null;AM.tvOut=AM.tv}
   const E=AM.anc||AM.tv;let r=amFit(E,d,W,Hh,sc);if(r){const r2=amFit(r.q,d,W,Hh,sc);if(r2)r=r2}
   if(!r||r.conf<3||!amSane(E,r.q)){AM.tkOk=false;AM.lost=(AM.lost||0)+1;
     if(AM.anc&&AM.lost>5&&AM.lost%3===0){let bst=null;const R=AM.cw*.14;for(let oy=-R;oy<=R;oy+=2.5)for(let ox=-R;ox<=R;ox+=2.5){const rf=amFit(AM.anc.map(q=>[q[0]+ox,q[1]+oy]),d,W,Hh,sc);if(rf&&rf.conf>=3&&(!bst||rf.conf*1e5+rf.g>bst.conf*1e5+bst.g))bst=rf}
-      if(bst){const r2=amFit(bst.q,d,W,Hh,sc)||bst,ra=amArea(r2.q)/amArea(AM.anc);if(ra>.75&&ra<1.33){AM.anc=r2.q;AM.lost=0;amTrackOut();return}}
-      const dt=amDetect(g);if(dt){const ra=Math.abs(amArea(dt)/amArea(AM.anc)),c=q=>[(q[0][0]+q[1][0]+q[2][0]+q[3][0])/4,(q[0][1]+q[1][1]+q[2][1]+q[3][1])/4],a=c(dt),b=c(AM.anc);
-      if(ra>.6&&ra<1.6&&Math.hypot(a[0]-b[0],a[1]-b[1])<AM.cw*.25){const rf=amFit(dt,d,W,Hh,sc);AM.anc=rf?rf.q:dt;amTrackOut()}}}return}
+      if(bst){const r2=amFit(bst.q,d,W,Hh,sc)||bst,ra=amArea(r2.q)/amArea(AM.anc);const pc=AM.cand2;AM.cand2=r2.q;if(ra>.75&&ra<1.33&&pc&&r2.q.every((q,i)=>Math.hypot(q[0]-pc[i][0],q[1]-pc[i][1])<1.5)){AM.anc=r2.q;AM.lost=0;AM.cand=AM.cand2=null;amTrackOut();return}}else AM.cand2=null;
+}return}
   if(!AM.anc){if(r.conf<3){AM.tkOk=false;return}const f=h4(r.q,AMU);if(!f)return;AM.anc=r.q;AM.uv=AM.tv.map(f);AM.tkOk=true;AM.lost=0;return}
-  AM.anc=AM.anc.map((c,i)=>[c[0]+(r.q[i][0]-c[0])*.6,c[1]+(r.q[i][1]-c[1])*.6]);AM.tkOk=true;AM.lost=0;amTrackOut()}
+  AM.tkOk=true;AM.lost=0;const pc=AM.cand;AM.cand=r.q;if(!pc||!r.q.every((q,i)=>Math.hypot(q[0]-pc[i][0],q[1]-pc[i][1])<.7))return;
+  AM.anc=AM.anc.map((c,i)=>[c[0]+(r.q[i][0]-c[0])*.6,c[1]+(r.q[i][1]-c[1])*.6]);amTrackOut()}
 function amTrackOut(){const f=h4(AMU,AM.anc);if(!f||!AM.uv)return;const n=AM.uv.map(f);if(n.every((q,i)=>Math.hypot(q[0]-AM.tv[i][0],q[1]-AM.tv[i][1])<.12))return;AM.tv=n;AM.tvOut=n;if(P.ambi)P.ambi.tvCam=n}
 function amLinks(){const mk=(lb,f)=>{let u=f;try{u=new URL(f,location.href).href}catch(e){}return h('div',{class:'row'},h('span',{class:'note',text:lb}),h('code',{class:'lnk',raw:u}),btn('Copy link',()=>{try{navigator.clipboard.writeText(u).then(()=>toast('Link copied'),()=>{})}catch(e){}}))};
   return[H3('Calibration screen for the TV'),h('p',{class:'note',text:'Open one of these links on the TV (on a PS5, send it to yourself in a message and open it there). The all-white screen makes the TV easy to find and hold on to: with it on the TV, tap Find TV again. The 4-colour one is for checking that each side of the glow shows the right colour.'}),mk('White image','tv.png'),mk('4-colour image','tv-cores.png'),mk('Page (press to switch)','tv.html')]}
@@ -1314,13 +1322,14 @@ function amPreview(now){if(!AM.pipEl)amPipInit();if(AM.adjust&&!present)amAdjust
   if(pv.width!==AM.cw*3||pv.height!==AM.ch*3){pv.width=AM.cw*3;pv.height=AM.ch*3}const c=pv.getContext('2d');if(!AM.grab&&AM.video)c.drawImage(AM.video,0,0,pv.width,pv.height);else c.drawImage(AM.cv,0,0,pv.width,pv.height);
   if(tv){c.strokeStyle='#3ad6ff';c.lineWidth=3;c.beginPath();tv.forEach((q,i)=>i?c.lineTo(q[0]*3,q[1]*3):c.moveTo(q[0]*3,q[1]*3));c.closePath();c.stroke()}
   if(tv&&(AM.manual||pip)){c.fillStyle='#3ad6ff';tv.forEach(q=>{c.beginPath();c.arc(q[0]*3,q[1]*3,10,0,7);c.fill()})}
-  if(lb)lb.textContent=tr(P.ambi&&tv?'Area locked':AM.manual&&tv?'TV marked by hand':tv?'TV found':'No TV in view yet')+(AM.clip!=null&&P.ambi?' · '+tr('washed out')+' '+Math.round(AM.clip*100)+'%'+(AM.dark>0?' · '+tr('camera darkened')+' '+Math.round(AM.dark*100)+'%':''):'')+(tv&&(P.ambi||AM.manual)&&AM.track!==false?' · '+tr(AM.tkOk?'following the TV':'waiting for a clear picture to hold on to'):'')}
+  if(lb)lb.textContent=tr(P.ambi&&tv?'Area locked':AM.manual&&tv?'TV marked by hand':tv?'TV found':'No TV in view yet')+(AM.clip!=null&&P.ambi?' · '+tr('washed out')+' '+Math.round(AM.clip*100)+'%'+(AM.dark>0?' · '+tr('camera darkened')+' '+Math.round(AM.dark*100)+'%':''):'')+(AM.frz?' · '+tr('frozen photo: nothing automatic runs'):tv&&(P.ambi||AM.manual)&&AM.track!==false?' · '+tr(AM.tkOk?'following the TV':'waiting for a clear picture to hold on to'):'')}
 function amRemove(){P.surfaces=P.surfaces.filter(x=>!x.ambi);amAdjust(false);for(const src of P.sources.filter(x=>x.kind==='ambi'))dropSrcRT(src.id);P.sources=P.sources.filter(x=>x.kind!=='ambi');P.ambi=null;AM.tv=null;AM.H=null;AM.manual=false;AM.key='';commit();renderAll()}
 function tvPane(){PANEL='tv';const gl_=amGlow(),o=[H3('TV glow'),
   h('p',{class:'note',text:'The phone camera finds the TV on the wall, works out where the projector lands, and projects the colours of the TV picture around it.'}),
   h('p',{class:'note',text:'1. Prop the phone so it stays still and the camera sees the whole projection with the TV inside. 2. Leave the TV on with a bright picture. 3. Tap Set up automatically: the projector goes dark and flashes a few dots for about 10 seconds.'}),
   h('div',{class:'row'},btn(AM.on?'Camera off':'Camera on',()=>amCamera(!AM.on),AM.on?'live on':'on'),btn(AM.face==='user'?'Camera: front':'Camera: back',amFace),AM.on?btn('Set up automatically',amAuto,'on'):null,AM.on?btn(gl_?'Check and adjust':'Set up by hand',amManual,gl_?'on':''):null,AM.on?btn('Measure delay',amMeasure):null,AM.on&&(AM.manual||gl_)?btn('Find TV again',()=>{const d=amGrab(),tv=d&&amDetect(d);if(tv){const rf=amFit(tv,d,AM.cw,AM.ch,1);AM.tv=rf&&rf.conf>=3?rf.q:tv;AM.manual=false;AM.anc=null;if(P.ambi)P.ambi.tvCam=AM.tv}else toast('I could not find the TV. Leave it on with a bright picture, dim the room lights and try again, or change the sensitivity.');renderPane()}):null,gl_?sureBtn('Remove TV glow',amRemove):null)];
   if(AM.on&&AM.face==='user')o.push(h('p',{class:'note',text:'Front camera: stand the phone with the screen facing the TV. You see the picture below while you adjust.'}));
+  if(AM.on)o.push(h('p',{class:'note',text:'While you adjust, the app works on a frozen photo taken after a 3-second countdown, so your hand and your movement in front of the camera change nothing. Nothing automatic runs until you tap Done; then it counts 3 seconds and starts following the TV.'}));
   if(AM.on&&gl_)o.push(h('p',{class:'note',text:'Check and adjust: the rectangle on the wall shows exactly what the camera reads as the screen, and you correct each corner step by step with arrows. The area stays locked until you change it.'}));
   if(AM.on){o.push(h('p',{class:'note',text:'By hand: the camera only needs to see the TV, from anywhere, even close up. You place the rectangle on the wall yourself. If the blue outline is wrong, drag its corners on the picture below.'}),amPrevDrag(h('canvas',{id:'amPrev',class:'prev'})),h('p',{class:'note',text:'Only what is inside the blue outline counts. The camera can be far away: the app reads that area at the full sharpness of the camera.'}),chk(AM,'pip','Show the camera on the projection'),chk(AM,'track','Follow the TV (makes up for small phone movements)'),h('p',{class:'note',text:'Follow the TV: the app holds on to the edges of the screen and moves the locked area with them when the phone shifts a little. It needs the TV picture to be brighter than what is around it; in dark scenes it waits.'}),h('p',{class:'note',id:'amState',raw:'…'}),rng(AM,'thr','Detection sensitivity',.3,.95,.01,.6));
     o.push(h('p',{class:'note',text:'When the TV looks white and washed out in the camera, the colours are lost. The app darkens the camera until the colours come back.'}));
