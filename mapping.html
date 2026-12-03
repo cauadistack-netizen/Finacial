@@ -149,6 +149,7 @@ body:not(.present) #exit{display:none}
   #pane.flush{padding-left:0;padding-right:0}
   .brand span{display:none}
 }
+.prev{width:100%;display:block;border:1px solid var(--line);border-radius:4px;background:#000;margin:6px 0}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:6px;margin:8px 0 12px}
 .tile{aspect-ratio:16/10;border:2px solid var(--line);border-radius:6px;background:var(--ink) center/cover no-repeat;padding:0;cursor:pointer;overflow:hidden;display:flex;align-items:flex-end;min-width:0}
 .tile span{width:100%;background:rgba(0,0,0,.62);color:#fff;font:600 12px/1.2 var(--f-label);letter-spacing:.04em;padding:3px 5px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -190,6 +191,7 @@ Object.assign(PT,{"Handles": "Alças", "Show or hide the edit handles": "Mostrar
 Object.assign(PT,{"Lock all": "Travar tudo", "Lock every surface in place (K)": "Travar todas as superfícies no lugar (K)", "Everything is locked in place": "Tudo travado no lugar", "Unlocked, you can edit again": "Destravado, dá para editar de novo", "Use screen size": "Usar tamanho da tela", "Fill the whole screen": "Preencher a tela toda", "The stage is empty. Add your first surface:": "O palco está vazio. Adicione sua primeira superfície:", "Tap a surface once to select it, then drag it. Use two fingers to move or zoom the view.": "Toque uma vez na superfície para selecionar e depois arraste. Use dois dedos para mover ou dar zoom na visão.", "Present fills this display. Press E to show or hide the edit handles so you can align corners directly on the projection. Esc exits.": "Projetar ocupa a tela inteira e a imagem fica parada: sem zoom nem movimento da visão. Use o botão Alças para mostrar ou esconder os cantos de edição."});
 Object.assign(PT,{"Reopen last project": "Reabrir projeto anterior", "Last project reopened": "Projeto anterior reaberto", "There is no earlier project to reopen": "Não há projeto anterior para reabrir", "The app always opens with a clean stage. Your last project is kept: use Reopen last project to continue it.": "O app sempre abre com o palco limpo. Seu último projeto fica guardado: use Reabrir projeto anterior para continuar."});
 Object.assign(PT,{"Design": "Desenho", "Tap a picture to put it on this shape.": "Toque em um desenho para colocar nesta forma.", "GIF, photo or video…": "GIF, foto ou vídeo…", "Phrase": "Frase", "Write a phrase": "Escreva uma frase", "OK": "OK", "Solid colour": "Cor lisa", "Colours": "Cores", "More options": "Mais opções", "Position and shape": "Posição e formato", "Colour and brightness": "Cor e brilho", "Picture fit": "Encaixe do desenho", "React to music": "Reagir à música"});
+Object.assign(PT,{"TV glow": "Ambilight", "TV": "TV", "Camera on": "Ligar câmera", "Camera off": "Desligar câmera", "Set up automatically": "Configurar automaticamente", "Remove TV glow": "Remover Ambilight", "Detection sensitivity": "Sensibilidade", "Camera exposure": "Exposição da câmera", "Glow size": "Tamanho do brilho", "Softness": "Suavidade", "Glow brightness": "Brilho", "Glow colour": "Cor", "Edge fade": "Esmaecer bordas", "Response": "Resposta", "The phone camera finds the TV on the wall, works out where the projector lands, and projects the colours of the TV picture around it.": "A câmera do celular acha a TV na parede, descobre onde o projetor cai e projeta em volta dela as cores da imagem da TV.", "1. Prop the phone so it stays still and the camera sees the whole projection with the TV inside. 2. Leave the TV on with a bright picture. 3. Tap Set up automatically: the projector goes dark and flashes a few dots for about 10 seconds.": "1. Apoie o celular para ele ficar parado, com a câmera vendo a projeção inteira e a TV dentro. 2. Deixe a TV ligada com uma imagem clara. 3. Toque em Configurar automaticamente: o projetor escurece e pisca alguns pontos por uns 10 segundos.", "Turn the camera on first": "Ligue a câmera primeiro", "The camera is not available here. Open the site in Chrome and allow the camera.": "A câmera não está disponível aqui. Abra o site no Chrome e permita o uso da câmera.", "I could not find the TV. Leave it on with a bright picture, dim the room lights and try again, or change the sensitivity.": "Não achei a TV. Deixe ela ligada com uma imagem clara, diminua a luz do ambiente e tente de novo, ou mude a sensibilidade.", "I could not see the projector dots. Make sure this screen is being projected and the camera sees the whole projection.": "Não vi os pontos do projetor. Confira se esta tela está sendo projetada e se a câmera enxerga a projeção inteira.", "TV glow is on. Keep the phone still.": "Ambilight ligado. Mantenha o celular parado.", "Looking for the TV…": "Procurando a TV…", "Measuring the projector…": "Medindo o projetor…", "TV found": "TV encontrada", "No TV in view yet": "Nenhuma TV à vista ainda", "The glow is set up. Turn the camera on to make it follow the TV again; if the phone moved, set up again.": "O Ambilight está montado. Ligue a câmera para ele voltar a seguir a TV; se o celular saiu do lugar, configure de novo.", "This runs on the phone itself, with no internet and no account. Balls from the physics bounce off the TV.": "Tudo roda no próprio celular, sem internet e sem conta. As bolas da física quicam na TV."});
 let lang='pt';try{lang=localStorage.getItem('beamwright.lang')||'pt'}catch(e){}
 const tr=s=>typeof s==='string'&&lang==='pt'&&PT[s]||s;
 const TRA={title:1,placeholder:1,'aria-label':1,'data-ph':1};
@@ -436,6 +438,7 @@ function rtOf(src){let r=RT[src.id];if(r)return r;r=RT[src.id]={tex:null,phase:0
   if(src.kind==='image'&&src.data){r.el=new Image();r.el.onload=()=>{r.ready=true;r.dirty=true;r.w=r.el.naturalWidth;r.h=r.el.naturalHeight};r.el.src=src.data}
   if(src.kind==='gif'&&src.data){try{setGif(r,b64bytes(src.data))}catch(e){}}
   if(src.kind==='text'||src.kind==='grid'||src.kind==='spectrum'){r.el=document.createElement('canvas');r.el.width=1024;r.el.height=src.kind==='grid'?576:512;r.ready=true}
+  if(src.kind==='ambi'){r.el=document.createElement('canvas');r.el.width=256;r.el.height=144;r.ready=true}
   return r}
 function b64bytes(u){const b=atob(u.slice(u.indexOf(',')+1)),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a.buffer}
 function parseGIF(buf){const d=new Uint8Array(buf);if(d.length<14||d[0]!==71||d[1]!==73||d[2]!==70)return null;
@@ -522,6 +525,7 @@ function updateSource(src,dt){const r=rtOf(src);r.phase+=dt*src.speed;
   if(r.live){if(r.el.readyState<2)return r;r.dirty=true}
   if(src.kind==='text'&&src.fx&&src.fx!=='none')r.dirty=true;
   if(src.kind==='spectrum'){paintSpectrum(src,r.el,r.phase);r.dirty=true}
+  if(src.kind==='ambi'&&amPaint(r.el))r.dirty=true;
   if(r.gif){const G=r.gif;G.t-=dt*1000*(Math.abs(src.speed)||1);let n=0;while(G.t<=0&&n++<4)G.t+=gifStep(G);if(G.t<-500)G.t=0;if(n)r.dirty=true}
   if(r.dirty){if(src.kind==='text')paintText(src,r.el,r.phase);
     if(src.kind==='grid')paintChart(r.el.getContext('2d'),r.el.width,r.el.height,src.name);
@@ -613,7 +617,9 @@ function drawFx(){const ph=P.physics,W=fxc.width,Hh=fxc.height;fx.globalComposit
     else if(ph.style==='ring'){fx.lineWidth=Math.max(2,b.r*.3);fx.beginPath();fx.arc(b.x,b.y,b.r*.85,0,6.3);fx.stroke()}
     else{fx.beginPath();fx.arc(b.x,b.y,b.r,0,6.3);fx.fill()}}
   fx.globalAlpha=1;fx.globalCompositeOperation='source-over';
-  if(P.master.test)paintChart(fx,W,Hh,W+' × '+Hh)}
+  if(P.master.test)paintChart(fx,W,Hh,W+' × '+Hh);
+  if(AM.black){fx.fillStyle='#000';fx.fillRect(0,0,W,Hh)}
+  if(AM.dot){fx.fillStyle='#fff';fx.beginPath();fx.arc(AM.dot[0],AM.dot[1],Math.min(W,Hh)*.045,0,7);fx.fill()}}
 
 /* ================= editor overlay ================= */
 const HS=matchMedia('(pointer:coarse)').matches?7:5;
@@ -1120,6 +1126,89 @@ function physicsPane(){PANEL='ph';const ph=P.physics,o=[H3('Presets'),h('div',{c
   return o}
 const SPECS=[['bars','Bars'],['mirror','Mirrored bars'],['wave','Waveform'],['ring','Circle']];
 function addSpectrum(){const src=newSource('spectrum',{name:tr('Spectrum'),c1:'#3ad6ff',c2:'#ff4fa3',spec:'bars'});selSrc=src.id;autoPlace(src,1024,512)}
+/* ================= TV glow (ambilight) ================= */
+const AM={on:false,stream:null,video:null,cw:160,ch:90,cv:document.createElement('canvas'),ctx:null,tv:null,H:null,busy:false,black:false,dot:null,grab:null,last:0,prevT:0,seen:null,
+  tiny:document.createElement('canvas'),tmp:document.createElement('canvas'),comp:document.createElement('canvas'),thr:.6,blur:7,resp:.35,caps:null,exp:0};
+AM.ctx=AM.cv.getContext('2d',{willReadFrequently:true});AM.tiny.width=AM.tmp.width=32;AM.tiny.height=AM.tmp.height=18;AM.comp.width=256;AM.comp.height=144;
+const amWait=ms=>new Promise(r=>setTimeout(r,ms)),amLum=(d,i)=>(d[i]*54+d[i+1]*183+d[i+2]*19)>>8;
+function amGrab(){if(AM.grab)return AM.grab();const v=AM.video;if(!v||v.readyState<2)return null;
+  const ch=Math.max(40,Math.round(AM.cw*v.videoHeight/(v.videoWidth||1)));if(AM.cv.width!==AM.cw||AM.cv.height!==ch){AM.cv.width=AM.cw;AM.cv.height=ch}AM.ch=ch;
+  AM.ctx.drawImage(v,0,0,AM.cw,ch);return AM.ctx.getImageData(0,0,AM.cw,ch).data}
+async function amCamera(on){if(!on){if(AM.stream)AM.stream.getTracks().forEach(t=>t.stop());AM.stream=null;AM.video=null;AM.on=false;renderPane();return}
+  try{const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:640}},audio:false});
+    const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=st;await v.play().catch(()=>{});AM.stream=st;AM.video=v;AM.on=true;
+    const tk=st.getVideoTracks()[0];try{const c=tk.getCapabilities?tk.getCapabilities():{};AM.caps=c.exposureCompensation?c.exposureCompensation:null}catch(e){AM.caps=null}
+    if(P.ambi&&P.ambi.tvCam)AM.tv=P.ambi.tvCam}
+  catch(e){toast('The camera is not available here. Open the site in Chrome and allow the camera.')}renderPane()}
+function amExposure(v){AM.exp=v;try{AM.stream.getVideoTracks()[0].applyConstraints({advanced:[{exposureMode:'continuous',exposureCompensation:v}]}).catch(()=>{})}catch(e){}}
+function amDetect(d){const W=AM.cw,Hh=AM.ch,n=W*Hh,L=new Uint8Array(n);let mx=0;for(let i=0;i<n;i++){const v=amLum(d,i*4);L[i]=v;if(v>mx)mx=v}
+  if(mx<60)return null;const thr=Math.max(45,mx*AM.thr),lab=new Uint8Array(n),st=new Int32Array(n);let best=null;
+  for(let i=0;i<n;i++){if(L[i]<thr||lab[i])continue;let sp=0,cnt=0,a=1e9,ap=0,b=-1e9,bp=0,c=-1e9,cp=0,e=1e9,ep=0;st[sp++]=i;lab[i]=1;
+    while(sp){const q=st[--sp],x=q%W,y=(q/W)|0,sm=x+y,df=x-y;cnt++;if(sm<a){a=sm;ap=q}if(df>b){b=df;bp=q}if(sm>c){c=sm;cp=q}if(df<e){e=df;ep=q}
+      if(x>0&&!lab[q-1]&&L[q-1]>=thr){lab[q-1]=1;st[sp++]=q-1}if(x<W-1&&!lab[q+1]&&L[q+1]>=thr){lab[q+1]=1;st[sp++]=q+1}
+      if(y>0&&!lab[q-W]&&L[q-W]>=thr){lab[q-W]=1;st[sp++]=q-W}if(y<Hh-1&&!lab[q+W]&&L[q+W]>=thr){lab[q+W]=1;st[sp++]=q+W}}
+    if(cnt<n*.012||(best&&cnt<=best.cnt))continue;const pts=[ap,bp,cp,ep].map(q=>[q%W+.5,((q/W)|0)+.5]);
+    let ar=0;for(let k=0;k<4;k++){const u=pts[k],v=pts[(k+1)%4];ar+=u[0]*v[1]-v[0]*u[1]}ar=Math.abs(ar)/2;
+    if(ar>4&&cnt/ar>.6&&cnt/ar<1.5)best={cnt,pts}}
+  return best?best.pts:null}
+function amSolve(pr){const{w}=P.stage,cw=AM.cw,M=[...Array(8)].map(()=>new Float64Array(9));
+  for(const[[x,y],[X,Y]]of pr){const xn=x/cw,yn=y/cw,Xn=X/w,Yn=Y/w,rows=[[[xn,yn,1,0,0,0,-xn*Xn,-yn*Xn],Xn],[[0,0,0,xn,yn,1,-xn*Yn,-yn*Yn],Yn]];
+    for(const[r,bv]of rows)for(let i=0;i<8;i++){for(let j=0;j<8;j++)M[i][j]+=r[i]*r[j];M[i][8]+=r[i]*bv}}
+  for(let i=0;i<8;i++){let pv=i;for(let k=i+1;k<8;k++)if(Math.abs(M[k][i])>Math.abs(M[pv][i]))pv=k;if(Math.abs(M[pv][i])<1e-11)return null;[M[i],M[pv]]=[M[pv],M[i]];
+    for(let k=0;k<8;k++){if(k===i)continue;const f=M[k][i]/M[i][i];for(let j=i;j<9;j++)M[k][j]-=f*M[i][j]}}
+  const hv=M.map((r,i)=>r[8]/r[i]);
+  return q=>{const xn=q[0]/cw,yn=q[1]/cw,dn=hv[6]*xn+hv[7]*yn+1;return[(hv[0]*xn+hv[1]*yn+hv[2])/dn*w,(hv[3]*xn+hv[4]*yn+hv[5])/dn*w]}}
+const amGrow=(q,k)=>{const cx=(q[0][0]+q[1][0]+q[2][0]+q[3][0])/4,cy=(q[0][1]+q[1][1]+q[2][1]+q[3][1])/4;return q.map(p=>[Math.round(cx+(p[0]-cx)*k),Math.round(cy+(p[1]-cy)*k)])};
+async function amCalibrate(){const{w,h}=P.stage,W=AM.cw,Hh=AM.ch,n=W*Hh,inTV=new Uint8Array(n),big=amGrow(AM.tv,1.25),pairs=[];
+  for(let i=0;i<n;i++)inTV[i]=inPoly([i%W+.5,((i/W)|0)+.5],big)?1:0;
+  for(const fy of[.14,.5,.86])for(const fxx of[.1,.5,.9]){if(fxx===.5&&fy===.5)continue;AM.dot=null;await amWait(420);const off=amGrab();if(!off)return false;const o=new Uint8ClampedArray(off);
+    AM.dot=[fxx*w,fy*h];await amWait(560);const on=amGrab();if(!on)return false;const D=new Int16Array(n);let mx=0;
+    for(let i=0;i<n;i++){if(inTV[i])continue;const dv=amLum(on,i*4)-amLum(o,i*4);D[i]=dv;if(dv>mx)mx=dv}
+    if(mx<22)continue;const th=mx*.55;let sx=0,sy=0,sw=0;for(let i=0;i<n;i++)if(D[i]>=th){sx+=(i%W)*D[i];sy+=((i/W)|0)*D[i];sw+=D[i]}
+    const cx=sx/sw,cy=sy/sw;let vr=0;for(let i=0;i<n;i++)if(D[i]>=th)vr+=D[i]*((i%W-cx)**2+(((i/W)|0)-cy)**2);
+    if(Math.sqrt(vr/sw)>W*.09)continue;pairs.push([[cx+.5,cy+.5],[fxx*w,fy*h]])}
+  AM.dot=null;if(pairs.length<4)return false;AM.H=amSolve(pairs);return!!AM.H}
+function amGlow(){return P.surfaces.find(s=>s.ambi===1)}
+function amBuild(){const tvS=AM.tv.map(AM.H),k=P.ambi&&P.ambi.k||1.9;P.ambi={tv:tvS,tvCam:AM.tv,k};
+  let src=P.sources.find(x=>x.kind==='ambi');if(!src)src=newSource('ambi',{name:tr('TV glow')});
+  P.surfaces=P.surfaces.filter(x=>!x.ambi);
+  P.surfaces.unshift(newSurface('quad',amGrow(tvS,k),{name:tr('TV glow'),src:src.id,ambi:1,collide:false,fl:.3,fr:.3,ft:.3,fb:.3,bright:1.3,sat:1.5}));
+  P.surfaces.push(newSurface('quad',amGrow(tvS,1.03),{name:tr('TV'),mask:true,ambi:2,collide:true}));selId=null;commit();renderAll()}
+async function amAuto(){if(AM.busy)return;if(!AM.on&&!AM.grab){toast('Turn the camera on first');return}AM.busy=true;const wasBlack=P.master.blackout;P.master.blackout=false;
+  let msg='TV glow is on. Keep the phone still.';
+  try{if(!present)setPresent(true);AM.black=true;AM.dot=null;await amWait(900);let tv=null;
+    for(let i=0;i<5&&!tv;i++){const d=amGrab();tv=d&&amDetect(d);if(!tv)await amWait(250)}
+    if(!tv)msg='I could not find the TV. Leave it on with a bright picture, dim the room lights and try again, or change the sensitivity.';
+    else{AM.tv=tv;if(await amCalibrate())amBuild();else msg='I could not see the projector dots. Make sure this screen is being projected and the camera sees the whole projection.'}}
+  catch(e){console.error(e);msg='I could not see the projector dots. Make sure this screen is being projected and the camera sees the whole projection.'}
+  AM.black=false;AM.dot=null;AM.busy=false;P.master.blackout=wasBlack;toast(msg);renderPane()}
+function amPaint(cv){const now=performance.now();if(AM.busy||!AM.tv||(!AM.on&&!AM.grab)||now-AM.last<45)return false;AM.last=now;const d=amGrab();if(!d)return false;
+  const W=AM.cw,Hh=AM.ch,Ht=homog(AM.tv),ok=hOK(Ht),tc=AM.tmp.getContext('2d'),im=tc.createImageData(32,18),o=im.data;
+  for(let j=0;j<18;j++)for(let i=0;i<32;i++){const u=.06+.88*(i+.5)/32,v=.06+.88*(j+.5)/18,q=ok?hPt(Ht,u,v):bil(AM.tv,u,v),x=clamp(q[0]|0,0,W-1),y=clamp(q[1]|0,0,Hh-1),si=(y*W+x)*4,di=(j*32+i)*4;
+    o[di]=d[si];o[di+1]=d[si+1];o[di+2]=d[si+2];o[di+3]=255}
+  tc.putImageData(im,0,0);const t=AM.tiny.getContext('2d');t.globalAlpha=clamp(AM.resp,.05,1);t.drawImage(AM.tmp,0,0);
+  const k=P.ambi&&P.ambi.k||1.9,CW=256,CH=144,hw=CW/k,hh=CH/k,hx=(CW-hw)/2,hy=(CH-hh)/2,c=AM.comp.getContext('2d'),T=AM.tiny;c.imageSmoothingEnabled=true;
+  c.drawImage(T,0,0,32,18,hx,hy,hw,hh);c.drawImage(T,0,0,1,18,0,hy,hx,hh);c.drawImage(T,31,0,1,18,hx+hw,hy,hx,hh);c.drawImage(T,0,0,32,1,hx,0,hw,hy);c.drawImage(T,0,17,32,1,hx,hy+hh,hw,hy);
+  c.drawImage(T,0,0,1,1,0,0,hx,hy);c.drawImage(T,31,0,1,1,hx+hw,0,hx,hy);c.drawImage(T,0,17,1,1,0,hy+hh,hx,hy);c.drawImage(T,31,17,1,1,hx+hw,hy+hh,hx,hy);
+  const g=cv.getContext('2d');try{g.filter=AM.blur>0?`blur(${AM.blur}px)`:'none'}catch(e){}g.drawImage(AM.comp,0,0,cv.width,cv.height);return true}
+function amPreview(now){const pv=document.getElementById('amPrev');if(!pv||now-AM.prevT<200)return;AM.prevT=now;const lb=document.getElementById('amState');
+  if(!AM.on||AM.busy){return}const d=amGrab();if(!d)return;const tv=AM.tv&&P.ambi?AM.tv:amDetect(d);AM.seen=tv;
+  if(pv.width!==AM.cw*2||pv.height!==AM.ch*2){pv.width=AM.cw*2;pv.height=AM.ch*2}const c=pv.getContext('2d');c.drawImage(AM.cv,0,0,pv.width,pv.height);
+  if(tv){c.strokeStyle='#3ad6ff';c.lineWidth=3;c.beginPath();tv.forEach((q,i)=>i?c.lineTo(q[0]*2,q[1]*2):c.moveTo(q[0]*2,q[1]*2));c.closePath();c.stroke()}
+  if(lb)lb.textContent=tr(tv?'TV found':'No TV in view yet')}
+function amRemove(){P.surfaces=P.surfaces.filter(x=>!x.ambi);const src=P.sources.find(x=>x.kind==='ambi');if(src){P.sources=P.sources.filter(x=>x!==src);dropSrcRT(src.id)}P.ambi=null;AM.tv=null;AM.H=null;commit();renderAll()}
+function tvPane(){PANEL='tv';const gl_=amGlow(),o=[H3('TV glow'),
+  h('p',{class:'note',text:'The phone camera finds the TV on the wall, works out where the projector lands, and projects the colours of the TV picture around it.'}),
+  h('p',{class:'note',text:'1. Prop the phone so it stays still and the camera sees the whole projection with the TV inside. 2. Leave the TV on with a bright picture. 3. Tap Set up automatically: the projector goes dark and flashes a few dots for about 10 seconds.'}),
+  h('div',{class:'row'},btn(AM.on?'Camera off':'Camera on',()=>amCamera(!AM.on),AM.on?'live on':'on'),AM.on?btn('Set up automatically',amAuto,'on'):null,gl_?sureBtn('Remove TV glow',amRemove):null)];
+  if(AM.on){o.push(h('canvas',{id:'amPrev',class:'prev'}),h('p',{class:'note',id:'amState',raw:'…'}),rng(AM,'thr','Detection sensitivity',.3,.95,.01,.6));
+    if(AM.caps&&AM.caps.max>AM.caps.min)o.push(rng(AM,'exp','Camera exposure',AM.caps.min,AM.caps.max,AM.caps.step||.1,0,()=>amExposure(AM.exp)))}
+  else if(gl_)o.push(h('p',{class:'note',text:'The glow is set up. Turn the camera on to make it follow the TV again; if the phone moved, set up again.'}));
+  if(gl_&&P.ambi){const fd={v:gl_.fl};
+    o.push(H3('Glow colour'),rng(P.ambi,'k','Glow size',1.2,3.5,.05,1.9,()=>{gl_.pts=amGrow(P.ambi.tv,P.ambi.k)}),rng(gl_,'bright','Glow brightness',.2,2,.01,1.3),rng(gl_,'sat','Saturation',0,2,.01,1.5),
+      rng(fd,'v','Edge fade',0,.5,.01,.3,()=>{gl_.fl=gl_.fr=gl_.ft=gl_.fb=fd.v}),rng(AM,'blur','Softness',0,20,1,7),rng(AM,'resp','Response',.05,1,.01,.35))}
+  o.push(h('p',{class:'note',text:'This runs on the phone itself, with no internet and no account. Balls from the physics bounce off the TV.'}));
+  return o}
 function audioPane(){PANEL='au';const m=P.master,meter=(l,id)=>F(l,h('div',{class:'meter'},h('i',{id})));
   const li=h('input',{type:'text',id:'c-au-link',placeholder:'https://…/musica.mp3',inputmode:'url'});
   const o=[H3('Music source'),h('div',{class:'row'},TOP?btn('Microphone',()=>auStream('mic'),audio.kind==='mic'?'live on':''):null,btn('Music files…',pickAudio,audio.kind==='file'?'live on on':'on'),
@@ -1183,13 +1272,13 @@ function outputPane(){PANEL='ou';const m=P.master,st=P.stage,L={v:lang},o=[
     ['0','Fit view'],['Space drag','Pan'],['Wheel','Zoom'],['F','Present'],['E','Edit handles in output'],['B / T','Blackout / test chart'],['P','Pause physics'],['C','Clear balls'],['1–9','Recall scene']];
   o.push(H3('Shortcuts'),h('div',{class:'keys'},K.flatMap(([k,d])=>[h('kbd',{text:k}),h('span',{text:d})])));
   return o}
-const TABS=[['layers','Layers'],['surface','Surface'],['sources','Sources'],['audio','Sound'],['physics','Physics'],['scenes','Scenes'],['output','Output']];
+const TABS=[['layers','Layers'],['surface','Surface'],['sources','Sources'],['tv','TV glow'],['audio','Sound'],['physics','Physics'],['scenes','Scenes'],['output','Output']];
 const isNarrow=()=>matchMedia('(max-width:860px),(max-height:520px)').matches;
 function setTab(t){tab=t;renderAll()}
 function renderPane(){const pane=$('#pane'),sy=pane.scrollTop;let t=tab;if(t==='layers'&&!isNarrow())t='surface';
   for(const b of $('#tabs').children)b.classList.toggle('on',b.dataset.t===t);
   pane.classList.toggle('flush',t==='layers');
-  const body=t==='layers'?[layersNode()]:t==='surface'?surfacePane():t==='sources'?sourcesPane():t==='physics'?physicsPane():t==='audio'?audioPane():t==='scenes'?scenesPane():outputPane();
+  const body=t==='layers'?[layersNode()]:t==='surface'?surfacePane():t==='sources'?sourcesPane():t==='physics'?physicsPane():t==='audio'?audioPane():t==='tv'?tvPane():t==='scenes'?scenesPane():outputPane();
   pane.replaceChildren(...body.filter(Boolean));pane.scrollTop=pane.dataset.t===t?sy:0;pane.dataset.t=t}
 function renderAll(){if(!isNarrow()){const L=$('#left'),ls=$('#layerList'),sy=ls?ls.scrollTop:0;L.replaceChildren(layersNode());$('#layerList').scrollTop=sy}renderPane()}
 function renderTabs(){$('#tabs').replaceChildren(...TABS.map(([t,l])=>h('button',{class:'tab',type:'button',id:'tab-'+t,'data-t':t,text:l,onclick:()=>setTab(t)})))}
@@ -1227,7 +1316,7 @@ addEventListener('resize',()=>{if(present)fitView()});
 /* ================= main loop ================= */
 let last=performance.now(),fps=60,hudT=0;
 function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;fps+=(1/Math.max(dt,.001)-fps)*.05;
-  audioTick(now);
+  audioTick(now);if(tab==='tv')amPreview(now);
   if(trans){trans.t+=dt;const half=trans.dur/2;if(trans.t>=half&&!trans.done){trans.done=true;trans.swap()}
     fadeK=trans.t<half?1-trans.t/half:Math.min(1,(trans.t-half)/half);if(trans.t>=trans.dur){trans=null;fadeK=1}}
   try{physStep(dt);drawGL(now,dt);drawFx();drawOverlay();if(outWin)mirrorOut()}catch(err){if(!frame.err){frame.err=1;console.error(err);toast(tr('Render error: ')+err.message)}}
