@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beamwright · tela de calibragem</title>
+<style>
+html,body{margin:0;height:100%;background:#fff;overflow:hidden;cursor:pointer;font-family:sans-serif}
+#q{position:fixed;inset:0;display:none;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}
+#q div:nth-child(1){background:#ff2020}#q div:nth-child(2){background:#20d020}
+#q div:nth-child(3){background:#2040ff}#q div:nth-child(4){background:#ffd800}
+body.c #q{display:grid}
+#t{position:fixed;left:0;right:0;top:46%;text-align:center;color:#d8d8d8;font-size:3vh;line-height:1.5}
+body.c #t{color:rgba(255,255,255,.55)}
+</style>
+</head>
+<body>
+<div id="q"><div></div><div></div><div></div><div></div></div>
+<div id="t">Beamwright · calibragem<br>aperte para trocar: branco / 4 cores</div>
+<script>
+function next(){document.body.classList.toggle('c');var e=document.documentElement,f=e.requestFullscreen||e.webkitRequestFullscreen;if(f&&!document.fullscreenElement){try{var p=f.call(e);if(p&&p.catch)p.catch(function(){})}catch(x){}}}
+document.addEventListener('click',next);document.addEventListener('keydown',next);
+</script>
+</body>
+</html>
