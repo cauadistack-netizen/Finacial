@@ -29,6 +29,10 @@ class Settings(ctx: Context) {
     var autoLight: Boolean
         get() = sp.getBoolean("autoLight", true)
         set(v) = sp.edit().putBoolean("autoLight", v).apply()
+    /** Preserva a cor individual sem classificar, clarear ou uniformizar peles. Só foto automática. */
+    var naturalSkinTone: Boolean
+        get() = sp.getBoolean("naturalSkinTone", true)
+        set(v) = sp.edit().putBoolean("naturalSkinTone", v).apply()
     var shadowLift: Int        // 0..100
         get() = sp.getInt("shadow", 35)
         set(v) = sp.edit().putInt("shadow", v).apply()

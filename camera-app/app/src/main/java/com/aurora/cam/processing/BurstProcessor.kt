@@ -113,7 +113,26 @@ class BurstProcessor(
                 }
                 }
             }
-            tmpJpg.outputStream().buffered().use { Finisher.finish(merged, job.finish, it, job.jpegQuality, post) }
+            // A análise acontece só depois da rajada, na revelação em background.
+            // O segmentador já existente fornece pele do rosto + corpo, sem reconhecer quem é.
+            // Um erro da IA não impede salvar a foto nem inventa um tom.
+            val finalFinish = if (job.finish.naturalSkin && faceMesh != null) {
+                val mask = try {
+                    progress("Preservando tons naturais…")
+                    val sample = SkinTone.sample(merged)
+                    val small = android.graphics.Bitmap.createBitmap(sample.segmentationPixels(job.finish.exposureGain),
+                        sample.w, sample.h, android.graphics.Bitmap.Config.ARGB_8888)
+                    try {
+                        val skin = synchronized(faceMesh) { faceMesh.faceSkin(small, rotDeg) }
+                        skin?.let { SkinTone.analyze(sample, it, job.finish.skinResidualBalance) }
+                    } finally { if (!small.isRecycled) small.recycle() }
+                } catch (e: Exception) {
+                    Log.w("AuroraCam", "Máscara de pele indisponível; mantendo a cor da captura", e)
+                    null
+                }
+                job.finish.copy(skinMap = mask)
+            } else job.finish
+            tmpJpg.outputStream().buffered().use { Finisher.finish(merged, finalFinish, it, job.jpegQuality, post) }
             ExifInterface(tmpJpg.absolutePath).apply { writeExifTags(this, meta, merged.frames); saveAttributes() }
         } catch (e: Exception) {
             Log.e("AuroraCam", "Falha ao gerar JPEG", e)

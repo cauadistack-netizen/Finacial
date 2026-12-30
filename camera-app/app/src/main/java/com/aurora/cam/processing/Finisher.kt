@@ -27,6 +27,12 @@ data class FinishParams(
     val contrast: Float = 1.04f,
     /** Rosto (normalizado na imagem): cx, cy, rx, ry — para clarear rosto contra a luz. */
     val face: FloatArray? = null,
+    /** Evita corrigir uma pele em função de outra ou de um valor fixo de claridade. */
+    val naturalSkin: Boolean = false,
+    /** Estimativa efêmera da própria foto após a fusão. Não usada no Pro/RAW/Original. */
+    val skinMap: SkinTone.Map? = null,
+    /** Desativa correção residual quando a luz é mista, colorida, ou manual. */
+    val skinResidualBalance: Boolean = false,
 )
 
 /**
@@ -109,7 +115,7 @@ object Finisher {
 
         // ---------- luz no rosto: se o rosto está escuro (contra a luz), clareia só a região dele ----------
         var faceGain = 1f
-        val fc = p.face
+        val fc = if (p.naturalSkin) null else p.face
         if (fc != null) {
             var s = 0f; var n = 0
             for (ly in 0 until lh) for (lx in 0 until lw) {
@@ -128,6 +134,7 @@ object Finisher {
         val fcx = fc?.get(0) ?: 0f; val fcy = fc?.get(1) ?: 0f
         val frx = (fc?.get(2) ?: 1f) * 1.25f; val fry = (fc?.get(3) ?: 1f) * 1.45f
 
+        val skinMap = if (p.naturalSkin) p.skinMap else null
         val target = 0.18f
         val alpha = p.shadowLift
         val maxG = p.maxLocalGain
@@ -158,6 +165,7 @@ object Finisher {
                 val ratioEdge = (max(baseLb, blockL) + 0.004f) / (min(baseLb, blockL) + 0.004f)
                 val edgeBlend = ((ratioEdge - 1.7f) / 2.3f).coerceIn(0f, 1f)
                 val lb = baseLb * (1f - edgeBlend) + blockL * edgeBlend
+                val skin = skinMap?.at((px + 1f) / w, (py + 1f) / h) ?: 0f
                 var gl = if (alpha > 0f) (target / (lb * e + 1e-3f)).pow(alpha) else 1f
                 gl = gl.coerceIn(1f, maxG)
                 if (faceGain > 1.01f) {
@@ -174,6 +182,9 @@ object Finisher {
                     val skinW = ((warm - 0.06f) / 0.08f).coerceIn(0f, 1f)
                     if (m > 0f) gl *= 1f + (faceGain - 1f) * m * dk * skinW
                 }
+                // A exposição global continua; o brilho intrínseco não é tratado como sombra.
+                // Máscara incerta tem efeito graduado e nunca iguala a luminância entre pessoas.
+                gl = 1f + (gl - 1f) * (1f - skin)
                 var before = 0f
                 var after = 0f
                 for (j in 0 until 4) {
@@ -201,9 +212,15 @@ object Finisher {
                 }
                 val ci = by * cw + bx
                 val ratio = ((after + 1e-3f) / (before + 1e-3f)).coerceIn(0.5f, 3f)
-                val cs = ratio.pow(0.7f) * p.saturation
-                u[ci] = u[ci] * cs
-                v[ci] = v[ci] * cs
+                val usual = ratio.pow(0.7f) * p.saturation
+                // Para pele, manter a própria cromaticidade do quadro: nada de paleta ideal.
+                // A compressão de gamut abaixo mantém a direção de cor sem recortar canais.
+                val cs = usual * (1f - skin) + ratio * skin
+                val originalY = before * 0.25f
+                val ub = if (skinMap != null && p.skinResidualBalance) skinMap.correctedU(originalY, u[ci]) else u[ci]
+                val vb = if (skinMap != null && p.skinResidualBalance) skinMap.correctedV(originalY, v[ci]) else v[ci]
+                u[ci] = ub * cs
+                v[ci] = vb * cs
             }
         }
 

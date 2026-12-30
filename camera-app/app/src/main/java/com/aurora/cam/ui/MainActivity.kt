@@ -438,8 +438,13 @@ class MainActivity : Activity(), SensorEventListener {
         val frames = Channel<YuvFrame>(plan.frames)
         val metaD = CompletableDeferred<CaptureMeta>()
         val nightish = mode == Mode.NIGHT
+        val naturalSkin = settings.naturalSkinTone
         val fp = finishParams(plan.exposureGain, plan.frames, nightish, plan.flash, currentEvTenths() / 10f,
-            plan.lightProfile).copy(face = c.faceNorm())
+            plan.lightProfile).copy(
+                face = if (naturalSkin) null else c.faceNorm(), naturalSkin = naturalSkin,
+                // No flash ou luz mista, manter a intenção cromática do ambiente/ISP.
+                skinResidualBalance = naturalSkin && settings.autoLight && !plan.flash && plan.lightProfile != LightProfile.MIXED,
+            )
         val job = BurstJob(
             plan.frames, fp, settings.ghostRobustness / 100f, settings.jpegQuality, metaD, settings.saveOriginal,
             minSharpness = if (!settings.stabilizer || stable) 0f else if (shake > 0.12f) 0.72f else 0.62f,
@@ -457,7 +462,7 @@ class MainActivity : Activity(), SensorEventListener {
             status(if (plan.responsive) "Capturando…" else if (secs > 1.0) "Expondo… %.1fs".format(secs) else "Capturando…", 0)
         }
 
-        val processor = BurstProcessor(contentResolver, cacheDir, if (settings.beauty.enabled || mode == Mode.PORTRAIT) faceMesh else null)
+        val processor = BurstProcessor(contentResolver, cacheDir, if (naturalSkin || settings.beauty.enabled || mode == Mode.PORTRAIT) faceMesh else null)
         val work = scope.launch(Dispatchers.Default) {
             val uri = try {
                 // revelação em baixa prioridade e sem tomar todos os núcleos: o preview continua fluido
@@ -1341,6 +1346,8 @@ class MainActivity : Activity(), SensorEventListener {
             controller?.resetAutoLight()
         }
         note("A luz da prévia orienta a exposição e o HDR+: luz forte, interna, mista, contraluz ou pouca luz. A estimativa é local; o controle de EV continua manual e a luz automática pode ser desligada. Pro/RAW não são alterados.")
+        toggle("Tons naturais de pele", settings.naturalSkinTone) { settings.naturalSkinTone = it }
+        note("Preserva cada cor de pele sem clarear, uniformizar ou identificar pessoas. A câmera corrige um pequeno desvio de luz só quando o cenário dá evidência consistente; mantém luz colorida/mista. Funciona offline na foto HDR+, sem atrasar o disparo; não altera Pro/RAW.")
         slider("Quadros por foto", 2, 15, settings.hdrFrames, { "$it" }) { settings.hdrFrames = it }
         slider("Proteção de altas luzes", 0, 20, settings.hdrUnderTenths, { "-%.1f EV".format(it / 10f) }) { settings.hdrUnderTenths = it }
         slider("Levantar sombras", 0, 100, settings.shadowLift, { "$it%" }) { settings.shadowLift = it }
