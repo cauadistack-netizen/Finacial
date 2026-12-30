@@ -19,12 +19,17 @@ import java.io.File
 class PixelIconsTest {
     @Test
     fun folha() {
-        val dir = File(System.getProperty("aurora.beauty") ?: "/tmp"); dir.mkdirs()
+        val dir = System.getProperty("aurora.beauty")?.takeIf { it.isNotBlank() }?.let { File(it) }
+            ?: java.nio.file.Files.createTempDirectory("aurora-pixel-icons").toFile()
+        check(dir.isDirectory || dir.mkdirs()) { "Não foi possível criar a pasta de testes" }
         val ks = PixelIcons.Kind.entries
         val cols = 8; val S = 96
         val out = Bitmap.createBitmap(cols * S, ((ks.size + cols - 1) / cols) * S, Bitmap.Config.ARGB_8888)
         val c = Canvas(out); c.drawColor(Color.rgb(46, 22, 70))
         for ((i, k) in ks.withIndex()) c.drawBitmap(PixelIcons.bitmap(k), null, Rect((i % cols) * S + 8, (i / cols) * S + 8, (i % cols) * S + 88, (i / cols) * S + 88), Paint())
-        File(dir, "icons.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val preview = File(dir, "icons.png")
+        preview.outputStream().use { check(out.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        org.junit.Assert.assertTrue("Prévia dos ícones deve conter dados", preview.length() > 0L)
+        out.recycle()
     }
 }
