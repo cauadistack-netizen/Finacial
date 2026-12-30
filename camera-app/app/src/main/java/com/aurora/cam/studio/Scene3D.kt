@@ -49,7 +49,7 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
     var personScale = 1f
 
     init {
-        val s = 360f / max(w, h)
+        val s = min(1f, 360f / max(w, h))
         mw = max(8, (w * s).toInt()); mh = max(8, (h * s).toInt())
         val small = Bitmap.createScaledBitmap(photo, mw, mh, true)
         val px = IntArray(mw * mh); small.getPixels(px, 0, mw, 0, 0, mw, mh); if (small !== photo) small.recycle()
@@ -66,7 +66,8 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
             val x = (i % mw + 0.5f) / mw; val y = (i / mw + 0.5f) / mh
             sx += x; sy += y; sm += 1f; x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
         }
-        val hasPerson = sm > mask.size * 0.01f
+        // Sem fundo observável, não inventa uma silhueta nem tenta preencher a imagem inteira.
+        val hasPerson = sm > mask.size * 0.01f && sm < mask.size * 0.98f
         if (hasPerson) { pcx = sx / sm; pcy = sy / sm; pw = x1 - x0; ph = y1 - y0; px0 = x0; px1 = x1; py0 = y0; py1 = y1 }
 
         // recorte fino na resolução da foto (borda segue o contorno real, sem halo do fundo)
@@ -104,7 +105,7 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
      * cenário). Só aparece nas frestas que o parallax abre.
      */
     private fun inpaint(): Bitmap {
-        val s = 720f / max(w, h)
+        val s = if (hint == null) min(1f, 720f / max(w, h)) else 720f / max(w, h)
         val pw0 = max(16, (w * s).toInt()); val ph0 = max(16, (h * s).toInt())
         val small = Bitmap.createScaledBitmap(photo, pw0, ph0, true)
         val px = IntArray(pw0 * ph0); small.getPixels(px, 0, pw0, 0, 0, pw0, ph0); if (small !== photo) small.recycle()
@@ -146,7 +147,7 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
             }
             out.setPixels(ro, 0, w, 0, y, w, 1)
         }
-        big.recycle()
+        if (big !== photo && !big.isRecycled) big.recycle()
         return out
     }
 
@@ -207,31 +208,54 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
     }
 
     private val safeCache = java.util.concurrent.ConcurrentHashMap<String, FloatArray>()
-    private val safePending = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val latestSafe = java.util.concurrent.atomic.AtomicReference<Pair<Motion, Float>?>(null)
+    private val safeWorker = java.util.concurrent.atomic.AtomicBoolean(false)
     private val lastSafe = java.util.concurrent.ConcurrentHashMap<Motion, FloatArray>()
-    /** Chamado (em outra thread) quando um cálculo "sem buracos" fica pronto — a prévia redesenha. */
+    /** Chamado fora da thread de UI quando um cálculo estiver pronto. */
     @Volatile var onSafeReady: (() -> Unit)? = null
 
-    private fun q(a: Float) = (a * 20f).roundToInt() / 20f
+    /** Descarta pedidos pendentes de uma cena substituída. */
+    fun cancelPendingSafety() { latestSafe.set(null); onSafeReady = null }
 
-    /**
-     * Versão para a prévia: NUNCA calcula na thread da tela. Devolve o resultado pronto, ou um
-     * aproximado (o último deste movimento, ou um conservador) enquanto calcula em segundo plano.
-     */
-    fun safeAsync(motion: Motion, amount: Float): FloatArray {
-        val a = q(amount); val key = "$motion/$a"
-        safeCache[key]?.let { lastSafe[motion] = it; return it }
-        if (safePending.add(key)) SAFE_EXEC.execute {
-            try { safeCache[key] = compute(motion, a) } catch (_: Throwable) { safeCache[key] = floatArrayOf(1.06f, a * 0.5f) }
-            safePending.remove(key); onSafeReady?.invoke()
+    // Arredonda para baixo: nunca ultrapassa a amplitude solicitada pelo usuário.
+    private fun q(a: Float): Float = if (a.isFinite()) kotlin.math.floor(a.coerceIn(0f, 3f) * 20f) / 20f else 0f
+
+    /** Só mantém o pedido mais recente enquanto o usuário desliza o controle. */
+    private fun scheduleSafe() {
+        if (!safeWorker.compareAndSet(false, true)) return
+        SAFE_EXEC.execute {
+            try {
+                while (true) {
+                    val (m, a) = latestSafe.getAndSet(null) ?: break
+                    val key = "$m/$a"
+                    val result = safeCache[key] ?: try { compute(m, a) } catch (_: Exception) { floatArrayOf(1f, 0f) }
+                    safeCache[key] = result
+                    lastSafe[m] = result
+                    onSafeReady?.invoke()
+                }
+            } finally {
+                safeWorker.set(false)
+                if (latestSafe.get() != null) scheduleSafe()
+            }
         }
-        return lastSafe[motion]?.let { floatArrayOf(it[0], min(it[1], a)) } ?: floatArrayOf(1.06f, a * 0.5f)
     }
 
-    /** Versão que espera o cálculo (exportação e testes). */
+    /** Prévia não bloqueia e nunca usa uma aproximação não verificada. */
+    fun safeAsync(motion: Motion, amount: Float): FloatArray {
+        val a = q(amount)
+        if (a == 0f || personLayer == null) return floatArrayOf(1f, a)
+        val key = "$motion/$a"
+        safeCache[key]?.let { lastSafe[motion] = it; return it }
+        latestSafe.set(motion to a)
+        scheduleSafe()
+        return lastSafe[motion]?.takeIf { it[1] <= a } ?: floatArrayOf(1f, 0f)
+    }
+
+    /** Exportação usa o mesmo resultado confirmado da prévia. */
     fun safe(motion: Motion, amount: Float): FloatArray {
-        val a = q(amount); val key = "$motion/$a"
-        return safeCache.getOrPut(key) { compute(motion, a) }.also { lastSafe[motion] = it }
+        val a = q(amount)
+        if (a == 0f || personLayer == null) return floatArrayOf(1f, a)
+        return safeCache.getOrPut("$motion/$a") { compute(motion, a) }.also { lastSafe[motion] = it }
     }
 
     /**
@@ -241,7 +265,7 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
     private fun compute(motion: Motion, amount: Float): FloatArray {
         if (personLayer == null) return floatArrayOf(1f, amount)
         // simulação pequena: onde o buraco do fundo aparece descoberto na tela?
-        val gw = 84; val gh = max(8, (84f * h / w).toInt())
+        val gw = max(8, (84f * w / max(w, h)).toInt()); val gh = max(8, (84f * h / max(w, h)).toInt())
         val solid = BooleanArray(gw * gh) { maskAt((it % gw + 0.5f) / gw, (it / gw + 0.5f) / gh) > 0.85f }
         val person = BooleanArray(gw * gh) { maskAt((it % gw + 0.5f) / gw, (it / gw + 0.5f) / gh) > 0.5f }
         val rr = 1
@@ -261,46 +285,52 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
         /** Células da TELA onde o buraco aparece (descontando as que já aparecem com a foto parada). */
         fun visibleAt(c: Cam, S: Float): Int {
                 java.util.Arrays.fill(cov, false); java.util.Arrays.fill(exposed, false)
-                val pa = project(ax, ay, depthPerson(ax, ay), c)
+                val pd = depthPerson(ax, ay)
+                val pax = projectAxis(ax, pd, c.dx, c); val pay = projectAxis(ay, pd, c.dy, c)
                 for (p0 in pSrc) {
-                    val p = project(p0[0], p0[1], p0[2], c)
-                    val cx = ((pa[0] + (p[0] - pa[0]) * S) * gw).toInt(); val cy = ((pa[1] + (p[1] - pa[1]) * S) * gh).toInt()
+                    val x = projectAxis(p0[0], p0[2], c.dx, c); val y = projectAxis(p0[1], p0[2], c.dy, c)
+                    val cx = kotlin.math.floor((pax + (x - pax) * S) * gw).toInt(); val cy = kotlin.math.floor((pay + (y - pay) * S) * gh).toInt()
                     if (cx in 0 until gw && cy in 0 until gh) cov[cy * gw + cx] = true
                 }
                 var n = 0
                 val rm = restMask
                 for (h0 in hSrc) {
-                    val b = project(h0[0], h0[1], h0[2], c)
-                    val cx = (b[0] * gw).toInt(); val cy = (b[1] * gh).toInt()
+                    val x = projectAxis(h0[0], h0[2], c.dx, c); val y = projectAxis(h0[1], h0[2], c.dy, c)
+                    val cx = kotlin.math.floor(x * gw).toInt(); val cy = kotlin.math.floor(y * gh).toInt()
                     if (cx in 0 until gw && cy in 0 until gh && !cov[cy * gw + cx]) { val i = cy * gw + cx
                         if (!exposed[i]) { exposed[i] = true; if (rm == null || !rm[i]) n++ } }
                 }
                 return n
         }
         /** Pior quadro do movimento: quantas células novas do buraco ficam descobertas. */
-        fun visible(a: Float, S: Float): Int { var worst = 0; for (k in 0 until 16) worst = max(worst, visibleAt(cam(motion, k / 16f, a), S)); return worst }
+        fun visible(a: Float, S: Float): Int { var worst = 0; for (k in 0..32) worst = max(worst, visibleAt(cam(motion, k / 32f, a), S)); return worst }
         // a faixa fina em volta do contorno já aparece com a foto PARADA (é de propósito): conta só o que
         // o movimento descobre A MAIS que isso; tolerância ~0,3% da tela
         visibleAt(Cam(0f, 0f, 0f, 0f), 1f); restMask = exposed.copyOf()
         val tol = gw * gh * 3 / 1000
         val sizes = floatArrayOf(1f, 1.03f, 1.06f, 1.09f, 1.12f)
-        fun best(a: Float): Pair<Float, Int> { var bs = 1f; var bn = Int.MAX_VALUE; for (S in sizes) { val n = visible(a, S); if (n < bn) { bn = n; bs = S }; if (n == 0) break }; return bs to bn }
+        fun best(a: Float): Pair<Float, Int> { var bs = 1f; var bn = Int.MAX_VALUE; for (S in sizes) { val n = visible(a, S); if (n <= tol) return S to n; if (n < bn) { bn = n; bs = S } }; return bs to bn }
         val (s0, n0) = best(amount)
         if (n0 <= tol) return floatArrayOf(s0, amount)
-        // diminui o movimento só o necessário (chega no limite e volta) — nunca abaixo de 60%
-        // (o Vertigo cresce o fundo inteiro na direção da câmera: abre buraco por natureza, pode ficar mais suave)
-        var lo = amount * (if (motion == Motion.VERTIGO) 0.2f else 0.6f); var hi = amount
-        repeat(5) { val m = (lo + hi) / 2; if (best(m).second <= tol) lo = m else hi = m }
-        return floatArrayOf(best(lo).first, lo)
+        // O limite inferior precisa ser realmente seguro. Não havia garantia de que 60%
+        // (ou 20% no Vertigo) já não abria o buraco. Guardamos apenas candidatos verificados.
+        var lo = 0f; var hi = amount; var bestScale = 1f
+        repeat(6) {
+            val m = (lo + hi) / 2f
+            val (sc, n) = best(m)
+            if (n <= tol) { lo = m; bestScale = sc } else hi = m
+        }
+        return floatArrayOf(bestScale, lo)
     }
 
-    /** Projeta um ponto (normalizado) de profundidade d para a tela (normalizado). */
-    fun project(x: Float, y: Float, d: Float, c: Cam): FloatArray {
-        val m = 1f - d                               // perto anda mais
-        val sc = 1f + c.zoom * m - c.dolly * (d - 0.2f).coerceAtLeast(0f) * -1f   // vertigo: fundo cresce
-        val ox = 0.5f; val oy = 0.5f
-        return floatArrayOf(ox + (x - ox) * sc + c.dx * m, oy + (y - oy) * sc + c.dy * m)
+    /** Projeta um ponto normalizado, sem alocação por vértice no rasterizador. */
+    private fun projectAxis(v: Float, d: Float, delta: Float, c: Cam): Float {
+        val m = 1f - d
+        val sc = 1f + c.zoom * m + c.dolly * (d - 0.2f).coerceAtLeast(0f)
+        return 0.5f + (v - 0.5f) * sc + delta * m
     }
+    fun project(x: Float, y: Float, d: Float, c: Cam): FloatArray =
+        floatArrayOf(projectAxis(x, d, c.dx, c), projectAxis(y, d, c.dy, c))
 
     private val GX = 32
     private val GY = 40
@@ -312,15 +342,14 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
     fun drawLikePerson(cv: Canvas, bmp: Bitmap, ow: Float, oh: Float, c: Cam, amount: Float, p: Paint? = null) =
         drawLayer(cv, bmp, ow, oh, overscan(amount), c, ::depthPerson, p ?: paint, personScale)
 
-    private fun drawLayer(cv: Canvas, bmp: Bitmap, ow: Float, oh: Float, over: Float, c: Cam, depth: (Float, Float) -> Float, p: Paint = paint, grow: Float = 1f) {
+    @Synchronized private fun drawLayer(cv: Canvas, bmp: Bitmap, ow: Float, oh: Float, over: Float, c: Cam, depth: (Float, Float) -> Float, p: Paint = paint, grow: Float = 1f) {
         var k = 0
-        val bw = bmp.width.toFloat(); val bh = bmp.height.toFloat()
         for (j in 0..GY) for (i in 0..GX) {
             val x = i.toFloat() / GX; val y = j.toFloat() / GY
-            val p = project(x, y, depth(x, y), c)
+            val d = depth(x, y)
             // escala para a saída com uma pequena sobra (zoom) para não aparecer borda
-            verts[k++] = ((p[0] - 0.5f) * over + 0.5f) * ow
-            verts[k++] = ((p[1] - 0.5f) * over + 0.5f) * oh
+            verts[k++] = ((projectAxis(x, d, c.dx, c) - 0.5f) * over + 0.5f) * ow
+            verts[k++] = ((projectAxis(y, d, c.dy, c) - 0.5f) * over + 0.5f) * oh
         }
         cv.save()
         if (grow != 1f) {
@@ -334,7 +363,7 @@ class Scene3D(val photo: Bitmap, person: ((Float, Float) -> Float)?, private val
     }
 
     /** Sobra de zoom para que as bordas nunca apareçam com o movimento. */
-    fun overscan(amount: Float) = 1.06f + 0.07f * amount
+    fun overscan(amount: Float) = 1f + 0.13f * amount.coerceAtLeast(0f)
 
     fun drawBg(cv: Canvas, ow: Float, oh: Float, c: Cam, amount: Float) = drawLayer(cv, plate, ow, oh, overscan(amount), c, ::depthBg)
     fun drawPerson(cv: Canvas, ow: Float, oh: Float, c: Cam, amount: Float, p: Paint? = null) {

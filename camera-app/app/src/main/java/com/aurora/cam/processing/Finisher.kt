@@ -3,6 +3,7 @@ package com.aurora.cam.processing
 import android.graphics.Bitmap
 import java.io.OutputStream
 import java.util.stream.IntStream
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
@@ -102,10 +103,9 @@ object Finisher {
         var e = p.exposureGain
         if (key * e < p.minKey) e = min(p.minKey / max(key, 1e-4f), e * p.maxAutoGain)
 
-        // desfoque (aprox. gaussiano) do mapa: define a "região" do ajuste local
-        boxBlur(low, lw, lh, 3)
-        boxBlur(low, lw, lh, 3)
-        boxBlur(low, lw, lh, 3)
+        // Base de iluminação preservando bordas fortes: difusão bilateral separável
+        // na grade 1/16. Uma janela luminosa deixa de contaminar a sombra adjacente.
+        if (p.shadowLift > 0f || p.face != null) edgeAwareBase(low, lw, lh, 6)
 
         // ---------- luz no rosto: se o rosto está escuro (contra a luz), clareia só a região dele ----------
         var faceGain = 1f
@@ -149,8 +149,15 @@ object Finisher {
                 val iy1 = min(iy + 1, lh - 1)
                 val ax = (fx - ix).coerceIn(0f, 1f)
                 val ay = (fy - iy).coerceIn(0f, 1f)
-                val lb = (low[iy * lw + ix] * (1 - ax) + low[iy * lw + ix1] * ax) * (1 - ay) +
+                val baseLb = (low[iy * lw + ix] * (1 - ax) + low[iy * lw + ix1] * ax) * (1 - ay) +
                     (low[iy1 * lw + ix] * (1 - ax) + low[iy1 * lw + ix1] * ax) * ay
+                // Ancoragem local só em discrepâncias grandes (fronteira dentro de um tile).
+                // Textura fina continua dependendo da base suave e não de cada pixel isolado.
+                val ii = py * w + px
+                val blockL = (lin(y[ii]) + lin(y[ii + 1]) + lin(y[ii + w]) + lin(y[ii + w + 1])) * 0.25f
+                val ratioEdge = (max(baseLb, blockL) + 0.004f) / (min(baseLb, blockL) + 0.004f)
+                val edgeBlend = ((ratioEdge - 1.7f) / 2.3f).coerceIn(0f, 1f)
+                val lb = baseLb * (1f - edgeBlend) + blockL * edgeBlend
                 var gl = if (alpha > 0f) (target / (lb * e + 1e-3f)).pow(alpha) else 1f
                 gl = gl.coerceIn(1f, maxG)
                 if (faceGain > 1.01f) {
@@ -167,15 +174,18 @@ object Finisher {
                     val skinW = ((warm - 0.06f) / 0.08f).coerceIn(0f, 1f)
                     if (m > 0f) gl *= 1f + (faceGain - 1f) * m * dk * skinW
                 }
-                val g = e * gl
-
                 var before = 0f
                 var after = 0f
                 for (j in 0 until 4) {
                     val idx = (py + (j shr 1)) * w + px + (j and 1)
                     val yi = y[idx]
-                    var x = lin(yi) * g
-                    val top = xmax * gl
+                    // A recuperação local é para sombras/médios tons, não para o céu/janela.
+                    val vlin = lin(yi)
+                    val high = ((vlin * e - 0.18f) / 0.55f).coerceIn(0f, 1f)
+                    val shoulderMask = 1f - high * high * (3f - 2f * high)
+                    val gain = 1f + (gl - 1f) * shoulderMask
+                    var x = vlin * e * gain
+                    val top = xmax * gain
                     x = if (x <= knee) x else if (x >= top) 1f else {
                         // "ombro" suave: inclinação contínua no joelho, chega a 1.0 no máximo
                         val t = ((x - knee) / (top - knee)).coerceIn(0f, 1f)
@@ -183,8 +193,8 @@ object Finisher {
                         knee + (1f - knee) * (1f - (1f - t).pow(kk))
                     }
                     var yo = gam(x)
-                    // curva S suave de contraste em torno do meio-tom
-                    yo = (0.5f + (yo - 0.5f) * contrast).coerceIn(0f, 1f)
+                    // Curva S de contraste ancorada em 0 e 1, evitando clip de altas luzes.
+                    yo = (yo + (yo - 0.5f) * (contrast - 1f) * 4f * yo * (1f - yo)).coerceIn(0f, 1f)
                     y[idx] = yo
                     before += yi
                     after += yo
@@ -199,8 +209,16 @@ object Finisher {
 
         // ---------- ruído de cor ----------
         if (p.chromaDenoise > 0) {
-            boxBlur(u, cw, ch, p.chromaDenoise)
-            boxBlur(v, cw, ch, p.chromaDenoise)
+            // Guia compacta compartilhada por U e V, sem refazer médias a cada vizinho.
+            val cg = ByteArray(cw * ch)
+            IntStream.range(0, ch).parallel().forEach { yy ->
+                for (x in 0 until cw) {
+                    val i = yy * 2 * w + x * 2
+                    cg[yy * cw + x] = ((y[i] + y[i + 1] + y[i + w] + y[i + w + 1]) * 63.75f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                }
+            }
+            chromaEdges(u, cg, cw, ch, p.chromaDenoise.coerceIn(1, 3))
+            chromaEdges(v, cg, cw, ch, p.chromaDenoise.coerceIn(1, 3))
         }
 
         // ---------- nitidez + RGB, em faixas para economizar memória ----------
@@ -232,16 +250,28 @@ object Finisher {
                         var d = c - blur
                         // limiar suave: detalhes menores que o ruído não são realçados
                         d = if (d > thr) d - thr else if (d < -thr) d + thr else 0f
-                        lum = c + d * amount * 2f
+                        // Não produz um pixel mais claro/escuro que os vizinhos: sem
+                        // halos de nitidez artificiais em cabelo, janela, pele e texto.
+                        val lo = minOf(c, y[row + l], y[row + r], y[up + xx], y[dn + xx])
+                        val hi = maxOf(c, y[row + l], y[row + r], y[up + xx], y[dn + xx])
+                        lum = (c + d * amount * 2f).coerceIn(lo, hi)
                     }
                     val ci = crow + min(xx shr 1, cw - 1)
-                    val cu = u[ci]
-                    val cv = v[ci]
+                    val su = u[ci]
+                    val sv = v[ci]
+                    // Comprime crominância mantendo a direção de cor (matiz) em vez
+                    // de recortar canais RGB individualmente. Protege peles e neon.
+                    val scale = gamutScale(lum, su, sv)
+                    val cu = su * scale
+                    val cv = sv * scale
                     if (oy != null) {
                         oy[row + xx] = (lum * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
                         if ((yy and 1) == 0 && (xx and 1) == 0 && (yy shr 1) < ch && (xx shr 1) < cw) {
-                            ou!![ci] = (cu * 255f + 128.5f).toInt().coerceIn(0, 255).toByte()
-                            ov!![ci] = (cv * 255f + 128.5f).toInt().coerceIn(0, 255).toByte()
+                            val bb = minOf(scale, gamutScale(y[row + min(xx + 1, w - 1)], su, sv),
+                                gamutScale(y[min(yy + 1, h - 1) * w + xx], su, sv),
+                                gamutScale(y[min(yy + 1, h - 1) * w + min(xx + 1, w - 1)], su, sv))
+                            ou!![ci] = (su * bb * 255f + 128.5f).toInt().coerceIn(0, 255).toByte()
+                            ov!![ci] = (sv * bb * 255f + 128.5f).toInt().coerceIn(0, 255).toByte()
                         }
                         continue
                     }
@@ -255,6 +285,78 @@ object Finisher {
                 }
             }
             if (px != null) sink!!(y0, y1 - y0, px)
+        }
+    }
+
+    private fun gamutScale(luma: Float, u: Float, v: Float): Float {
+        val r = 1.402f * v
+        val g = -0.344136f * u - 0.714136f * v
+        val b = 1.772f * u
+        val hi = maxOf(r, g, b, 0f)
+        val lo = minOf(r, g, b, 0f)
+        var k = 1f
+        if (hi > 0f) k = min(k, (1f - luma).coerceAtLeast(0f) / hi)
+        if (lo < 0f) k = min(k, luma.coerceAtLeast(0f) / -lo)
+        return k.coerceIn(0f, 1f)
+    }
+
+    // Aproximação bilateral separável. Guia logarítmica mantém bordas inclusive em sombras.
+    private fun edgeAwareBase(a: FloatArray, w: Int, h: Int, r: Int) {
+        val guide = FloatArray(a.size) { ln(a[it] + 0.004f) }
+        val tmp = FloatArray(a.size)
+        fun weight(i: Int, j: Int, dist: Int): Float {
+            val delta = (guide[i] - guide[j]) * 1.6f
+            val d2 = delta * delta
+            return (r + 1f - abs(dist)) / (1f + d2 * d2)
+        }
+        IntStream.range(0, h).parallel().forEach { yy ->
+            for (x in 0 until w) {
+                val i = yy * w + x
+                var sum = 0f; var ws = 0f
+                for (k in -r..r) { val j = yy * w + (x + k).coerceIn(0, w - 1); val wt = weight(i, j, k); sum += a[j] * wt; ws += wt }
+                tmp[i] = sum / ws
+            }
+        }
+        IntStream.range(0, w).parallel().forEach { x ->
+            for (yy in 0 until h) {
+                val i = yy * w + x
+                var sum = 0f; var ws = 0f
+                for (k in -r..r) { val j = (yy + k).coerceIn(0, h - 1) * w + x; val wt = weight(i, j, k); sum += tmp[j] * wt; ws += wt }
+                a[i] = sum / ws
+            }
+        }
+    }
+
+    // Suaviza ruído UV sem arrastar a cor para a pele ou para o outro lado de uma borda.
+    private fun chromaEdges(a: FloatArray, guide: ByteArray, w: Int, h: Int, r: Int) {
+        val tmp = FloatArray(a.size)
+        fun guideAt(i: Int): Float = (guide[i].toInt() and 255) / 255f
+        fun weight(dl: Float, dc: Float, k: Int): Float {
+            val rl = dl * 12f; val rc = dc * 9f
+            val q = rl * rl + rc * rc
+            return (r + 1f - abs(k)) / (1f + q * q)
+        }
+        IntStream.range(0, h).parallel().forEach { yy ->
+            for (x in 0 until w) {
+                val i = yy * w + x; val l = guideAt(i)
+                var sum = 0f; var ws = 0f
+                for (k in -r..r) {
+                    val xx = (x + k).coerceIn(0, w - 1); val j = yy * w + xx
+                    val wt = weight(guideAt(j) - l, a[j] - a[i], k); sum += a[j] * wt; ws += wt
+                }
+                tmp[i] = sum / ws
+            }
+        }
+        IntStream.range(0, w).parallel().forEach { x ->
+            for (yy in 0 until h) {
+                val i = yy * w + x; val l = guideAt(i)
+                var sum = 0f; var ws = 0f
+                for (k in -r..r) {
+                    val y2 = (yy + k).coerceIn(0, h - 1); val j = y2 * w + x
+                    val wt = weight(guideAt(j) - l, tmp[j] - tmp[i], k); sum += tmp[j] * wt; ws += wt
+                }
+                a[i] = sum / ws
+            }
         }
     }
 

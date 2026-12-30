@@ -37,6 +37,8 @@ data class BurstJob(
     val portrait: Float? = null,
     /** Profundidade do Retrato 0..1. */
     val portraitDepth: Float = 0.5f,
+    /** Em rajadas curtas, busca a referência mais nítida em TODOS os quadros capturados. */
+    val selectWholeBurst: Boolean = false,
 )
 
 /**
@@ -58,7 +60,7 @@ class BurstProcessor(
         val t0 = System.currentTimeMillis()
         val first = ArrayList<YuvFrame>()
         // com o estabilizador pedindo rigor, a referência é escolhida entre mais quadros
-        val nFirst = minOf(if (job.minSharpness >= 0.7f) 6 else 4, job.frameCount)
+        val nFirst = if (job.selectWholeBurst) job.frameCount else minOf(if (job.minSharpness >= 0.7f) 6 else 4, job.frameCount)
         for (i in 0 until nFirst) first += frames.receiveCatching().getOrNull() ?: break
         // referência = o quadro mais nítido (menos tremido) entre os primeiros
         val scored = first.map { it to it.sharpness() }

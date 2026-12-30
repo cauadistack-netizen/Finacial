@@ -29,6 +29,8 @@ class PhotoEdit(private val ctx: Context, val uri: Uri, private val faceMesh: Fa
     /** Filme real (índice em FilmLuts) e intensidade. */
     var film = -1
     var filmStrength = 1f
+    /** Replaced atomically; rendering can safely snapshot points while sliders are edited. */
+    @Volatile var localLights: List<LocalLight> = emptyList()
 
     private val preview: Bitmap = decode(1600) ?: throw IllegalStateException("foto")
     private var faceKey = ""
@@ -67,6 +69,17 @@ class PhotoEdit(private val ctx: Context, val uri: Uri, private val faceMesh: Fa
 
     fun geomKey() = "$aspect/$panX/$panY/$rotation/$mirror"
 
+    private fun lightGeometry(w: Int, h: Int) = LocalLightGeometry(w, h, rotation, mirror, aspect, panX, panY)
+    private fun previewLightGeometry() = lightGeometry(preview.width, preview.height)
+    fun newLocalLight(x: Float, y: Float, radius: Float = .25f) = previewLightGeometry().newLight(x, y, radius)
+    fun moveLocalLight(l: LocalLight, x: Float, y: Float): LocalLight {
+        val (px, py) = previewLightGeometry().sourcePoint(x, y)
+        return l.copy(x = px, y = py)
+    }
+    fun localLightRadius(l: LocalLight) = previewLightGeometry().visibleRadius(l)
+    fun resizeLocalLight(l: LocalLight, radius: Float) = previewLightGeometry().withVisibleRadius(l, radius)
+    fun localLightMarkers() = localLights.map { previewLightGeometry().marker(it) }
+
     /** true se achou um rosto (para a aba Beleza avisar). */
     var hasFace = false
         private set
@@ -97,6 +110,8 @@ class PhotoEdit(private val ctx: Context, val uri: Uri, private val faceMesh: Fa
         if (!color) return g
         var out = adjust.apply(g)
         if (out !== g) g.recycle()
+        val lit = LocalLighting.apply(out, lightGeometry(src.width, src.height), localLights)
+        if (lit !== out) { out.recycle(); out = lit }
         if (film >= 0) { val f = FilmLuts.apply(out, film, filmStrength); if (f !== out) out.recycle(); out = f }
         return out
     }

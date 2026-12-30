@@ -57,7 +57,7 @@ class FaceMesh(private val ctx: Context) {
             if (sw < 64 || sh < 64 || side < 64) return first
             val crop = Bitmap.createBitmap(bmp, x0, y0, sw, sh)
             val second = detectOnce(crop, rotationDeg)
-            crop.recycle()
+            if (crop !== bmp) crop.recycle()
             if (second == null) first
             else BeautyEngine.Face(FloatArray(second.x.size) { second.x[it] + x0 }, FloatArray(second.y.size) { second.y[it] + y0 },
                 second.facing, second.up, second.normals)
@@ -71,7 +71,7 @@ class FaceMesh(private val ctx: Context) {
         val res = get().detect(BitmapImageBuilder(small).build())
         val sw = small.width.toFloat()
         val sh = small.height.toFloat()
-        small.recycle()
+        if (small !== bmp) small.recycle()
         val lms = res.faceLandmarks().firstOrNull()
         if (lms == null || lms.size < 468) null else {
             val n = lms.size
@@ -128,7 +128,7 @@ class FaceMesh(private val ctx: Context) {
         val m = Matrix().apply { postScale(s, s); postRotate(rotationDeg.toFloat()) }
         val small = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
         val res = seg().segment(BitmapImageBuilder(small).build())
-        small.recycle()
+        if (small !== bmp) small.recycle()
         val masks = res.confidenceMasks().orElse(null)
         if (masks == null || masks.size < 4) null else {
             // 0 fundo, 1 cabelo, 2 pele do corpo, 3 pele do rosto, 4 roupa, 5 outros -> rosto + pescoço
@@ -161,7 +161,7 @@ class FaceMesh(private val ctx: Context) {
         val m = Matrix().apply { postScale(s, s); postRotate(rotationDeg.toFloat()) }
         val small = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
         val res = seg().segment(BitmapImageBuilder(small).build())
-        small.recycle()
+        if (small !== bmp) small.recycle()
         val masks = res.confidenceMasks().orElse(null)
         if (masks == null || masks.isEmpty()) null else {
             val mw = masks[0].width; val mh = masks[0].height

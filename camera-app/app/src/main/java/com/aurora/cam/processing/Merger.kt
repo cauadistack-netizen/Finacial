@@ -70,11 +70,16 @@ class Merger(private val ref: YuvFrame, private val robustness: Float) {
             if (acc * 2 >= total) { median = i; break }
         }
         // diff está em unidades de (soma de 4 pixels); sigma do bloco ~ 1.48 * mediana
-        val sigma = max(1.4826f * median, 4f)
+        // A mediana de uma cena em movimento não é só ruído. Evita tolerância ilimitada.
+        val sigma = (1.4826f * median).coerceIn(4f, 112f)
         lastNoise = sigma / 4f
-        val t1 = sigma * 1.5f * robustness
-        val t2 = sigma * 4.0f * robustness
+        val strength = robustness.coerceIn(0.35f, 2.5f)
+        val t1 = sigma * 1.5f * strength
+        val t2 = sigma * 4.0f * strength
         val invRange = 256f / (t2 - t1)
+        val c1 = max(12f, sigma * 0.88f) * strength
+        val c2 = max(25f, sigma * 1.9f) * strength
+        val invColor = 256f / (c2 - c1)
 
         val ru = alt.u
         val rv = alt.v
@@ -114,14 +119,38 @@ class Merger(private val ref: YuvFrame, private val robustness: Float) {
                 val a3 = samp(q + w + 1)
 
                 val p = y * w + x
-                val r = (ry[p].toInt() and 0xFF) + (ry[p + 1].toInt() and 0xFF) +
-                    (ry[p + w].toInt() and 0xFF) + (ry[p + w + 1].toInt() and 0xFF)
-                val d = abs(a0 + a1 + a2 + a3 - r).toFloat()
-                val wgt = when {
-                    d <= t1 -> 256
-                    d >= t2 -> 0
-                    else -> (256f - (d - t1) * invRange).toInt()
+                // DC (mudança média) e AC (mudança de textura). Usar apenas a soma
+                // aceita 2x2 invertido/objeto fino quando diferenças de sinais opostos se anulam.
+                val d0 = a0 - (ry[p].toInt() and 255)
+                val d1 = a1 - (ry[p + 1].toInt() and 255)
+                val d2 = a2 - (ry[p + w].toInt() and 255)
+                val d3 = a3 - (ry[p + w + 1].toInt() and 255)
+                val dc = abs(d0 + d1 + d2 + d3).toFloat()
+                val sad = (abs(d0) + abs(d1) + abs(d2) + abs(d3)).toFloat()
+                val metric = max(dc, 0.75f * (sad - dc))
+                fun weight(d: Float, low: Float, high: Float, inv: Float): Int = when {
+                    d <= low -> 256
+                    d >= high -> 0
+                    else -> (256f - (d - low) * inv).toInt()
                 }
+                var wgt = weight(metric, t1, t2, invRange)
+                if (wgt <= 0) continue
+
+                // A cor também se move quando Y não muda (ex. roupa, luz, objeto colorido).
+                // Amostragem bilinear na grade UV evita uma borda de cor serrilhada em tremor ímpar.
+                val ci = by * cw + bx
+                val ux = sxf * 0.5f; val uy = syf * 0.5f
+                val cx0 = ux.toInt().coerceIn(0, cw - 1); val cy0 = uy.toInt().coerceIn(0, ch - 1)
+                val cx1 = minOf(cx0 + 1, cw - 1); val cy1 = minOf(cy0 + 1, ch - 1)
+                val mixX = ux - cx0; val mixY = uy - cy0
+                fun color(a: ByteArray): Int {
+                    val aa = (a[cy0 * cw + cx0].toInt() and 255) * (1f - mixX) + (a[cy0 * cw + cx1].toInt() and 255) * mixX
+                    val bb = (a[cy1 * cw + cx0].toInt() and 255) * (1f - mixX) + (a[cy1 * cw + cx1].toInt() and 255) * mixX
+                    return (aa * (1f - mixY) + bb * mixY + 0.5f).toInt()
+                }
+                val au = color(ru); val av = color(rv)
+                val cd = max(abs(au - (ref.u[ci].toInt() and 255)), abs(av - (ref.v[ci].toInt() and 255))).toFloat()
+                wgt = minOf(wgt, weight(cd, c1, c2, invColor))
                 if (wgt <= 0) continue
 
                 accY[p] += a0 * wgt
@@ -129,10 +158,8 @@ class Merger(private val ref: YuvFrame, private val robustness: Float) {
                 accY[p + w] += a2 * wgt
                 accY[p + w + 1] += a3 * wgt
 
-                val ci = by * cw + bx
-                val cq = (((syf + 0.5f).toInt()) shr 1).coerceAtMost(ch - 1) * cw + ((((sxf + 0.5f).toInt()) shr 1).coerceAtMost(cw - 1))
-                accU[ci] += (ru[cq].toInt() and 0xFF) * wgt
-                accV[ci] += (rv[cq].toInt() and 0xFF) * wgt
+                accU[ci] += au * wgt
+                accV[ci] += av * wgt
                 wsum[ci] += wgt
             }
         }

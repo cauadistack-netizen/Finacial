@@ -237,7 +237,17 @@ object Looks {
         if (!cv.isHardwareAccelerated) {
             // caminho em software (testes / aparelhos sem GPU no Canvas): cor + sobreposições, sem brilho difuso
             cv.saveLayer(0f, 0f, w, h, Paint().apply { look.matrix?.let { colorFilter = ColorMatrixColorFilter(it) } })
-            scene(cv)
+            if (look.rgbSplit > 0f) {
+                // Mesmo deslocamento de canais da trilha GPU, inclusive nas miniaturas.
+                val src = Bitmap.createBitmap(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                scene(Canvas(src))
+                val d = look.rgbSplit * w * (1f + 0.6f * sin(t * 7f))
+                val red = Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f, 0f))) }
+                val gb = Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f))); blendMode = BlendMode.PLUS }
+                cv.drawBitmap(src, -d, 0f, red)
+                cv.drawBitmap(src, d * 0.3f, 0f, gb)
+                src.recycle()
+            } else scene(cv)
             cv.restore()
             overlays(cv, look, w, h, t)
             return

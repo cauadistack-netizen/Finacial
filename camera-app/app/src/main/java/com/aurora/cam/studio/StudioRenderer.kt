@@ -161,7 +161,7 @@ class StudioRenderer {
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
     /** Desenha o quadro do tempo [t] num retângulo 0..w, 0..h. */
-    fun draw(cv: Canvas, w: Float, h: Float, t: Float, showSelection: Boolean = false) {
+    @Synchronized fun draw(cv: Canvas, w: Float, h: Float, t: Float, showSelection: Boolean = false) {
         val pf = if (partyActive) PartyFx.frame(lag, effects, t, music, partyIntensity) else null
         aura = if (isVideo) 0f else pf?.aura ?: 0f
         val b0 = Looks.scaled(look, lookStrength)
@@ -209,7 +209,7 @@ class StudioRenderer {
 
     /** Foto plana (editada) + figurinhas/texto por cima. */
     private fun drawFlat(c: Canvas, w: Float, h: Float, t: Float) {
-        val b = flat ?: return
+        val b = flat ?: scene?.photo ?: return
         val s = max(w / b.width, h / b.height)
         val dw = b.width * s; val dh = b.height * s
         val dst = RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2)
@@ -401,6 +401,11 @@ class StudioRenderer {
     private fun drawPhoto(c: Canvas, w: Float, h: Float, t: Float) {
         val sc = scene ?: return
         val (cam, amt) = camAt(sc, t)
+        // Intensidade zero (ou aguardando um cálculo seguro) conserva a foto original.
+        // Ainda compõe as camadas quando há adesivos/objetos com oclusão.
+        if (amt == 0f && stickers.isEmpty() && objects.isEmpty() && aura <= 0.02f) {
+            drawFlat(c, w, h, t); return
+        }
         sc.drawBg(c, w, h, cam, amt)
         val front = ArrayList<() -> Unit>()
         for (s in stickers) {

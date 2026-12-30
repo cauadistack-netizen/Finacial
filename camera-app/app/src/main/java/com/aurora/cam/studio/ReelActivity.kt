@@ -195,6 +195,8 @@ class ReelView(ctx: Context, val r: ReelRenderer) : View(ctx) {
 class ReelActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val r = ReelRenderer()
+    private val effectGrid by lazy { EffectPreviewGrid(this, scope) }
+    private fun clipSample(k: Int): PreviewSample? = r.clips.getOrNull(k)?.let { PreviewSample.of(it.photo ?: it.video?.frameAt(0f)) }
     private lateinit var view: ReelView
     private lateinit var panel: LinearLayout
     private lateinit var busy: TextView
@@ -300,12 +302,32 @@ class ReelActivity : Activity() {
         panel.removeAllViews()
         label("TRANSIÇÃO")
         val ts = ReelRenderer.Trans.entries
-        row(ts.map { it.label }, ts.indexOf(r.trans)) { r.trans = ts[it]; build() }
+        val first = clipSample(0)
+        val second = clipSample(1)
+        effectGrid.add(panel, ts.map { trans ->
+            EffectPreviewGrid.Tile("reel-transition/${first?.key}/${second?.key}/${trans.name}", trans.label, trans == r.trans, "Requer 2 mídias",
+                render = {
+                    if (first == null || second == null) null else {
+                        val preview = ReelRenderer().apply {
+                            this.trans = trans
+                            clips.add(ReelClip(r.clips[0].uri, first.source, null, 0))
+                            clips.add(ReelClip(r.clips[1].uri, second.source, null, 1))
+                        }
+                        Bitmap.createBitmap(PreviewSample.SIDE, PreviewSample.SIDE, Bitmap.Config.ARGB_8888).also { b ->
+                            val n = PreviewSample.SIDE.toFloat()
+                            preview.draw(Canvas(b), n, n, preview.clipLen - preview.transDur * 0.55f)
+                        }
+                    }
+                }, pick = { r.trans = trans; build() })
+        })
         slider({ "Transição %.2fs".format(0.1f + it / 100f) }, 80, ((r.transDur - 0.1f) * 100).roundToInt()) { r.transDur = 0.1f + it / 100f }
         label("FILTRO DO DUMP (BASE DO FEED)")
         row(Looks.CATEGORIES, Looks.CATEGORIES.indexOf(lookCat)) { lookCat = Looks.CATEGORIES[it]; build() }
         val ls = listOf(Looks.ALL[0]) + Looks.ALL.filter { it.category == lookCat && it.name != "Original" }
-        row(ls.map { it.name }, ls.indexOf(r.look)) { r.look = ls[it]; build() }
+        effectGrid.add(panel, ls.map { look ->
+            EffectPreviewGrid.Tile("look/${first?.key}/${look.name}", look.name, look == r.look,
+                render = { first?.look(look) }, pick = { r.look = look; build() })
+        })
         slider({ "Intensidade $it%" }, 100, (r.lookStrength * 100).roundToInt()) { r.lookStrength = it / 100f }
         label("FILME REAL (${FilmLuts.ALL.size})")
         row(listOf("🎞 " + (FilmLuts.ALL.getOrNull(r.film)?.name ?: "Nenhum")), 0) {
@@ -313,7 +335,7 @@ class ReelActivity : Activity() {
             android.app.AlertDialog.Builder(this).setTitle("Filme real").setItems((listOf("Nenhum") + groups).toTypedArray()) { _, g ->
                 if (g == 0) { r.film = -1; build(); return@setItems }
                 val list = FilmLuts.ALL.filter { FilmLuts.group(it) == groups[g - 1] }
-                android.app.AlertDialog.Builder(this).setTitle(groups[g - 1]).setItems(list.map { it.name }.toTypedArray()) { _, i -> r.film = list[i].i; build() }.show()
+                effectGrid.filmDialog(groups[g - 1], list, r.film, first) { entry -> r.film = entry.i; build() }
             }.show()
         }
         // diferenciação entre as fotos sem perder o estilo do feed
@@ -328,7 +350,7 @@ class ReelActivity : Activity() {
                     android.app.AlertDialog.Builder(this).setTitle("Filme da foto ${k + 1}").setItems((listOf("O mesmo do dump") + groups).toTypedArray()) { _, g ->
                         if (g == 0) { r.clips.getOrNull(k)?.film = null; build(); return@setItems }
                         val list = FilmLuts.ALL.filter { FilmLuts.group(it) == groups[g - 1] }
-                        android.app.AlertDialog.Builder(this).setTitle(groups[g - 1]).setItems(list.map { it.name }.toTypedArray()) { _, i -> r.clips.getOrNull(k)?.film = list[i].i; build() }.show()
+                        effectGrid.filmDialog(groups[g - 1], list, r.clips.getOrNull(k)?.film ?: r.film, clipSample(k)) { entry -> r.clips.getOrNull(k)?.film = entry.i; build() }
                     }.show()
                 }
             }

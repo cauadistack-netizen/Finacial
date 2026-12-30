@@ -56,7 +56,7 @@ class StudioRenderTest {
             val sc = Scene3D(photo, { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] })
             println("$base cena 3D: ${System.currentTimeMillis() - t0} ms, pessoa=${sc.personLayer != null} centro=(${sc.pcx}, ${sc.pcy})")
             File(dir, "$base.studio_plate.png").outputStream().use { sc.plate.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            val r = StudioRenderer().apply { scene = sc; motion = Scene3D.Motion.ORBIT; amount = 1.4f; look = Looks.ALL.first { it.name == "Y2K digicam" } }
+            val r = StudioRenderer().apply { scene = sc; use3D = true; motion = Scene3D.Motion.ORBIT; amount = 1.4f; look = Looks.ALL.first { it.name == "Y2K digicam" } }
             fun st(name: String) = Stickers.ALL.first { it.name == name }
             r.stickers += Placed(st("Estrela cromada"), sc.pcx - sc.pw * 0.6f, sc.pcy - sc.ph * 0.25f, mode = Placed.Mode.ORBIT)
             r.stickers += Placed(st("Borboleta"), sc.pcx + sc.pw * 0.65f, sc.pcy - sc.ph * 0.1f, mode = Placed.Mode.PASS)
@@ -70,7 +70,7 @@ class StudioRenderTest {
             }
             // filtros
             for (lk in Looks.ALL) {
-                val r2 = StudioRenderer().apply { scene = sc; amount = 0f; look = lk }
+                val r2 = StudioRenderer().apply { scene = sc; use3D = true; amount = 0f; look = lk }
                 val out = Bitmap.createBitmap(360, (360 / r2.aspect).toInt(), Bitmap.Config.ARGB_8888)
                 r2.draw(Canvas(out), out.width.toFloat(), out.height.toFloat(), 0.5f)
                 File(dir, "$base.look_${lk.name.replace(' ', '_')}.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -90,7 +90,7 @@ class StudioRenderTest {
         val photo = BitmapFactory.decodeFile(File(dir, "$base.in.png").absolutePath).copy(Bitmap.Config.ARGB_8888, false)
         val sc = Scene3D(photo, { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] })
         val r = StudioRenderer().apply {
-            scene = sc; motion = Scene3D.Motion.ORBIT; amount = 1.2f; partyPhoto = true; lag = PartyFx.Lag.DIVA; music = MusicSync(128f); effects.addAll(listOf(PartyFx.Fx.AURA, PartyFx.Fx.SPARKLE, PartyFx.Fx.FACE_ZOOM, PartyFx.Fx.FLASH))
+            scene = sc; use3D = true; motion = Scene3D.Motion.ORBIT; amount = 1.2f; partyPhoto = true; lag = PartyFx.Lag.DIVA; music = MusicSync(128f); effects.addAll(listOf(PartyFx.Fx.AURA, PartyFx.Fx.SPARKLE, PartyFx.Fx.FACE_ZOOM, PartyFx.Fx.FLASH))
             look = Looks.ALL.first { it.name == "Rosé" }
         }
         fun st(name: String) = Stickers.ALL.first { it.name == name }
@@ -117,7 +117,7 @@ class StudioRenderTest {
         val m = FloatArray(mw * mh) { bb.float }
         val photo = BitmapFactory.decodeFile(File(dir, "$base.in.png").absolutePath).copy(Bitmap.Config.ARGB_8888, false)
         val sc = Scene3D(photo, { x, y -> m[(y * mh).toInt().coerceIn(0, mh - 1) * mw + (x * mw).toInt().coerceIn(0, mw - 1)] })
-        val r = StudioRenderer().apply { scene = sc; motion = Scene3D.Motion.SWING; amount = 1.2f; partyPhoto = true; lag = PartyFx.Lag.GAME
+        val r = StudioRenderer().apply { scene = sc; use3D = true; motion = Scene3D.Motion.SWING; amount = 1.2f; partyPhoto = true; lag = PartyFx.Lag.GAME
             effects.add(PartyFx.Fx.HUD) }
         val out = File(dir, "lag"); out.deleteRecursively(); out.mkdirs()
         val W = 270; val H = (W / r.aspect).toInt()

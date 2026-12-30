@@ -25,6 +25,10 @@ class Settings(ctx: Context) {
     var hdrUnderTenths: Int
         get() = sp.getInt("hdrUnder", 10)
         set(v) = sp.edit().putInt("hdrUnder", v).apply()
+    /** Luz adaptativa só nos modos automáticos de foto; Pro e RAW ficam intactos. */
+    var autoLight: Boolean
+        get() = sp.getBoolean("autoLight", true)
+        set(v) = sp.edit().putBoolean("autoLight", v).apply()
     var shadowLift: Int        // 0..100
         get() = sp.getInt("shadow", 35)
         set(v) = sp.edit().putInt("shadow", v).apply()
@@ -96,7 +100,7 @@ class Settings(ctx: Context) {
     var nightEvTenths: Int
         get() = sp.getInt("evNight", -3)
         set(v) = sp.edit().putInt("evNight", v).apply()
-    /** Estabilizador forte: espera o momento mais firme, encurta exposição pelo giroscópio e descarta quadros tremidos. */
+    /** Estabilizador forte: captura responsiva, encurta exposição pelo giroscópio e descarta quadros tremidos. */
     var stabilizer: Boolean
         get() = sp.getBoolean("stab", true)
         set(v) = sp.edit().putBoolean("stab", v).apply()

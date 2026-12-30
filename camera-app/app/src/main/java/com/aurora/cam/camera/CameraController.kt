@@ -71,6 +71,9 @@ data class BurstPlan(
     /** Ganho linear que o acabamento deve aplicar (desfaz a subexposição). */
     val exposureGain: Float,
     val flash: Boolean,
+    val responsive: Boolean = false,
+    val framePeriodNs: Long = 100_000_000L,
+    val lightProfile: LightProfile = LightProfile.UNKNOWN,
 )
 
 class CameraController(
@@ -180,12 +183,44 @@ class CameraController(
     @Volatile var lastResult: TotalCaptureResult? = null
     @Volatile private var lastAeExposure = 20_000_000L
     @Volatile private var lastAeIso = 200
+    private val lightTracker = LightProfileTracker()
+    private var lightSampleMs = -1L
+
+    fun resetAutoLight() { lightTracker.reset(); lightSampleMs = -1L }
+    fun updateAutoLight(sample: LightSample) {
+        if (!settings.autoLight || !mode.burst || frameSink != null || lastResult == null) return
+        val profile = AutoLight.classify(sample, lastAeExposure, lastAeIso,
+            info.apertures.firstOrNull() ?: 1.8f)
+        if (profile == LightProfile.UNKNOWN) return
+        lightTracker.update(profile)
+        lightSampleMs = android.os.SystemClock.uptimeMillis()
+    }
+    fun currentLightProfile(): LightProfile {
+        val age = if (lightSampleMs < 0) Long.MAX_VALUE else android.os.SystemClock.uptimeMillis() - lightSampleMs
+        return if (!settings.autoLight || !mode.burst || age !in 0..3000L ||
+            flash == FlashMode.ON) LightProfile.UNKNOWN else lightTracker.current
+    }
+    private fun autoBiasEv(profile: LightProfile): Float =
+        AutoLight.bias(profile, settings.autoLight && mode.burst && flash != FlashMode.ON,
+            userEvSteps * info.evStep)
+    private fun autoBiasSteps(profile: LightProfile): Int =
+        if (info.evStep > 0f) (autoBiasEv(profile) / info.evStep).roundToInt() else 0
     var onResult: ((TotalCaptureResult) -> Unit)? = null
     var onError: ((String) -> Unit)? = null
 
     private val waiters = CopyOnWriteArrayList<Pair<(TotalCaptureResult) -> Boolean, CompletableDeferred<TotalCaptureResult>>>()
 
-    @Volatile private var frameSink: SendChannel<YuvFrame>? = null
+    private class BurstReceiver(val sink: SendChannel<YuvFrame>, val expected: Int) {
+        private var delivered = 0
+        val imagesDone = CompletableDeferred<Unit>()
+        private val matcher = BurstFrameMatcher<YuvFrame>({ it.timestampNs }, { frame ->
+            if (sink.trySend(frame).isSuccess && ++delivered >= expected) imagesDone.complete(Unit)
+        })
+        fun expect(timestamp: Long) = matcher.expect(timestamp)
+        fun offer(frame: YuvFrame) = matcher.offer(frame)
+        fun close() { matcher.close(); sink.close(); imagesDone.complete(Unit) }
+    }
+    @Volatile private var frameSink: BurstReceiver? = null
 
     private val repeatingCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
@@ -273,6 +308,7 @@ class CameraController(
     }
 
     private fun releaseOutputs() {
+        frameSink?.close(); frameSink = null
         yuvReader?.close(); yuvReader = null
         jpegReader?.close(); jpegReader = null
         rawReader?.close(); rawReader = null
@@ -309,6 +345,7 @@ class CameraController(
      */
     suspend fun configure(newMode: Mode, texture: SurfaceTexture, onPreviewSize: (Size) -> Unit) {
         mode = newMode
+        resetAutoLight()
         try { session?.close() } catch (_: Exception) {}
         session = null
         releaseOutputs()
@@ -482,7 +519,7 @@ class CameraController(
         val sink = frameSink
         if (sink == null) { img.close(); return }
         val frame = try { YuvFrame.fromImage(img) } catch (e: Exception) { Log.e(TAG, "copy", e); null } finally { img.close() }
-        if (frame != null) sink.trySend(frame)
+        if (frame != null) sink.offer(frame)
     }
 
     // ------------------------------------------------------------------ requests
@@ -552,7 +589,9 @@ class CameraController(
             b.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
             val hdrSteps = if (mode == Mode.VIDEO && glVideo) videoHdrSteps() else 0
             if (mode != Mode.VIDEO || userEvSteps != 0 || hdrSteps != 0)
-                b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, CameraInfo.clampInt(userEvSteps - hdrSteps, info.evRange))
+                b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, CameraInfo.clampInt(
+                    userEvSteps - hdrSteps + if (still && mode.burst && !burstSupported) autoBiasSteps(currentLightProfile()) else 0,
+                    info.evRange))
         }
         b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
         if (flash == FlashMode.TORCH) b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
@@ -692,11 +731,7 @@ class CameraController(
      * ISO maior + mais quadros na fusão (que limpa o ruído extra).
      */
     fun maxSharpExposureNs(shakeRadS: Float): Long {
-        val w = max(shakeRadS.toDouble(), 0.008)
-        // tremor forte: alvo de 1 px de borrão (a fusão de mais quadros limpa o ruído do ISO alto)
-        val px = if (w > 0.12) 1.0 else 1.5
-        val t = px / (w * focalPx())
-        return (t * 1e9).toLong().coerceIn(1_000_000L, 1_000_000_000L)
+        return PhotoStabilization.sharpExposureNs(shakeRadS, focalPx() * max(1.0, zoom.toDouble()))
     }
 
     /**
@@ -705,16 +740,31 @@ class CameraController(
      *             e o tone mapping levanta as sombras depois.
      * NOITE: quadros mais longos e ISO mais baixo (menos ruído de leitura); se o celular
      *        estiver apoiado/tripé (giroscópio parado), usa exposições ainda mais longas.
-     * Estabilizador: limita o tempo de cada quadro pelo tremor real e aumenta o nº de quadros.
+     * Estabilizador: limita exposição e seleciona os quadros mais nítidos de uma rajada responsiva.
      */
     fun planBurst(stable: Boolean, shakeRadS: Float, stabilize: Boolean): BurstPlan {
+        val lightProfile = currentLightProfile()
+        val bias = autoBiasEv(lightProfile)
+        // AE da prévia já contém o EV escolhido no slider; só soma a pequena correção de ambiente.
         val aeExp = lastAeExposure
         val aeIso = lastAeIso
+        val targetExp = (aeExp * 2.0.pow(bias.toDouble())).toLong().coerceAtLeast(1L)
+        val targetProduct = targetExp.toDouble() * aeIso
         val bytesPerFrame = (burstSize?.let { it.width.toLong() * it.height * 3 / 2 } ?: 18_000_000L)
         val liveReserve = if (liveActive) 60_000_000L else 0L   // revelação da Live (buffers ficam em memória nativa)
         val budget = (Runtime.getRuntime().maxMemory() * 0.45).toLong() - bytesPerFrame * 6 - liveReserve
         val maxFramesMem = max(1L, budget / bytesPerFrame).toInt()
         val sharpCap = if (stabilize && !stable) maxSharpExposureNs(shakeRadS) else Long.MAX_VALUE
+        // Noite no tripé mantém a longa exposição original; tremor e Foto usam rajada curta.
+        val responsive = stabilize && (mode != Mode.NIGHT || !stable)
+        val sensorPeriod = burstSize?.let {
+            try { info.map.getOutputMinFrameDuration(ImageFormat.YUV_420_888, it) } catch (_: Exception) { 0L }
+        } ?: 0L
+        fun formatPlan(n: Int, manual: Boolean, exp: Long, iso: Int, ev: Int, gain: Float): BurstPlan {
+            val period = max(max(exp, 33_333_333L), if (sensorPeriod > 0L) sensorPeriod else 50_000_000L)
+            val count = if (responsive) PhotoStabilization.fastFrames(n, maxFramesMem, period) else min(n, maxFramesMem)
+            return BurstPlan(count, manual, exp, iso, ev, gain, false, responsive, period, lightProfile)
+        }
 
         if (flash == FlashMode.ON && info.flash) {
             return BurstPlan(1, false, aeExp, aeIso, 0, 1f, true)
@@ -722,34 +772,41 @@ class CameraController(
 
         /** Encurta a exposição até [cap] trocando por ISO; devolve (exp, iso, fator de redução). */
         fun limit(exp0: Long, iso0: Int, cap: Long): Triple<Long, Int, Double> {
-            if (exp0 <= cap) return Triple(exp0, iso0, 1.0)
-            val product = exp0.toDouble() * iso0
-            val isoMax = info.isoRange.upper
-            var exp = max(cap, info.expRange.lower)
-            var iso = (product / exp).roundToInt()
-            if (iso > isoMax) { iso = isoMax; exp = (product / isoMax).toLong() }
-            return Triple(exp, CameraInfo.clampInt(iso, info.isoRange), exp0.toDouble() / exp)
+            if (!responsive) {
+                if (exp0 <= cap) return Triple(exp0, iso0, 1.0)
+                val product = exp0.toDouble() * iso0
+                val isoMax = info.isoRange.upper
+                var exp = max(cap, info.expRange.lower)
+                var iso = (product / exp).roundToInt()
+                if (iso > isoMax) { iso = isoMax; exp = (product / isoMax).toLong() }
+                exp = CameraInfo.clampLong(exp, info.expRange)
+                return Triple(exp, CameraInfo.clampInt(iso, info.isoRange), exp0.toDouble() / exp)
+            }
+            val limited = PhotoStabilization.limitExposure(exp0, iso0, cap,
+                info.expRange.lower, info.expRange.upper, info.isoRange.lower, info.isoRange.upper)
+            return Triple(limited.ns, limited.iso, exp0.toDouble() / limited.ns)
         }
 
         if (mode == Mode.NIGHT) {
             var n = settings.nightFrames
             if (info.manualSensor) {
-                val handheldMax = if (stabilize) min(166_000_000L, max(sharpCap, 16_000_000L)) else 166_000_000L
+                val handheldMax = if (responsive) min(50_000_000L, sharpCap) else 166_000_000L
                 val maxExp = if (stable) 1_000_000_000L else handheldMax
-                val product = aeExp.toDouble() * aeIso
+                val product = targetProduct
                 var exp = min(maxExp.toDouble(), product / max(info.isoRange.lower, 50)).toLong()
-                exp = CameraInfo.clampLong(max(exp, min(aeExp, maxExp)), info.expRange)
+                exp = CameraInfo.clampLong(max(exp, min(targetExp, maxExp)), info.expRange)
                 val iso = CameraInfo.clampInt((product / exp).roundToInt(), info.isoRange)
-                val reduction = aeExp.toDouble() / exp
+                val reduction = targetExp.toDouble() / exp
                 if (reduction > 1.2) n = (n * min(reduction, 2.0)).roundToInt()
-                return BurstPlan(min(n, min(30, maxFramesMem)), true, exp, iso, 0, 1f, false)
+                val gain = if (responsive) (product / (exp.toDouble() * iso)).toFloat().coerceIn(1f, 8f) else 1f
+                return formatPlan(min(n, 30), true, exp, iso, 0, gain)
             }
-            return BurstPlan(min(n, maxFramesMem), false, aeExp, aeIso, CameraInfo.clampInt(userEvSteps, info.evRange), 1f, false)
+            return formatPlan(n, false, aeExp, aeIso, CameraInfo.clampInt(userEvSteps + autoBiasSteps(lightProfile), info.evRange), 1f)
         }
         var n = settings.hdrFrames
-        val under = settings.hdrUnderTenths / 10f
+        val under = AutoLight.hdrUnder(settings.hdrUnderTenths / 10f, lightProfile, settings.autoLight)
         if (info.manualSensor) {
-            var exp = (aeExp / 2.0.pow(under.toDouble())).toLong()
+            var exp = (targetExp / 2.0.pow(under.toDouble())).toLong().coerceAtLeast(1L)
             var iso = aeIso
             if (exp < info.expRange.lower) {
                 iso = CameraInfo.clampInt((iso * exp.toDouble() / info.expRange.lower).toInt(), info.isoRange)
@@ -759,101 +816,118 @@ class CameraController(
             val (e2, i2, red) = limit(exp, iso, min(50_000_000L, sharpCap))
             exp = e2; iso = i2
             if (red > 1.2) n = (n * min(red, 2.0)).roundToInt()
-            if (stabilize && shakeRadS > 0.12f) n = max(n, 15)
-            val realGain = (aeExp.toDouble() * aeIso / (exp.toDouble() * iso)).toFloat().coerceIn(1f, 8f)
-            return BurstPlan(min(n, min(15, maxFramesMem)), true, exp, iso, 0, realGain, false)
+            if (responsive && shakeRadS > 0.12f) n = max(n, 4)
+            val realGain = (targetProduct / (exp.toDouble() * iso)).toFloat().coerceIn(1f, 8f)
+            return formatPlan(min(n, 15), true, exp, iso, 0, realGain)
         }
-        val underSteps = (under / info.evStep).roundToInt()
-        val steps = CameraInfo.clampInt(userEvSteps - underSteps, info.evRange)
-        val gain = 2f.pow((userEvSteps - steps) * info.evStep).coerceAtLeast(1f)
-        return BurstPlan(min(n, maxFramesMem), false, aeExp, aeIso, steps, gain, false)
+        val underSteps = if (info.evStep > 0f) (under / info.evStep).roundToInt() else 0
+        val desiredSteps = CameraInfo.clampInt(userEvSteps + autoBiasSteps(lightProfile), info.evRange)
+        val steps = CameraInfo.clampInt(desiredSteps - underSteps, info.evRange)
+        val gain = 2f.pow((desiredSteps - steps) * info.evStep).coerceAtLeast(1f)
+        return formatPlan(n, false, aeExp, aeIso, steps, gain)
     }
 
     /**
      * Executa o burst. Os quadros vão para [sink] conforme chegam.
      * Retorna quando todos os quadros foram capturados (o processamento continua em paralelo).
      */
-    suspend fun captureBurst(plan: BurstPlan, sink: SendChannel<YuvFrame>, deviceDeg: Int): CaptureMeta {
+    suspend fun captureBurst(plan: BurstPlan, sink: SendChannel<YuvFrame>, deviceDeg: Int,
+                             onFirstExposure: () -> Unit = {}): CaptureMeta {
         val s = session ?: throw IllegalStateException("sem sessão")
         val dev = device ?: throw IllegalStateException("sem câmera")
         val reader = yuvReader ?: throw IllegalStateException("sem leitor YUV")
-        frameSink = sink
+        val receiver = BurstReceiver(sink, plan.frames)
+        frameSink = receiver
+        try {
+            lockFocus(if (plan.responsive) PhotoStabilization.FOCUS_WAIT_MS else 600L)
+            if (plan.flash) precapture()
+            else if (!plan.manual && !plan.responsive) lockExposure(plan.evSteps)
+            // Na captura rápida sem sensor manual, usa AE corrente e pede a compensação sem
+            // aguardar convergência/lock; a câmera mantém sua própria estabilização óptica.
 
-        lockFocus()
-        if (plan.flash) precapture()
-        else if (!plan.manual) lockExposure(plan.evSteps)
-
-        val reqs = ArrayList<CaptureRequest>()
-        for (i in 0 until plan.frames) {
-            val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
-            b.addTarget(reader.surface)
-            previewSurface?.let { b.addTarget(it) }
-            applyCommon(b, true)
-            if (plan.flash) {
-                b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
-            } else if (plan.manual) {
-                b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
-                b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan.exposureNs)
-                b.set(CaptureRequest.SENSOR_SENSITIVITY, plan.iso)
-                b.set(CaptureRequest.SENSOR_FRAME_DURATION, plan.exposureNs)
-            } else {
-                b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, plan.evSteps)
-                if (info.hasAeLock) b.set(CaptureRequest.CONTROL_AE_LOCK, true)
-            }
-            if (plan.frames > 1 && !settings.ispNoiseReduction) {
-                // Deixa a redução de ruído para a fusão multi-frame: preserva textura fina.
-                when {
-                    CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL in info.nrModes ->
-                        b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL)
-                    CameraMetadata.NOISE_REDUCTION_MODE_FAST in info.nrModes ->
-                        b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_FAST)
+            val reqs = ArrayList<CaptureRequest>()
+            for (i in 0 until plan.frames) {
+                val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
+                b.addTarget(reader.surface)
+                previewSurface?.let { b.addTarget(it) }
+                applyCommon(b, true)
+                if (plan.flash) {
+                    b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
+                } else if (plan.manual) {
+                    b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+                    b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan.exposureNs)
+                    b.set(CaptureRequest.SENSOR_SENSITIVITY, plan.iso)
+                    b.set(CaptureRequest.SENSOR_FRAME_DURATION, max(plan.exposureNs, plan.framePeriodNs).coerceAtMost(info.maxFrameDuration))
+                } else {
+                    b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, plan.evSteps)
+                    if (info.hasAeLock && !plan.responsive) b.set(CaptureRequest.CONTROL_AE_LOCK, true)
+                    if (plan.responsive) info.bestFpsRange(30, true)?.takeIf { it.lower >= 24 }?.let {
+                        // Em lentes sem sensor manual, pede ao AE o menor tempo compatível com 24–30 FPS.
+                        b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it)
+                    }
                 }
-                if (CameraMetadata.EDGE_MODE_OFF in info.edgeModes && settings.sharpen > 0)
-                    b.set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF)
-            } else {
-                if (CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY in info.nrModes)
-                    b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY)
+                if (plan.frames > 1 && !settings.ispNoiseReduction) {
+                    // Deixa a redução de ruído para a fusão multi-frame: preserva textura fina.
+                    when {
+                        CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL in info.nrModes ->
+                            b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL)
+                        CameraMetadata.NOISE_REDUCTION_MODE_FAST in info.nrModes ->
+                            b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_FAST)
+                    }
+                    if (CameraMetadata.EDGE_MODE_OFF in info.edgeModes && settings.sharpen > 0)
+                        b.set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF)
+                } else {
+                    if (CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY in info.nrModes)
+                        b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY)
+                }
+                reqs += b.build()
             }
-            reqs += b.build()
+
+            val done = CompletableDeferred<TotalCaptureResult?>()
+            var firstResult: TotalCaptureResult? = null
+            var firstExposure = true
+            s.captureBurst(reqs, object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureStarted(ss: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) {
+                    receiver.expect(timestamp)
+                    if (firstExposure) { firstExposure = false; onFirstExposure() }
+                }
+                override fun onCaptureCompleted(ss: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+                    if (firstResult == null) firstResult = result
+                }
+                override fun onCaptureFailed(ss: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
+                    Log.w(TAG, "frame falhou: ${f.reason}")
+                    // Não encerra a rajada por um quadro perdido; os demais ainda podem ser nítidos.
+                }
+                override fun onCaptureSequenceCompleted(ss: CameraCaptureSession, id: Int, frame: Long) { done.complete(firstResult) }
+                override fun onCaptureSequenceAborted(ss: CameraCaptureSession, id: Int) { done.complete(firstResult) }
+            }, handler)
+
+            val perFrame = if (plan.manual) plan.exposureNs / 1_000_000 else 100
+            val timeout = if (plan.responsive) PhotoStabilization.fastSequenceTimeoutMs(plan.frames, plan.framePeriodNs)
+                else 5000 + plan.frames * (perFrame + 150)
+            val res = withTimeoutOrNull(timeout) { done.await() }
+            if (!done.isCompleted) {
+                // Se o driver travar, libere a câmera; os quadros já recebidos continuam válidos.
+                try { s.abortCaptures() } catch (_: Exception) {}
+            }
+            withTimeoutOrNull(if (plan.responsive) PhotoStabilization.IMAGE_DRAIN_MS else 1500L) { receiver.imagesDone.await() }
+            val deg = jpegOrientation(deviceDeg)
+            return CaptureMeta(
+                exifOrientation(deg),
+                res?.get(CaptureResult.SENSOR_SENSITIVITY) ?: plan.iso,
+                res?.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: plan.exposureNs,
+                info.focalLengths.firstOrNull() ?: 0f,
+                info.apertures.firstOrNull() ?: 0f,
+                when (mode) { Mode.NIGHT -> "Noite"; Mode.PORTRAIT -> "Retrato"; else -> "HDR+" },
+            )
+        } finally {
+            if (frameSink === receiver) frameSink = null
+            receiver.close()
+            if (session === s) unlock3A()
         }
-
-        val done = CompletableDeferred<TotalCaptureResult?>()
-        var firstResult: TotalCaptureResult? = null
-        var count = 0
-        s.captureBurst(reqs, object : CameraCaptureSession.CaptureCallback() {
-            override fun onCaptureCompleted(ss: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
-                if (firstResult == null) firstResult = result
-                count++
-            }
-            override fun onCaptureFailed(ss: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
-                Log.w(TAG, "frame falhou: ${f.reason}")
-                sink.close()  // o processador usa os quadros que já chegaram
-            }
-            override fun onCaptureSequenceCompleted(ss: CameraCaptureSession, id: Int, frame: Long) { done.complete(firstResult) }
-            override fun onCaptureSequenceAborted(ss: CameraCaptureSession, id: Int) { done.complete(firstResult) }
-        }, handler)
-
-        val perFrame = if (plan.manual) plan.exposureNs / 1_000_000 else 100
-        val res = withTimeoutOrNull(5000 + plan.frames * (perFrame + 150)) { done.await() }
-        unlock3A()
-        // dá um tempinho para os últimos quadros saírem do ImageReader
-        handler.postDelayed({
-            if (frameSink === sink) frameSink = null
-            sink.close()   // se algum quadro se perdeu, o processador segue com os que chegaram
-        }, 1500)
-
-        val deg = jpegOrientation(deviceDeg)
-        return CaptureMeta(
-            exifOrientation(deg),
-            res?.get(CaptureResult.SENSOR_SENSITIVITY) ?: plan.iso,
-            res?.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: plan.exposureNs,
-            info.focalLengths.firstOrNull() ?: 0f,
-            info.apertures.firstOrNull() ?: 0f,
-            when (mode) { Mode.NIGHT -> "Noite"; Mode.PORTRAIT -> "Retrato"; else -> "HDR+" },
-        )
     }
 
-    private suspend fun lockFocus() {
+    private suspend fun lockFocus(timeoutMs: Long = 600L) {
         if (mode == Mode.PRO && pro.focusDiopters != null) return
         if (info.minFocusDist <= 0f) return   // foco fixo
         val s = session ?: return
@@ -863,7 +937,7 @@ class CameraController(
         val b = previewRequest() ?: return
         b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
         try { s.capture(b.build(), repeatingCallback, handler) } catch (_: Exception) { return }
-        awaitResult(600) {
+        awaitResult(timeoutMs) {
             val st = it.get(CaptureResult.CONTROL_AF_STATE)
             st == CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED ||
                 st == CameraMetadata.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED ||
@@ -925,7 +999,7 @@ class CameraController(
         val jr = jpegReader ?: return null
         val rr = if (settings.saveRaw) rawReader else null
 
-        lockFocus()
+        lockFocus(if (settings.stabilizer && mode != Mode.PRO) PhotoStabilization.FOCUS_WAIT_MS else 600L)
         val manualExp = mode == Mode.PRO && info.manualSensor && (pro.iso != null || pro.exposureNs != null)
         val useFlash = flash == FlashMode.ON && info.flash
         if (useFlash && !manualExp) precapture()
@@ -947,6 +1021,11 @@ class CameraController(
         rr?.let { b.addTarget(it.surface) }
         previewSurface?.let { b.addTarget(it) }
         applyCommon(b, true)
+        if (!useFlash && mode != Mode.PRO && settings.stabilizer) {
+            info.bestFpsRange(30, true)?.takeIf { it.lower >= 24 }?.let {
+                b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it)
+            }
+        }
         if (useFlash) {
             if (manualExp) b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_SINGLE)
             else b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON_ALWAYS_FLASH)

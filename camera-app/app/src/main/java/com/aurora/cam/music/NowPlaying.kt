@@ -45,8 +45,8 @@ object NowPlaying {
 
     private fun controller(ctx: Context): MediaController? = try {
         val msm = ctx.getSystemService(MediaSessionManager::class.java)
-        val list = msm.getActiveSessions(ComponentName(ctx, MediaListener::class.java))
-        list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: list.firstOrNull()
+        val list = msm?.getActiveSessions(ComponentName(ctx, MediaListener::class.java))
+        list?.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: list?.firstOrNull()
     } catch (_: SecurityException) { null } catch (_: Exception) { null }
 
     fun info(ctx: Context): Info? {

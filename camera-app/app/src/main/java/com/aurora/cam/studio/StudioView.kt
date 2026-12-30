@@ -28,6 +28,9 @@ class StudioView(ctx: Context, val r: StudioRenderer) : View(ctx) {
     /** Modo "marcar objeto": arrastar o dedo desenha um retângulo (normalizado) e chama [onRect]. */
     var markMode = false
     var onRect: ((android.graphics.RectF) -> Unit)? = null
+    /** Local light tool edits only the photo; stickers, 3D and masks remain unchanged. */
+    var lightTap: ((Float, Float) -> Unit)? = null
+    var lightMarkers: (() -> Pair<List<LightMarker>, Int>)? = null
     private var markA: FloatArray? = null
     private var markB: FloatArray? = null
     private var cx0 = 0f; private var cy0 = 0f; private var cw = 1f; private var ch = 1f
@@ -35,13 +38,27 @@ class StudioView(ctx: Context, val r: StudioRenderer) : View(ctx) {
     init { setBackgroundColor(Color.TRANSPARENT) }
 
     override fun onDraw(canvas: Canvas) {
-        val a = r.aspect
+        val flatLight = if (lightTap != null) r.flat else null
+        val a = flatLight?.let { it.width.toFloat() / it.height } ?: r.aspect
         cw = min(width.toFloat(), height * a); ch = cw / a
         cx0 = (width - cw) / 2; cy0 = (height - ch) / 2
         var t = pausedT ?: (SystemClock.uptimeMillis() - t0) / 1000f
         if (pausedT == null && loopSeconds > 0f && t >= loopSeconds) { restart(); t = 0f; onLoop?.invoke() }
         canvas.save(); canvas.translate(cx0, cy0); canvas.clipRect(0f, 0f, cw, ch)
-        r.draw(canvas, cw, ch, t, showSelection = true)
+        if (flatLight != null) {
+            canvas.drawBitmap(flatLight, null, android.graphics.RectF(0f, 0f, cw, ch),
+                android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+            val (points, selected) = lightMarkers?.invoke() ?: (emptyList<LightMarker>() to -1)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            for ((i, p) in points.withIndex()) {
+                paint.style = android.graphics.Paint.Style.STROKE
+                paint.color = if (i == selected) com.aurora.cam.ui.Y2K.PINK else Color.WHITE
+                paint.strokeWidth = 2f * resources.displayMetrics.density
+                canvas.drawCircle(p.x * cw, p.y * ch, p.radiusInShortEdge * min(cw, ch), paint)
+                paint.style = android.graphics.Paint.Style.FILL
+                canvas.drawCircle(p.x * cw, p.y * ch, 5f * resources.displayMetrics.density, paint)
+            }
+        } else r.draw(canvas, cw, ch, t, showSelection = true)
         val ma = markA; val mb = markB
         if (markMode && ma != null && mb != null) canvas.drawRect(kotlin.math.min(ma[0], mb[0]), kotlin.math.min(ma[1], mb[1]), kotlin.math.max(ma[0], mb[0]), kotlin.math.max(ma[1], mb[1]),
             android.graphics.Paint().apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 4f; color = com.aurora.cam.ui.Y2K.PINK })
@@ -58,6 +75,14 @@ class StudioView(ctx: Context, val r: StudioRenderer) : View(ctx) {
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val x = e.getX(0) - cx0; val y = e.getY(0) - cy0
+        lightTap?.let { tap ->
+            if (e.actionMasked == MotionEvent.ACTION_UP && r.flat != null && x in 0f..cw && y in 0f..ch) {
+                tap(x / cw, y / ch)
+                performClick()
+            }
+            invalidate()
+            return true
+        }
         if (markMode) {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { markA = floatArrayOf(x, y); markB = floatArrayOf(x, y) }

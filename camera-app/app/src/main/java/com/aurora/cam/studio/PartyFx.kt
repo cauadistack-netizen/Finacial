@@ -129,7 +129,7 @@ object PartyFx {
     private class Event(val start: Float, val dur: Float, val type: Int, val q: Float)   // type: 0 congela, 1 stutter, 2 volta, 3 fps baixo
     private val schedules = HashMap<Lag, List<Event>>()
 
-    private fun schedule(lag: Lag): List<Event> = schedules.getOrPut(lag) {
+    @Synchronized private fun schedule(lag: Lag): List<Event> = schedules.getOrPut(lag) {
         val out = ArrayList<Event>(); var t = 0.5f; var i = 0
         while (t < 180f) {
             val r = rnd(i * 7 + lag.ordinal * 101)

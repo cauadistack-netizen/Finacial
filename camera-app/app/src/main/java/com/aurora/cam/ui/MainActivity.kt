@@ -43,6 +43,8 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.aurora.cam.R
+import com.aurora.cam.camera.AutoLight
+import com.aurora.cam.camera.LightProfile
 import com.aurora.cam.camera.CameraController
 import com.aurora.cam.camera.CameraInfo
 import com.aurora.cam.camera.FlashMode
@@ -57,7 +59,6 @@ import com.aurora.cam.processing.LiveProcessor
 import com.aurora.cam.processing.LiveRing
 import com.aurora.cam.processing.MediaSaver
 import com.aurora.cam.processing.MotionPhoto
-import com.aurora.cam.processing.LiveStabilizer
 import com.aurora.cam.processing.YuvFrame
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -105,7 +106,11 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var proSeek: SeekBar
     private lateinit var proValue: TextView
     private lateinit var proAuto: TextView
-    private lateinit var settingsPanel: ScrollView
+    private lateinit var settingsPanel: LinearLayout
+    private lateinit var settingsScroll: ScrollView
+    private lateinit var settingsTabs: LinearLayout
+    private val settingsCategoryButtons = mutableListOf<TextView>()
+    private val settingsCategoryHeadings = mutableListOf<TextView>()
     private lateinit var settingsContent: LinearLayout
     private lateinit var btnFlash: TextView
     private lateinit var btnTimer: TextView
@@ -143,10 +148,11 @@ class MainActivity : Activity(), SensorEventListener {
     // giroscópio: detecta celular apoiado (permite exposições longas no modo Noite)
     private lateinit var sensorManager: SensorManager
     private var gyroEnergy = 1f
-    private var gyroFast = 1f
-    /** Pico recente (~1 s) do tremor: o disparo espera o instante calmo, mas a mão volta a tremer durante o burst. */
+    /** Pico recente de tremor para antecipar movimento durante a foto. */
     private var gyroPeak = 1f
+    private var lastGyroMs = -1L
     private var lastInfoUpdate = 0L
+    private var lastLightAnalysis = 0L
 
     // ------------------------------------------------------------------ ciclo de vida
 
@@ -325,14 +331,16 @@ class MainActivity : Activity(), SensorEventListener {
         proPanel.visibility = if (mode == Mode.PRO) View.VISIBLE else View.GONE
         if (mode == Mode.PRO) buildProParams()
         histogram.visibility = if (settings.showHistogram && mode == Mode.PRO) View.VISIBLE else View.GONE
-        btnFlash.visibility = if (c.info.flash) View.VISIBLE else View.INVISIBLE
+        btnFlash.visibility = if (c.info.flash) View.VISIBLE else View.GONE
+        btnFlash.contentDescription = "Flash: ${c.flash.label}"
         btnRatio.text = if (settings.ratio169) "16:9" else "4:3"
-        btnRatio.visibility = if (mode == Mode.VIDEO) View.INVISIBLE else View.VISIBLE
-        btnTimer.visibility = if (mode == Mode.VIDEO) View.INVISIBLE else View.VISIBLE
+        btnRatio.contentDescription = "Proporção da foto: ${btnRatio.text}"
+        btnRatio.visibility = if (mode == Mode.VIDEO) View.GONE else View.VISIBLE
+        btnTimer.visibility = if (mode == Mode.VIDEO) View.GONE else View.VISIBLE
         updateShutterIcon()
         setupEvRow()
         setupBlurRow()
-        btnLive.visibility = if (mode == Mode.PHOTO) View.VISIBLE else View.INVISIBLE
+        btnLive.visibility = if (mode == Mode.PHOTO) View.VISIBLE else View.GONE
         updateLiveButton()
         val note = when {
             mode == Mode.VIDEO -> c.videoLabel()
@@ -358,7 +366,9 @@ class MainActivity : Activity(), SensorEventListener {
                 val s = (SystemClock.elapsedRealtime() - recStart) / 1000
                 "● %02d:%02d  ".format(s / 60, s % 60)
             } else ""
-            infoText.text = "${rec}ISO $iso  ${CameraInfo.fmtExposure(max(exp, 1L))}  $focus  $z"
+            val light = c.currentLightProfile()
+            val autoLabel = if (settings.autoLight && mode.burst && light != LightProfile.UNKNOWN) " · ${light.label}" else ""
+            infoText.text = "${rec}ISO $iso  ${CameraInfo.fmtExposure(max(exp, 1L))}  $focus  $z$autoLabel"
             infoText.setTextColor(if (c.recording) Color.rgb(255, 120, 120) else Color.WHITE)
         }
     }
@@ -412,60 +422,28 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun shootBurst(c: CameraController) {
-        capturing = true
-        shutter.isEnabled = false
-        scope.launch {
-            if (settings.stabilizer) waitSteady()
-            capturing = false
-            if (controller === c) startBurst(c) else shutter.isEnabled = true
-        }
+        // O botão inicia a captura mesmo sob tremor contínuo: não espere "mãos firmes".
+        if (controller === c) startBurst(c) else shutter.isEnabled = true
     }
 
-    /**
-     * Tremor real em rad/s. Com a Live ativa mede o movimento na própria imagem (já
-     * descontando o OIS); senão usa o giroscópio.
-     */
-    private suspend fun measureShake(c: CameraController): Float {
-        val gyro = max(sqrt(gyroEnergy), sqrt(gyroPeak) * 0.6f)
-        if (!c.liveActive) return gyro
-        val px = withContext(Dispatchers.Default) { LiveStabilizer.shakePxPerSec(liveRing.recent(8)) } ?: return gyro
-        val rad = c.liveShakeToRad(px)
-        return if (rad.isNaN()) gyro else max(rad, gyro * 0.35f)
-    }
-
-    /**
-     * Estabilizador: em vez de disparar na hora do toque (quando a mão ainda balança),
-     * observa o giroscópio e dispara no momento mais firme (máx. ~1,2 s).
-     */
-    private suspend fun waitSteady() {
-        val t0 = SystemClock.uptimeMillis()
-        var minSeen = Float.MAX_VALUE
-        status("Estabilizando…", 0)
-        while (true) {
-            val g = gyroFast
-            val dt = SystemClock.uptimeMillis() - t0
-            if (g < 0.0006f) break                         // já está firme
-            if (dt > 150 && g <= minSeen * 1.15f) break     // momento mais calmo até agora
-            if (dt > 450) break                              // nunca segura o disparo por muito tempo
-            minSeen = min(minSeen, g)
-            delay(15)
-        }
-    }
-
-    private suspend fun startBurst(c: CameraController) {
-        val stable = gyroEnergy < 0.0004f
+    private fun startBurst(c: CameraController) {
+        val age = if (lastGyroMs < 0) Long.MAX_VALUE else SystemClock.uptimeMillis() - lastGyroMs
+        val stable = com.aurora.cam.camera.PhotoStabilization.isStable(gyroEnergy, gyroPeak, age)
         val wantLive = mode == Mode.PHOTO && settings.livePhoto && c.liveActive
         val live = if (wantLive && !liveBusy) liveRing.begin() else null
         if (wantLive && liveBusy) status("Live anterior ainda revelando: esta sai como foto", 2000)
-        val shake = measureShake(c)
+        // Leitura já disponível: nenhuma análise de imagens antes de disparar.
+        val shake = if (age in 0..250) max(sqrt(gyroEnergy), sqrt(gyroPeak) * 0.6f) else 0.04f
         val plan = c.planBurst(stable, shake, settings.stabilizer)
-        val frames = Channel<YuvFrame>(Channel.UNLIMITED)
+        val frames = Channel<YuvFrame>(plan.frames)
         val metaD = CompletableDeferred<CaptureMeta>()
         val nightish = mode == Mode.NIGHT
-        val fp = finishParams(plan.exposureGain, plan.frames, nightish, plan.flash, currentEvTenths() / 10f).copy(face = c.faceNorm())
+        val fp = finishParams(plan.exposureGain, plan.frames, nightish, plan.flash, currentEvTenths() / 10f,
+            plan.lightProfile).copy(face = c.faceNorm())
         val job = BurstJob(
             plan.frames, fp, settings.ghostRobustness / 100f, settings.jpegQuality, metaD, settings.saveOriginal,
             minSharpness = if (!settings.stabilizer || stable) 0f else if (shake > 0.12f) 0.72f else 0.62f,
+            selectWholeBurst = plan.responsive,
             beauty = null,   // captura limpa: beleza/make só no editor, com prévia
             portrait = if (mode == Mode.PORTRAIT) settings.portraitBlur / 100f else null,
             portraitDepth = settings.portraitDepth / 100f,
@@ -474,11 +452,9 @@ class MainActivity : Activity(), SensorEventListener {
         capturing = true
         pendingJobs++
         shutter.isEnabled = false
-        if (settings.shutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
-        flashScreen()
         if (plan.frames > 1) {
             val secs = if (plan.manual) plan.exposureNs * plan.frames / 1e9 else 0.0
-            status(if (secs > 1.0) "Segure firme… %.1fs".format(secs) else "Segure firme…", 0)
+            status(if (plan.responsive) "Capturando…" else if (secs > 1.0) "Expondo… %.1fs".format(secs) else "Capturando…", 0)
         }
 
         val processor = BurstProcessor(contentResolver, cacheDir, if (settings.beauty.enabled || mode == Mode.PORTRAIT) faceMesh else null)
@@ -505,7 +481,15 @@ class MainActivity : Activity(), SensorEventListener {
         }
         scope.launch {
             try {
-                val meta = c.captureBurst(plan, frames, deviceDeg)
+                val meta = c.captureBurst(plan, frames, deviceDeg) {
+                    // Som e flash correspondem ao início real da exposição, não ao fim do processamento.
+                    main.post {
+                        if (controller === c) {
+                            if (settings.shutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
+                            flashScreen()
+                        }
+                    }
+                }
                 metaD.complete(meta)
             } catch (e: Exception) {
                 frames.close()
@@ -576,7 +560,8 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun finishParams(gain: Float, frames: Int, night: Boolean, flash: Boolean, userEv: Float): FinishParams {
+    private fun finishParams(gain: Float, frames: Int, night: Boolean, flash: Boolean, userEv: Float,
+                             light: LightProfile = LightProfile.UNKNOWN): FinishParams {
         // brilho escolhido pelo usuário: escurecer desliga o clareamento automático
         val darker = userEv < 0f
         val evScale = 2f.pow(userEv.coerceAtMost(0f))
@@ -585,7 +570,7 @@ class MainActivity : Activity(), SensorEventListener {
         val sat = settings.saturation / 100f
         // com menos quadros sobra mais ruído: levanta menos as sombras
         val noiseFactor = min(1f, sqrt(frames / 8f))
-        return when {
+        val base = when {
             flash -> FinishParams(1f, lift * 0.4f, 1.8f, 0.03f, 1.2f, sharp * 0.7f, 1, sat, 1.03f)
             // Noite natural: preserva o clima escuro, só limpa o ruído e recupera um pouco as sombras
             night -> FinishParams(
@@ -598,6 +583,15 @@ class MainActivity : Activity(), SensorEventListener {
                 if (darker) 0f else 0.05f, if (darker) 1f else 1.6f, sharp, 1, sat, 1.04f,
             )
         }
+        if (flash || !settings.autoLight || light == LightProfile.UNKNOWN) return base
+        return base.copy(
+            // Se o usuário escolheu sombras escuras, não ignorar a escolha manual.
+            shadowLift = (base.shadowLift + light.shadowBoost * evScale * (settings.shadowLift / 35f).coerceIn(0f, 1f)).coerceIn(0f, 1f),
+            maxLocalGain = (base.maxLocalGain + light.localGainBoost * evScale).coerceAtMost(5f),
+            chromaDenoise = (base.chromaDenoise + light.extraChromaDenoise).coerceAtMost(3),
+            saturation = base.saturation * light.saturationScale,
+            sharpen = base.sharpen * light.sharpnessScale,
+        )
     }
 
     private fun toggleRecording() {
@@ -670,6 +664,24 @@ class MainActivity : Activity(), SensorEventListener {
             main.postDelayed(this, 200)
             val showHisto = settings.showHistogram && mode == Mode.PRO
             val showPeak = settings.focusPeaking && mode == Mode.PRO && controller?.pro?.focusDiopters != null
+            val now = SystemClock.uptimeMillis()
+            // Amostra minúscula durante a prévia: nunca antes do disparo ou enquanto salva foto.
+            val c = controller
+            if (settings.autoLight && mode.burst && !capturing && !processing && c?.lastResult != null &&
+                preview.isAvailable && preview.width > 0 && preview.height > 0 && now - lastLightAnalysis >= 900) {
+                lastLightAnalysis = now
+                val w = 48
+                val h = (w * preview.height / max(preview.width, 1)).coerceIn(32, 72)
+                val bmp = try { preview.getBitmap(w, h) } catch (_: Exception) { null }
+                if (bmp != null) {
+                    try {
+                        val px = IntArray(bmp.width * bmp.height)
+                        bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+                        AutoLight.sample(px, bmp.width, bmp.height)?.let { c.updateAutoLight(it) }
+                    } catch (_: Exception) { /* A foto continua utilizável sem prévia analisada. */ }
+                    finally { bmp.recycle() }
+                }
+            }
             if (!showHisto && !showPeak) { overlay.setPeaking(null); return }
             if (!preview.isAvailable) return
             val bmp = preview.getBitmap(180, (180 * preview.height / max(preview.width, 1))) ?: return
@@ -704,9 +716,11 @@ class MainActivity : Activity(), SensorEventListener {
         when (e.sensor.type) {
             Sensor.TYPE_GYROSCOPE -> {
                 val m = e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]
-                gyroEnergy = gyroEnergy * 0.95f + m * 0.05f
-                gyroFast = gyroFast * 0.6f + m * 0.4f
-                gyroPeak = max(m, gyroPeak * 0.985f)
+                val now = SystemClock.uptimeMillis()
+                val reset = lastGyroMs < 0 || now - lastGyroMs > 250
+                gyroEnergy = if (reset) m else gyroEnergy * 0.95f + m * 0.05f
+                gyroPeak = if (reset) m else max(m, gyroPeak * 0.985f)
+                lastGyroMs = now
             }
             Sensor.TYPE_ACCELEROMETER -> {
                 // nível: ângulo de rolagem em relação à orientação atual
@@ -727,34 +741,36 @@ class MainActivity : Activity(), SensorEventListener {
     // ------------------------------------------------------------------ UI: controles
 
     private fun bindViews() {
-        preview = findViewById(R.id.preview)
-        overlay = findViewById(R.id.overlay)
-        histogram = findViewById(R.id.histogram)
-        infoText = findViewById(R.id.infoText)
-        statusText = findViewById(R.id.statusText)
-        shutter = findViewById(R.id.shutter)
-        thumb = findViewById(R.id.thumb)
-        zoomRow = findViewById(R.id.zoomRow)
-        modeRow = findViewById(R.id.modeRow)
-        proPanel = findViewById(R.id.proPanel)
-        proParams = findViewById(R.id.proParams)
-        proSeek = findViewById(R.id.proSeek)
-        proValue = findViewById(R.id.proValue)
-        proAuto = findViewById(R.id.proAuto)
-        settingsPanel = findViewById(R.id.settingsPanel)
-        settingsContent = findViewById(R.id.settingsContent)
-        btnFlash = findViewById(R.id.btnFlash)
-        btnTimer = findViewById(R.id.btnTimer)
-        btnGrid = findViewById(R.id.btnGrid)
-        btnRatio = findViewById(R.id.btnRatio)
-        btnSwitch = findViewById(R.id.btnSwitch)
-        btnLive = findViewById(R.id.btnLive)
-        btnBeauty = findViewById(R.id.btnBeauty)
-        beautyPanel = findViewById(R.id.beautyPanel)
-        beautyContent = findViewById(R.id.beautyContent)
-        evRow = findViewById(R.id.evRow)
-        evSeek = findViewById(R.id.evSeek)
-        evValue = findViewById(R.id.evValue)
+        preview = requireViewById(R.id.preview)
+        overlay = requireViewById(R.id.overlay)
+        histogram = requireViewById(R.id.histogram)
+        infoText = requireViewById(R.id.infoText)
+        statusText = requireViewById(R.id.statusText)
+        shutter = requireViewById(R.id.shutter)
+        thumb = requireViewById(R.id.thumb)
+        zoomRow = requireViewById(R.id.zoomRow)
+        modeRow = requireViewById(R.id.modeRow)
+        proPanel = requireViewById(R.id.proPanel)
+        proParams = requireViewById(R.id.proParams)
+        proSeek = requireViewById(R.id.proSeek)
+        proValue = requireViewById(R.id.proValue)
+        proAuto = requireViewById(R.id.proAuto)
+        settingsPanel = requireViewById(R.id.settingsPanel)
+        settingsScroll = requireViewById(R.id.settingsScroll)
+        settingsTabs = requireViewById(R.id.settingsTabs)
+        settingsContent = requireViewById(R.id.settingsContent)
+        btnFlash = requireViewById(R.id.btnFlash)
+        btnTimer = requireViewById(R.id.btnTimer)
+        btnGrid = requireViewById(R.id.btnGrid)
+        btnRatio = requireViewById(R.id.btnRatio)
+        btnSwitch = requireViewById(R.id.btnSwitch)
+        btnLive = requireViewById(R.id.btnLive)
+        btnBeauty = requireViewById(R.id.btnBeauty)
+        beautyPanel = requireViewById(R.id.beautyPanel)
+        beautyContent = requireViewById(R.id.beautyContent)
+        evRow = requireViewById(R.id.evRow)
+        evSeek = requireViewById(R.id.evSeek)
+        evValue = requireViewById(R.id.evValue)
     }
 
     private fun setupControls() {
@@ -765,7 +781,7 @@ class MainActivity : Activity(), SensorEventListener {
             startActivity(Intent(this, com.aurora.cam.studio.StudioActivity::class.java).apply { lastUri?.let { data = it; addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) } })
             true
         }
-        findViewById<View>(R.id.btnStudio).setOnClickListener {
+        requireViewById<View>(R.id.btnStudio).setOnClickListener {
             startActivity(Intent(this, com.aurora.cam.studio.StudioActivity::class.java))
         }
         btnSwitch.setOnClickListener {
@@ -777,6 +793,7 @@ class MainActivity : Activity(), SensorEventListener {
             val c = controller ?: return@setOnClickListener
             c.flash = FlashMode.entries[(c.flash.ordinal + 1) % FlashMode.entries.size]
             btnFlash.text = c.flash.label
+            btnFlash.contentDescription = "Flash: ${c.flash.label}"
             c.refresh()
         }
         // ✨ = editor (beleza, make, filtros, figurinhas…) com a última foto
@@ -792,19 +809,34 @@ class MainActivity : Activity(), SensorEventListener {
         btnTimer.setOnClickListener {
             timerSec = when (timerSec) { 0 -> 3; 3 -> 10; else -> 0 }
             btnTimer.text = if (timerSec == 0) "⏱ Off" else "⏱ ${timerSec}s"
+            btnTimer.contentDescription = if (timerSec == 0) "Temporizador desligado" else "Temporizador de ${timerSec} segundos"
         }
         overlay.gridMode = settings.grid
         btnGrid.text = gridLabel()
+        btnGrid.contentDescription = "Grade: ${gridLabel()}"
+        btnTimer.contentDescription = "Temporizador desligado"
         btnGrid.setOnClickListener {
             settings.grid = (settings.grid + 1) % 3
             overlay.gridMode = settings.grid
             btnGrid.text = gridLabel()
+            btnGrid.contentDescription = "Grade: ${gridLabel()}"
         }
         btnRatio.setOnClickListener {
             settings.ratio169 = !settings.ratio169
             reconfigure()
         }
-        findViewById<TextView>(R.id.btnSettings).setOnClickListener { showSettings() }
+        requireViewById<TextView>(R.id.btnSettings).setOnClickListener { showSettings() }
+        requireViewById<View>(R.id.settingsClose).setOnClickListener {
+            settingsPanel.visibility = View.GONE
+            controller?.applyVideoParams()
+        }
+        settingsScroll.setOnScrollChangeListener { _, _, y, _, _ ->
+            val active = when {
+                !settingsScroll.canScrollVertically(1) && y > 0 -> settingsCategoryHeadings.lastIndex
+                else -> settingsCategoryHeadings.indexOfLast { it.top <= y + dp(24) }.coerceAtLeast(0)
+            }
+            settingsCategoryButtons.forEachIndexed { i, button -> button.isSelected = i == active }
+        }
 
         val scale = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(d: ScaleGestureDetector): Boolean {
@@ -829,6 +861,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun updateLiveButton() {
         val on = settings.livePhoto && controller?.liveActive == true
         btnLive.text = if (on) "◉ Live" else "○ Live"
+        btnLive.contentDescription = if (on) "Live Photo ativa" else "Live Photo desativada"
         btnLive.setTextColor(if (on) com.aurora.cam.ui.Y2K.PINK else Color.WHITE)
         if (settings.livePhoto && mode == Mode.PHOTO && controller?.liveActive == false)
             status("Live Photo não suportada nesta lente", 2500)
@@ -852,10 +885,18 @@ class MainActivity : Activity(), SensorEventListener {
                 textSize = 14f
                 setTypeface(typeface, if (m == mode) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
                 setPadding(dp(16), 0, dp(16), 0)
+                minWidth = dp(72)
                 gravity = Gravity.CENTER
+                isSelected = m == mode
+                background = getDrawable(R.drawable.menu_control)
+                contentDescription = "Modo ${m.label}"
                 setOnClickListener { selectMode(m) }
             }
-            modeRow.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            modeRow.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(4) })
+            if (m == mode) tv.post {
+                val scroll = requireViewById<HorizontalScrollView>(R.id.modeScroll)
+                scroll.smoothScrollTo((tv.left + tv.width / 2 - scroll.width / 2).coerceAtLeast(0), 0)
+            }
         }
     }
 
@@ -875,7 +916,7 @@ class MainActivity : Activity(), SensorEventListener {
         isSelected = selected
         gravity = Gravity.CENTER
         setPadding(dp(12), 0, dp(12), 0)
-        minWidth = dp(44)
+        minWidth = dp(48)
         setOnClickListener { onClick() }
     }
 
@@ -898,7 +939,7 @@ class MainActivity : Activity(), SensorEventListener {
             val tv = chip(label, abs(c.zoom - z) < 0.05f) {
                 c.zoom = z; c.refresh(); highlightZoom()
             }
-            zoomRow.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginEnd = dp(6) })
+            zoomRow.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(6) })
             zoomStops += z to tv
         }
         // lentes físicas separadas (ultra-wide, macro…) com o mesmo lado
@@ -916,7 +957,7 @@ class MainActivity : Activity(), SensorEventListener {
                     else -> "Lente ${o.id}"
                 }
                 val tv = chip(name, o.id == cur.id) { switchTo(o.id) }
-                zoomRow.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginEnd = dp(6) })
+                zoomRow.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(6) })
             }
         }
     }
@@ -945,21 +986,21 @@ class MainActivity : Activity(), SensorEventListener {
      * para baixo da barra de notificação (e do recorte da câmera) e para cima da navegação.
      */
     private fun applySystemInsets() {
-        val root = findViewById<View>(R.id.root)
-        val top = findViewById<View>(R.id.topBar)
-        val pc = findViewById<View>(R.id.previewContainer)
-        val bottom = findViewById<View>(R.id.bottomArea)
-        val beautyP = findViewById<View>(R.id.beautyPanel)
-        val settingsC = findViewById<View>(R.id.settingsContent)
+        val root = requireViewById<View>(R.id.root)
+        val top = requireViewById<View>(R.id.topBar)
+        val pc = requireViewById<View>(R.id.previewContainer)
+        val bottom = requireViewById<View>(R.id.bottomArea)
+        val beautyP = requireViewById<View>(R.id.beautyPanel)
+        val settingsPage = requireViewById<View>(R.id.settingsPanel)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val b = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
                 androidx.core.view.WindowInsetsCompat.Type.displayCutout())
             (top.layoutParams as FrameLayout.LayoutParams).topMargin = b.top
             top.setPadding(dp(8) + b.left, 0, dp(8) + b.right, 0)
             (pc.layoutParams as FrameLayout.LayoutParams).topMargin = dp(64) + b.top
-            bottom.setPadding(b.left, 0, b.right, dp(18) + b.bottom)
+            bottom.setPadding(b.left, 0, b.right, dp(12) + b.bottom)
             (beautyP.layoutParams as FrameLayout.LayoutParams).bottomMargin = dp(150) + b.bottom
-            settingsC.setPadding(dp(20), dp(20) + b.top, dp(20), dp(20) + b.bottom)
+            settingsPage.setPadding(b.left, b.top, b.right, b.bottom)
             top.requestLayout(); pc.requestLayout(); beautyP.requestLayout()
             insets
         }
@@ -972,6 +1013,14 @@ class MainActivity : Activity(), SensorEventListener {
     private var depthRow: LinearLayout? = null
     /** Categoria aberta no catálogo de maquiagem. */
     private var beautyCat = 0
+    private val effectGrid by lazy { com.aurora.cam.studio.EffectPreviewGrid(this, scope) }
+    private var beautyGridSample: com.aurora.cam.studio.PreviewSample? = null
+    private fun cameraGridSample(): com.aurora.cam.studio.PreviewSample? {
+        if (!preview.isAvailable || preview.width < 1 || preview.height < 1) return null
+        val scale = minOf(1f, 256f / maxOf(preview.width, preview.height))
+        val raw = preview.getBitmap((preview.width * scale).toInt().coerceAtLeast(1), (preview.height * scale).toInt().coerceAtLeast(1)) ?: return null
+        return try { com.aurora.cam.studio.PreviewSample.of(raw) } finally { raw.recycle() }
+    }
 
     private fun setupBlurRow() {
         val visible = mode == Mode.PORTRAIT
@@ -1057,7 +1106,7 @@ class MainActivity : Activity(), SensorEventListener {
             applyEv(def, refresh = true)
         }
         evValue.setOnClickListener(reset)
-        findViewById<TextView>(R.id.evIcon).setOnClickListener(reset)
+        requireViewById<TextView>(R.id.evIcon).setOnClickListener(reset)
     }
 
     private fun applyEv(tenths: Int, refresh: Boolean) {
@@ -1097,7 +1146,11 @@ class MainActivity : Activity(), SensorEventListener {
     private fun ensureProPresetRow() {
         if (proPresetRow != null) { refreshProPresetRow(); return }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(4)) }
-        proPanel.addView(row, 0, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        proPanel.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            addView(row)
+        }, 0, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         proPresetRow = row
         refreshProPresetRow()
     }
@@ -1108,8 +1161,8 @@ class MainActivity : Activity(), SensorEventListener {
         com.aurora.cam.studio.FilmLuts.init(this)
         val filmName = com.aurora.cam.studio.FilmLuts.ALL.getOrNull(settings.proFilm)?.name ?: "Nenhum"
         row.addView(chip("✦ " + (proPresetName.ifEmpty { "Presets de cena" }), proPresetName.isNotEmpty()) { showScenePresets() },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)).apply { marginEnd = dp(6) })
-        row.addView(chip("🎞 $filmName", settings.proFilm >= 0) { showFilmPicker() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(6) })
+        row.addView(chip("🎞 $filmName", settings.proFilm >= 0) { showFilmPicker() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
     }
 
     private fun showScenePresets() {
@@ -1142,15 +1195,16 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun showFilmPicker() {
+        val sample = cameraGridSample()
         val all = com.aurora.cam.studio.FilmLuts.ALL
         val groups = com.aurora.cam.studio.FilmLuts.groups
         android.app.AlertDialog.Builder(this).setTitle("Filme real (${all.size})").setItems((listOf("Nenhum") + groups).toTypedArray()) { _, g ->
             if (g == 0) { settings.proFilm = -1; refreshProPresetRow(); return@setItems }
             val list = all.filter { com.aurora.cam.studio.FilmLuts.group(it) == groups[g - 1] }
-            android.app.AlertDialog.Builder(this).setTitle(groups[g - 1]).setItems(list.map { it.name }.toTypedArray()) { _, i ->
-                settings.proFilm = list[i].i; refreshProPresetRow()
-                status("Filme: ${list[i].name} (aplicado nas fotos Pro)", 2500)
-            }.show()
+            effectGrid.filmDialog(groups[g - 1], list, settings.proFilm, sample) { entry ->
+                settings.proFilm = entry.i; refreshProPresetRow()
+                status("Filme: ${entry.name} (aplicado nas fotos Pro)", 2500)
+            }
         }.show()
     }
 
@@ -1278,8 +1332,15 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun showSettings() {
         settingsContent.removeAllViews()
-        header("Configurações")
+        settingsTabs.removeAllViews()
+        settingsCategoryButtons.clear()
+        settingsCategoryHeadings.clear()
         section("Foto (HDR+ multi-frame)")
+        toggle("Luz automática por ambiente", settings.autoLight) {
+            settings.autoLight = it
+            controller?.resetAutoLight()
+        }
+        note("A luz da prévia orienta a exposição e o HDR+: luz forte, interna, mista, contraluz ou pouca luz. A estimativa é local; o controle de EV continua manual e a luz automática pode ser desligada. Pro/RAW não são alterados.")
         slider("Quadros por foto", 2, 15, settings.hdrFrames, { "$it" }) { settings.hdrFrames = it }
         slider("Proteção de altas luzes", 0, 20, settings.hdrUnderTenths, { "-%.1f EV".format(it / 10f) }) { settings.hdrUnderTenths = it }
         slider("Levantar sombras", 0, 100, settings.shadowLift, { "$it%" }) { settings.shadowLift = it }
@@ -1295,7 +1356,7 @@ class MainActivity : Activity(), SensorEventListener {
 
         section("Estabilizador")
         toggle("Estabilizador forte (para mãos que tremem)", settings.stabilizer) { settings.stabilizer = it }
-        note("Dispara no momento em que o celular está mais firme, encurta o tempo de cada quadro conforme o tremor medido pelo giroscópio (compensando com mais quadros) e descarta os quadros tremidos antes da fusão. No vídeo, usa a estabilização mais forte que o aparelho oferece.")
+        note("Tire a foto sem precisar manter a mão imóvel. O botão dispara imediatamente, usa exposições curtas e estabilização óptica quando disponível, escolhe o quadro mais nítido da rajada curta e descarta os borrados. Na pouca luz, pode haver mais ruído para evitar borrão. O modo Noite apoiado continua permitindo exposições longas.")
 
         section("Noite")
         slider("Quadros no modo Noite", 4, 30, settings.nightFrames, { "$it" }) { settings.nightFrames = it }
@@ -1348,31 +1409,42 @@ class MainActivity : Activity(), SensorEventListener {
         for (ci in cameras) note(ci.describe())
         note("Memória disponível para o app: ${Runtime.getRuntime().maxMemory() / 1_048_576} MB")
 
-        val close = TextView(this).apply {
-            text = "Fechar"
-            textSize = 16f
-            gravity = Gravity.CENTER
-            setTextColor(Color.BLACK)
-            background = getDrawable(R.drawable.chip)
-            isSelected = true
-            setOnClickListener { settingsPanel.visibility = View.GONE; controller?.applyVideoParams() }
-        }
-        settingsContent.addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(24) })
         settingsPanel.visibility = View.VISIBLE
+        settingsScroll.post { settingsScroll.scrollTo(0, 0) }
+        requireViewById<HorizontalScrollView>(R.id.settingsTabsScroll).scrollTo(0, 0)
     }
 
-    private fun header(t: String) = settingsContent.addView(TextView(this).apply {
-        text = t; textSize = 24f; setTextColor(Color.WHITE); setPadding(0, dp(12), 0, dp(8))
-    })
-
-    private fun section(t: String) = settingsContent.addView(TextView(this).apply {
-        text = t.uppercase(); textSize = 12f; setTextColor(com.aurora.cam.ui.Y2K.PINK)
-        setPadding(0, dp(22), 0, dp(6))
-        letterSpacing = 0.08f
-    })
+    private fun section(t: String) {
+        val heading = TextView(this).apply {
+            text = t; textSize = 18f
+            setTextColor(Y2K.PINK)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(0, dp(22), 0, dp(10))
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+        }
+        settingsContent.addView(heading)
+        settingsCategoryHeadings += heading
+        val shortcut = TextView(this).apply {
+            text = t.substringBefore(" (")
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = getDrawable(R.drawable.menu_control)
+            setPadding(dp(12), 0, dp(12), 0)
+            minWidth = dp(64)
+            contentDescription = "Ir para: $t"
+            setOnClickListener {
+                settingsCategoryButtons.forEach { it.isSelected = it === this }
+                settingsScroll.smoothScrollTo(0, heading.top.coerceAtLeast(0))
+            }
+        }
+        shortcut.isSelected = settingsCategoryButtons.isEmpty()
+        settingsCategoryButtons += shortcut
+        settingsTabs.addView(shortcut, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(8) })
+    }
 
     private fun note(t: String) = settingsContent.addView(TextView(this).apply {
-        text = t; textSize = 12f; setTextColor(Color.rgb(170, 170, 170)); setPadding(0, dp(6), 0, dp(6))
+        text = t; textSize = 13f; setTextColor(Color.rgb(208, 196, 225)); setPadding(0, dp(6), 0, dp(6))
     })
 
     private fun toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
@@ -1381,6 +1453,7 @@ class MainActivity : Activity(), SensorEventListener {
             textSize = 15f
             setTextColor(Color.WHITE)
             isChecked = value
+            minHeight = dp(48)
             setPadding(0, dp(10), 0, dp(10))
             setOnCheckedChangeListener { _, b -> onChange(b) }
         }
@@ -1394,6 +1467,8 @@ class MainActivity : Activity(), SensorEventListener {
         val sb = SeekBar(this).apply {
             max = maxV - minV
             progress = value - minV
+            minHeight = dp(48)
+            contentDescription = label
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar, p: Int, f: Boolean) {
                     title.text = "$label: ${fmt(p + minV)}"
@@ -1419,9 +1494,12 @@ class MainActivity : Activity(), SensorEventListener {
                 onChange(i)
             }
             chips += tv
-            row.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginEnd = dp(8) })
+            row.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(8) })
         }
-        settingsContent.addView(row)
+        settingsContent.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = true
+            addView(row)
+        })
     }
 
     // ------------------------------------------------------------------ beleza / maquiagem
@@ -1429,7 +1507,8 @@ class MainActivity : Activity(), SensorEventListener {
     private fun updateBeautyButton() {
         val on = settings.beauty.enabled
         btnBeauty.setTextColor(if (on) com.aurora.cam.ui.Y2K.PINK else Color.WHITE)
-        btnBeauty.alpha = if (on) 1f else 0.7f
+        btnBeauty.alpha = 1f
+        btnBeauty.isSelected = on
     }
 
     private fun labToColor(c: com.aurora.cam.beauty.LabColor): Int {
@@ -1439,6 +1518,8 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun showBeauty() {
+        if (beautyPanel.visibility != View.VISIBLE || beautyGridSample == null) beautyGridSample = cameraGridSample()
+        val sample = beautyGridSample
         settingsPanel.visibility = View.GONE
         beautyPanel.visibility = View.VISIBLE
         beautyContent.removeAllViews()
@@ -1507,10 +1588,11 @@ class MainActivity : Activity(), SensorEventListener {
         title("Look")
         val presetNames = listOf("Desligado") + BO.PRESETS.keys
         val current = if (!b.enabled) "Desligado" else BO.PRESETS.entries.firstOrNull { it.value == b }?.key
-        chipRow(presetNames.map { it to null }, current) { name ->
-            save(if (name == "Desligado") b.copy(enabled = false) else BO.PRESETS[name]!!.copy(custom = b.custom))
-            showBeauty()
-        }
+        effectGrid.add(beautyContent, presetNames.map { name ->
+            val opt = if (name == "Desligado") b.copy(enabled = false) else BO.PRESETS[name]!!.copy(custom = b.custom)
+            com.aurora.cam.studio.EffectPreviewGrid.Tile("beauty/${sample?.key}/$name/${opt.hashCode()}", name, name == current, "Sem rosto",
+                render = { sample?.beauty(faceMesh, opt) }, pick = { save(opt); showBeauty() })
+        })
         val liveSw = Switch(this).apply {
             text = "Ver ao vivo no preview (IA + GPU)"
             textSize = 14f; setTextColor(Color.WHITE); isChecked = settings.beautyLive
@@ -1527,9 +1609,11 @@ class MainActivity : Activity(), SensorEventListener {
         title("Looks artísticos")
         val MC = com.aurora.cam.beauty.MakeupCatalog
         val curArt = MC.ART_LOOKS.entries.firstOrNull { it.value.copy(custom = null) == b.copy(custom = null) }?.key
-        chipRow(MC.ART_LOOKS.keys.map { it to null }, curArt) { name ->
-            save(MC.ART_LOOKS[name]!!.copy(enabled = true, custom = b.custom)); showBeauty()
-        }
+        effectGrid.add(beautyContent, MC.ART_LOOKS.keys.map { name ->
+            val opt = MC.ART_LOOKS[name]!!.copy(enabled = true, custom = b.custom)
+            com.aurora.cam.studio.EffectPreviewGrid.Tile("beauty/${sample?.key}/$name/${opt.hashCode()}", name, name == curArt, "Sem rosto",
+                render = { sample?.beauty(faceMesh, opt) }, pick = { save(opt); showBeauty() })
+        })
 
         // ---- catálogo: 10 categorias x 100 opções
         title("Catálogo · 10 categorias × 100")
@@ -1547,35 +1631,19 @@ class MainActivity : Activity(), SensorEventListener {
         val items = MC.items[cat].orEmpty()
         val selId = if (b.enabled && MC.amount(b, cat) > 0f) MC.selectedId(b, cat) else null
         val selItem = MC.byId(selId)
-        val gridSv = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = true }
-        val grid = android.widget.GridLayout(this).apply { rowCount = 4; orientation = android.widget.GridLayout.VERTICAL }
-        fun cell(label: String, color: Int?, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {
-            text = label; textSize = 9f; maxLines = 2; gravity = Gravity.CENTER_HORIZONTAL
-            setTextColor(if (selected) com.aurora.cam.ui.Y2K.PINK else Color.rgb(220, 220, 220))
-            val dot = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(color ?: Color.TRANSPARENT); setSize(dp(30), dp(30))
-                setStroke(dp(if (selected) 3 else 1), if (selected) com.aurora.cam.ui.Y2K.PINK else Color.argb(90, 255, 255, 255))
-            }
-            setCompoundDrawablesRelativeWithIntrinsicBounds(null, dot, null, null)
-            compoundDrawablePadding = dp(2)
-            setOnClickListener { onClick() }
-        }
-        grid.addView(cell("Nenhum", null, selItem == null) {
-            save(MC.setAmount(cur(), cat, 0f)); showBeauty()
-        }, android.widget.GridLayout.LayoutParams().apply { width = dp(66); height = dp(62) })
-        for (it in items) {
-            val isSel = selItem != null && (it.id == selItem.id ||
-                (cat == com.aurora.cam.beauty.MakeupCatalog.Cat.MASCARA && it.color == selItem.color && it.style == cur().mascaraLevel))
-            grid.addView(cell(it.name, it.rgb or (0xFF shl 24), isSel) {
-                val base = if (cur().enabled) cur() else BO.PRESETS["Pele"]!!.copy(custom = cur().custom)
-                save(MC.apply(base, it).copy(enabled = true))
-                status(it.name, 1200)
-                showBeauty()
-            }, android.widget.GridLayout.LayoutParams().apply { width = dp(66); height = dp(62) })
-        }
-        gridSv.addView(grid)
-        beautyContent.addView(gridSv)
+        val base = if (cur().enabled) cur() else BO.PRESETS["Pele"]!!.copy(custom = cur().custom)
+        val none = MC.setAmount(cur(), cat, 0f)
+        effectGrid.add(beautyContent, listOf(com.aurora.cam.studio.EffectPreviewGrid.Tile("beauty/${sample?.key}/${none.hashCode()}/none", "Nenhum", selItem == null, "Sem rosto",
+            render = { sample?.beauty(faceMesh, none) }, pick = { save(MC.setAmount(cur(), cat, 0f)); showBeauty() })) + items.map { item ->
+            val isSel = selItem != null && (item.id == selItem.id ||
+                (cat == com.aurora.cam.beauty.MakeupCatalog.Cat.MASCARA && item.color == selItem.color && item.style == cur().mascaraLevel))
+            val opt = MC.apply(base, item).copy(enabled = true)
+            com.aurora.cam.studio.EffectPreviewGrid.Tile("beauty/${sample?.key}/${item.id}/${opt.hashCode()}", item.name, isSel, "Sem rosto",
+                render = { sample?.beauty(faceMesh, opt) }, pick = {
+                    val now = if (cur().enabled) cur() else BO.PRESETS["Pele"]!!.copy(custom = cur().custom)
+                    save(MC.apply(now, item).copy(enabled = true)); status(item.name, 1200); showBeauty()
+                })
+        }, rows = 2)
         if (b.enabled && MC.amount(b, cat) > 0f) bar("Intensidade · ${cat.label}", MC.amount(b, cat)) { save(MC.setAmount(cur(), cat, it)) }
         hint("${items.size} opções em ${cat.label} (arraste para o lado). Combine à vontade: cada categoria guarda a sua escolha.")
 

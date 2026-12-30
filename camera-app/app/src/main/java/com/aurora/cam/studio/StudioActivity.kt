@@ -52,7 +52,26 @@ class StudioActivity : Activity() {
     private var pack = "Brilhos"
     private var lookCat = ""
     private var filmGroup = ""
-    private val filmThumbs = HashMap<String, Bitmap>()
+    private val effectGrid by lazy { EffectPreviewGrid(this, scope) }
+    private var makeupSampleKey = ""
+    private var makeupSample: PreviewSample? = null
+    private fun mediaSample() = PreviewSample.of(r.flat ?: r.video?.frameAt(0f))
+    private fun beautySample(e: PhotoEdit): PreviewSample? {
+        val key = "${e.uri}/${e.geomKey()}"
+        if (makeupSampleKey != key) {
+            val g = e.geometryPreview()
+            makeupSample = try { PreviewSample.of(g) } finally { g.recycle() }
+            makeupSampleKey = key
+        }
+        return makeupSample
+    }
+    private fun beautyTiles(sample: PreviewSample?, names: List<String>, selected: String?, options: (String) -> com.aurora.cam.beauty.BeautyOptions, select: (String) -> Unit) {
+        effectGrid.add(panel, names.map { n ->
+            val opt = options(n)
+            EffectPreviewGrid.Tile("beauty/${sample?.key}/$n/${opt.hashCode()}", n, n == selected, "Sem rosto",
+                render = { sample?.beauty(faceMesh, opt) }, pick = { select(n) })
+        })
+    }
 
     /** Filmes reais (312) com miniatura da sua foto em cada um. */
     private fun filmSection() {
@@ -63,30 +82,13 @@ class StudioActivity : Activity() {
         if (filmGroup !in groups) filmGroup = FilmLuts.ALL.getOrNull(curFilm)?.let { FilmLuts.group(it) } ?: groups[0]
         chipRow(panel, groups, groups.indexOf(filmGroup)) { filmGroup = groups[it]; buildTabs() }
         val list = FilmLuts.ALL.filter { FilmLuts.group(it) == filmGroup }
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun setFilm(i: Int) { edit?.let { it.film = i; recompute(0) } ?: run { r.film = i; view.invalidate() }; buildTabs() }
-        row.addView(chip("Nenhum", curFilm < 0) { setFilm(-1) }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6); gravity = Gravity.CENTER_VERTICAL })
-        val base = r.flat ?: r.video?.frameAt(0f)
-        val small = base?.let { Bitmap.createScaledBitmap(it, dp(64), (dp(64) * it.height / it.width.toFloat()).toInt().coerceAtLeast(8), true) }
-        for (e in list) {
-            val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-            val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP
-                background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setStroke(dp(if (e.i == curFilm) 3 else 0), com.aurora.cam.ui.Y2K.PINK) }
-                setPadding(dp(2), dp(2), dp(2), dp(2)) }
-            cell.addView(iv, LinearLayout.LayoutParams(dp(64), dp(80)))
-            cell.addView(TextView(this).apply { text = e.name.removePrefix(e.brand).trim().ifEmpty { e.name }; textSize = 9f; maxLines = 2; gravity = Gravity.CENTER
-                setTextColor(if (e.i == curFilm) com.aurora.cam.ui.Y2K.PINK else Color.rgb(220, 220, 220)) }, LinearLayout.LayoutParams(dp(72), -2))
-            cell.setOnClickListener { setFilm(e.i) }
-            row.addView(cell, LinearLayout.LayoutParams(dp(74), -2))
-            if (small != null) {
-                val key = "${e.i}@${small.width}"
-                filmThumbs[key]?.let { iv.setImageBitmap(it) } ?: scope.launch {
-                    val tb = withContext(Dispatchers.Default) { FilmLuts.apply(small, e.i, 1f) }
-                    filmThumbs[key] = tb; iv.setImageBitmap(tb)
-                }
-            }
-        }
-        panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        val sample = mediaSample()
+        effectGrid.add(panel, listOf(EffectPreviewGrid.Tile("film/${sample?.key}/-1", "Nenhum", curFilm < 0,
+            render = { sample?.film(-1) }, pick = { setFilm(-1) })) + list.map { e ->
+            EffectPreviewGrid.Tile("film/${sample?.key}/${e.i}", e.name, e.i == curFilm,
+                render = { sample?.film(e.i) }, pick = { setFilm(e.i) })
+        })
         if (curFilm >= 0) slider(panel, { "Força do filme $it%" }, 100, (((edit?.filmStrength ?: r.filmStrength)) * 100).roundToInt()) { v ->
             edit?.let { it.filmStrength = v / 100f; recompute() } ?: run { r.filmStrength = v / 100f; view.invalidate() } }
     }
@@ -166,7 +168,7 @@ class StudioActivity : Activity() {
         if (uri != null) load(uri) else pick()
     }
 
-    override fun onDestroy() { scope.cancel(); try { faceMesh.close() } catch (_: Exception) {}; ObjectFx.close(); super.onDestroy() }
+    override fun onDestroy() { r.scene?.cancelPendingSafety(); scope.cancel(); try { faceMesh.close() } catch (_: Exception) {}; ObjectFx.close(); super.onDestroy() }
     override fun onPause() { view.playing = false; stopMusic(); npBar.stop(); super.onPause() }
     override fun onResume() { super.onResume(); view.playing = true; view.invalidate(); npBar.start() }
     private lateinit var npBar: com.aurora.cam.music.NowPlayingBar
@@ -217,7 +219,7 @@ class StudioActivity : Activity() {
     // ------------------------------------------------------------------ abas
 
     private fun tabNames() = if (r.isVideo) listOf("☀ Ajustes", "🎞 Filtros", "✦ Figurinhas", "Aa Texto", "⏱ Tempo", "✂ Partes", "✂ Trecho", "🎧 Festa")
-        else listOf("✨ Beleza", "☀ Ajustes", "🎞 Filtros", "✦ Figurinhas", "🪄 Objetos", "✂ Partes", "Aa Texto", "⏱ Tempo", "▢ Corte", "🌀 3D", "🎧 Festa")
+        else listOf("✨ Beleza", "☀ Ajustes", "🎞 Filtros", "✦ Figurinhas", "🪄 Objetos", "✂ Partes", "Aa Texto", "⏱ Tempo", "▢ Corte", "🌀 3D", "🎧 Festa", "☀ Luz local")
 
     private var builtTab = -1
     private var liveAsked = false
@@ -249,9 +251,14 @@ class StudioActivity : Activity() {
         if (tab >= names.size) tab = 0
         names.forEachIndexed { i, s -> tabs.addView(chip(s, i == tab) { tab = i; buildTabs() }.also { com.aurora.cam.ui.PixelIcons.decorate(it) }, LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(6) }) }
         panel.removeAllViews()
+        // Leaving the light tool restores the normal preview and all original touch actions.
+        view.lightTap = null
+        view.lightMarkers = null
+        if (names[tab] != "🪄 Objetos") view.markMode = false
         when (names[tab]) {
             "✨ Beleza" -> beautyPanel()
             "☀ Ajustes" -> adjustPanel()
+            "☀ Luz local" -> localLightingPanel()
             "🎞 Filtros" -> filterPanel()
             "✦ Figurinhas" -> stickerPanel()
             "Aa Texto" -> textPanel()
@@ -263,6 +270,7 @@ class StudioActivity : Activity() {
             "⏱ Tempo" -> timelinePanel()
             else -> partyPanel()
         }
+        view.invalidate()
     }
 
     // ------------------------------------------------------------------ recálculo da foto (beleza + ajustes + corte)
@@ -292,27 +300,40 @@ class StudioActivity : Activity() {
     /** Foto usada no 3D: até 1280 px (sobra para a tela e o vídeo 1080p, e cabe na memória). */
     private fun base3D(b: Bitmap): Bitmap {
         val s = 1280f / maxOf(b.width, b.height)
-        return if (s >= 1f) b else Bitmap.createScaledBitmap(b, (b.width * s).toInt(), (b.height * s).toInt(), true)
+        return if (s >= 1f) b else Bitmap.createScaledBitmap(b, (b.width * s).toInt().coerceAtLeast(1), (b.height * s).toInt().coerceAtLeast(1), true)
     }
     private val build3D = kotlinx.coroutines.sync.Mutex()
     private var build3DGen = 0
 
     private suspend fun rebuild3D(base0: Bitmap) {
-        // um 3D por vez; pedidos velhos (vários sliders seguidos) são descartados
+        // O resultado da mídia anterior não pode substituir a cena nova nem sair no MP4.
         val gen = ++build3DGen
+        val source = edit
+        pending3D = true
+        r.scene?.cancelPendingSafety()
+        r.scene = null
         build3D.lock()
         try {
-            if (gen != build3DGen) return
+            if (gen != build3DGen || source !== edit || r.isVideo) return
             val hint = bgHint?.takeIf { bgHintKey == edit?.geomKey() }
             var err: Throwable? = null
             val sc = withContext(Dispatchers.Default) {
                 try { val base = base3D(base0); Scene3D(base, synchronized(faceMesh) { faceMesh.person(base, 0) }, hint) }
                 catch (t: Throwable) { err = t; android.util.Log.e("AuroraEditor", "3D", t); null }
             }
-            if (gen != build3DGen) return
-            if (sc != null) { sc.onSafeReady = { view.postInvalidate() }; r.scene = sc }
-            else Toast.makeText(this, "O 3D falhou nesta foto (${err?.javaClass?.simpleName ?: "?"}). Tente de novo.", Toast.LENGTH_LONG).show()
-        } finally { build3D.unlock() }
+            if (gen != build3DGen || source !== edit || r.isVideo) return
+            if (sc != null) {
+                sc.onSafeReady = { view.postInvalidate() }
+                r.scene = sc
+            } else Toast.makeText(this, "O 3D falhou nesta foto (${err?.javaClass?.simpleName ?: "?"}). Tente de novo.", Toast.LENGTH_LONG).show()
+        } finally {
+            build3D.unlock()
+            if (gen == build3DGen) {
+                pending3D = false
+                view.invalidate()
+                if (tabNames().getOrNull(tab) == "🌀 3D" && r.use3D && !r.isVideo) buildTabs()
+            }
+        }
     }
 
     // ------------------------------------------------------------------ ✨ beleza / make (prévia na própria foto)
@@ -347,10 +368,15 @@ class StudioActivity : Activity() {
                 val cur = (BO.PRESETS + MC.ART_LOOKS).entries.firstOrNull { it.value.copy(custom = null) == b.copy(custom = null) }?.key
                 sec("NATURAIS — PELE E MAKE LEVE")
                 val nat = listOf("Pele") + BO.PRESETS.keys.filter { it != "Pele" }
-                chipRow(panel, nat, if (b.enabled) nat.indexOf(cur) else -1) { i -> set(BO.PRESETS[nat[i]]!!.copy(enabled = true)); buildTabs() }
+                val sample = beautySample(e)
+                beautyTiles(sample, nat, cur?.takeIf { b.enabled }, { BO.PRESETS[it]!!.copy(enabled = true) }) { n ->
+                    set(BO.PRESETS[n]!!.copy(enabled = true)); buildTabs()
+                }
                 sec("ARTÍSTICOS — FESTA, NEON, BRILHO")
                 val art = MC.ART_LOOKS.keys.toList()
-                chipRow(panel, art, if (b.enabled) art.indexOf(cur) else -1) { i -> set(MC.ART_LOOKS[art[i]]!!.copy(enabled = true)); buildTabs() }
+                beautyTiles(sample, art, cur?.takeIf { b.enabled }, { MC.ART_LOOKS[it]!!.copy(enabled = true) }) { n ->
+                    set(MC.ART_LOOKS[n]!!.copy(enabled = true)); buildTabs()
+                }
                 hint(panel, "Escolha um look e depois ajuste cada parte nas outras abas (Pele, Boca, Olhos, Rosto). Tudo aparece na sua foto na hora.")
             }
             1 -> {
@@ -371,19 +397,14 @@ class StudioActivity : Activity() {
                 sec(cat.label.uppercase())
                 val items = MC.items[cat].orEmpty()
                 val sel = if (MC.amount(b, cat) > 0f) MC.selectedId(b, cat) else null
-                val grid = android.widget.GridLayout(this).apply { rowCount = 2; orientation = android.widget.GridLayout.VERTICAL }
-                fun cell(label: String, color: Int?, on: Boolean, click: () -> Unit) = TextView(this).apply {
-                    text = label; textSize = 9f; maxLines = 2; gravity = Gravity.CENTER_HORIZONTAL
-                    setTextColor(if (on) com.aurora.cam.ui.Y2K.PINK else Color.rgb(220, 220, 220))
-                    setCompoundDrawablesRelativeWithIntrinsicBounds(null, GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL; setColor(color ?: Color.TRANSPARENT); setSize(dp(28), dp(28))
-                        setStroke(dp(if (on) 3 else 1), if (on) com.aurora.cam.ui.Y2K.PINK else Color.argb(90, 255, 255, 255)) }, null, null)
-                    setOnClickListener { click() }
-                }
-                grid.addView(cell("Nenhum", null, sel == null) { set(MC.setAmount(e.beauty, cat, 0f)); buildTabs() }, android.widget.GridLayout.LayoutParams().apply { width = dp(64); height = dp(60) })
-                for (it in items) grid.addView(cell(it.name, it.rgb or (0xFF shl 24), it.id == sel) { set(MC.apply(e.beauty, it).copy(enabled = true)); buildTabs() },
-                    android.widget.GridLayout.LayoutParams().apply { width = dp(64); height = dp(60) })
-                panel.addView(HorizontalScrollView(this).apply { addView(grid) })
+                val sample = beautySample(e)
+                val none = MC.setAmount(b, cat, 0f)
+                effectGrid.add(panel, listOf(EffectPreviewGrid.Tile("beauty/${sample?.key}/${none.hashCode()}/none", "Nenhum", sel == null, "Sem rosto",
+                    render = { sample?.beauty(faceMesh, none) }, pick = { set(none); buildTabs() })) + items.map { item ->
+                    val opt = MC.apply(b, item).copy(enabled = true)
+                    EffectPreviewGrid.Tile("beauty/${sample?.key}/${item.id}/${opt.hashCode()}", item.name, item.id == sel, "Sem rosto",
+                        render = { sample?.beauty(faceMesh, opt) }, pick = { set(MC.apply(e.beauty, item).copy(enabled = true)); buildTabs() })
+                })
                 if (MC.amount(b, cat) > 0f) slider(panel, { "Intensidade $it%" }, 100, (MC.amount(b, cat) * 100).roundToInt()) { set(MC.setAmount(e.beauty, cat, it / 100f)) }
                 else hint(panel, "Toque numa cor para ver na sua foto.")
             }
@@ -432,15 +453,18 @@ class StudioActivity : Activity() {
             head.addView(chip("🗑", false) { r.objects.remove(o); buildTabs() }, LinearLayout.LayoutParams(-2, dp(30)))
             panel.addView(head, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             // efeitos: liga quantos quiser
-            val er = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (e in effs) {
-                val on = e in o.effects
-                er.addView(chip((if (on) "✓ " else "") + e.label, on) { if (on) o.effects.remove(e) else o.effects.add(e); buildTabs() },
-                    LinearLayout.LayoutParams(-2, dp(32)).apply { marginEnd = dp(6) })
-            }
-            panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(er) })
+            val sample = mediaSample()
+            effectGrid.add(panel, effs.map { eff ->
+                val enabled = eff in o.effects
+                EffectPreviewGrid.Tile("object/${sample?.key}/${o.rect}/${eff.name}", eff.label, enabled,
+                    render = { sample?.studio {
+                        val previewTag = ObjectFx.Tag(android.graphics.RectF(o.rect), eff, o.label)
+                        previewTag.mask = o.mask; previewTag.edge = o.edge
+                        objects.add(previewTag)
+                    } }, pick = { if (enabled) o.effects.remove(eff) else o.effects.add(eff); buildTabs() })
+            })
             // o próprio objeto se mexendo (funciona sem 3D)
-            chipRow(panel, motions.map { "↻ " + it.label }, motions.indexOf(o.motion)) { i ->
+            fun selectMotion(i: Int) {
                 o.motion = motions[i]
                 val base = r.flat
                 if (o.motion != ObjectFx.Motion.NONE && base != null && o.cutout == null) scope.launch {
@@ -452,6 +476,21 @@ class StudioActivity : Activity() {
                 }
                 buildTabs()
             }
+            val sourceScene = r.scene
+            effectGrid.add(panel, motions.mapIndexed { i, motion ->
+                EffectPreviewGrid.Tile("object-motion/${sample?.key}/${o.rect}/${motion.name}/${System.identityHashCode(sourceScene)}", motion.label, motion == o.motion,
+                    "Requer recorte", render = {
+                        if (motion == ObjectFx.Motion.RAIN_BEHIND && sourceScene?.personLayer == null) null
+                        else sample?.let { p -> p.studio {
+                            val previewTag = ObjectFx.Tag(android.graphics.RectF(o.rect), ObjectFx.Effect.NONE, o.label)
+                            previewTag.mask = o.mask; previewTag.edge = o.edge
+                            previewTag.motion = motion
+                            if (motion != ObjectFx.Motion.NONE) ObjectFx.prepareMotion(p.source, previewTag)
+                            if (motion == ObjectFx.Motion.RAIN_BEHIND) scene = p.scene(sourceScene)
+                            objects.add(previewTag)
+                        } }
+                    }, pick = { selectMotion(i) })
+            })
         }
         hint(panel, "A IA reconhece ~80 tipos de objeto (caneca, copo, forno, TV, notebook, celular, planta, bolo, carro, gato, cachorro…). Caixinha de som e airfryer: marque com o dedo e escolha \"Vibrar com som\" ou \"Fumaça\". Com música na aba Festa, vibra na batida.")
     }
@@ -476,6 +515,72 @@ class StudioActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ ☀ ajustes
+
+    private var selectedLight = -1
+    private var moveLight = false
+    private var lightEditOwner: PhotoEdit? = null
+
+    /** Optional radial exposure points. The flat preview isolates the photo for precise placement. */
+    private fun localLightingPanel() {
+        val e = edit ?: run { hint(panel, "Abra uma foto para ajustar a luz por região."); return }
+        if (lightEditOwner !== e) { lightEditOwner = e; selectedLight = -1; moveLight = false }
+        if (selectedLight !in e.localLights.indices) selectedLight = -1
+
+        fun updateSelected(change: (LocalLight) -> LocalLight) {
+            val i = selectedLight
+            e.localLights = e.localLights.mapIndexed { j, p -> if (j == i) change(p) else p }
+            recompute(); view.invalidate()
+        }
+
+        view.lightTap = { x, y ->
+            if (moveLight && selectedLight in e.localLights.indices) {
+                updateSelected { e.moveLocalLight(it, x, y) }
+                moveLight = false
+            } else if (e.localLights.size < LocalLighting.MAX_POINTS) {
+                e.localLights = e.localLights + e.newLocalLight(x, y)
+                selectedLight = e.localLights.lastIndex
+                recompute(0)
+            } else Toast.makeText(this, "Limite de ${LocalLighting.MAX_POINTS} pontos; mova ou exclua um ponto.", Toast.LENGTH_SHORT).show()
+            buildTabs()
+        }
+        view.lightMarkers = { e.localLightMarkers() to selectedLight }
+        hint(panel, "Toque na foto para iluminar ou escurecer uma região. Prévia em 2D para posicionamento; filtros, beleza, animação e camadas são preservados ao sair.")
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (i in e.localLights.indices) rows.addView(chip("Luz ${i + 1}", i == selectedLight) {
+            selectedLight = i; moveLight = false; buildTabs()
+        }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(6) })
+        if (e.localLights.isNotEmpty()) panel.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = true; addView(rows)
+        }, LinearLayout.LayoutParams(-1, -2))
+
+        val p = e.localLights.getOrNull(selectedLight)
+        if (p != null) {
+            slider(panel, { "Exposição %+.1f EV".format((it - 30) / 10f) }, 60,
+                ((p.exposure + 3f) * 10).roundToInt().coerceIn(0, 60)) { value ->
+                updateSelected { it.copy(exposure = (value - 30) / 10f) }
+            }
+            slider(panel, { "Intensidade $it%" }, 100, (p.strength * 100).roundToInt().coerceIn(0, 100)) {
+                updateSelected { point -> point.copy(strength = it / 100f) }
+            }
+            slider(panel, { "Raio $it%" }, 100, (e.localLightRadius(p) * 100).roundToInt().coerceIn(0, 100)) {
+                updateSelected { point -> e.resizeLocalLight(point, (it / 100f).coerceAtLeast(.01f)) }
+            }
+            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            actions.addView(chip(if (moveLight) "Escolha o novo local" else "Mover ponto", moveLight) {
+                moveLight = !moveLight; buildTabs()
+            }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(6) })
+            actions.addView(chip("Excluir ponto", false) {
+                e.localLights = e.localLights.filterIndexed { i, _ -> i != selectedLight }
+                selectedLight = e.localLights.lastIndex; moveLight = false
+                recompute(0); buildTabs()
+            }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(6) })
+            actions.addView(chip("Remover todos", false) {
+                e.localLights = emptyList(); selectedLight = -1; moveLight = false
+                recompute(0); buildTabs()
+            }, LinearLayout.LayoutParams(-2, dp(48)))
+            panel.addView(HorizontalScrollView(this).apply { addView(actions) })
+        } else hint(panel, "Nenhum ponto selecionado. Toque diretamente na região a corrigir.")
+    }
 
     private fun adjustPanel() {
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -589,7 +694,15 @@ class StudioActivity : Activity() {
         })
         if (!r.use3D) { hint(panel, "Liga a câmera 3D: você se descola do fundo, e as figurinhas podem passar por trás de você. Exporta como vídeo."); return }
         val ms = Scene3D.Motion.entries
-        chipRow(panel, ms.map { it.label }, ms.indexOf(r.motion)) { r.motion = ms[it]; buildTabs() }
+        val sample = mediaSample()
+        val scene = r.scene
+        val motions = ms.map { motion ->
+            EffectPreviewGrid.Tile("3d/${sample?.key}/${System.identityHashCode(scene)}/${motion.name}", motion.label, motion == r.motion,
+                "Preparando 3D", render = { if (scene == null) null else sample?.let { p -> p.studio {
+                    this.scene = p.scene(scene); use3D = true; this.motion = motion; noHoles = false
+                } } }, pick = { r.motion = motion; buildTabs() })
+        }
+        effectGrid.add(panel, motions)
         slider(panel, { "Profundidade ${it}%" }, 200, (r.amount * 100).roundToInt()) { r.amount = it / 100f }
         panel.addView(Switch(this).apply {
             text = "Sem buracos (você um pouco maior e o movimento volta antes de mostrar o fundo escondido)"; setTextColor(Color.WHITE); textSize = 12f; isChecked = r.noHoles
@@ -601,7 +714,9 @@ class StudioActivity : Activity() {
             panel.addView(chip(if (got) "🫨 Fundo de verdade: ${((r.scene?.realBg ?: 0f) * 100).roundToInt()}% do buraco (refazer)" else "🫨 Pegar o fundo de verdade (Live Photo ou vídeo do lugar)", got) { realBackground() },
                 LinearLayout.LayoutParams(-2, dp(36)).apply { topMargin = dp(8) })
         }
-        hint(panel, if (r.scene?.personLayer == null) "Não achei uma pessoa na foto: o 3D usa só a profundidade do cenário."
+        hint(panel, if (pending3D) "Preparando a foto e o fundo 3D… a prévia plana fica disponível."
+        else if (r.scene == null) "A cena 3D ainda não está pronta. Desligue e ligue para tentar novamente."
+        else if (r.scene?.personLayer == null) "Não achei uma pessoa na foto: o 3D usa só a profundidade do cenário."
         else "A IA separou você do fundo e reconstruiu o que fica atrás. Com 🫨, o movimento da sua mão numa Live Photo (ou num vídeo curto no mesmo lugar, mexendo o celular devagar) mostra o fundo de verdade atrás de você; a IA só completa o que nenhum quadro mostrou. Adesivos no modo \"Sai de trás\" ou \"Órbita\" passam por trás de você.")
     }
 
@@ -681,7 +796,12 @@ class StudioActivity : Activity() {
         if (lookCat !in cats) lookCat = r.look.category.takeIf { it in cats } ?: cats[0]
         chipRow(panel, cats, cats.indexOf(lookCat)) { lookCat = cats[it]; buildTabs() }
         val list = listOf(Looks.ALL[0]) + Looks.ALL.filter { it.category == lookCat && it.name != "Original" }
-        chipRow(panel, list.map { it.name }, list.indexOf(r.look)) { r.look = list[it]; buildTabs() }
+        val sample = mediaSample()
+        effectGrid.add(panel, list.map { look ->
+            EffectPreviewGrid.Tile("look/${sample?.key}/${look.name}", look.name, look == r.look,
+                render = { sample?.look(look) }, pick = { r.look = look; buildTabs() })
+        })
+        hint(panel, "Prévias quadradas da sua imagem, intensidade máxima; efeitos animados mostram um quadro representativo.")
         slider(panel, { "Intensidade ${it}%" }, 100, (r.lookStrength * 100).roundToInt()) { r.lookStrength = it / 100f }
         // ⭐ estilo do feed: a mesma receita em todas as fotos (cada uma normalizada antes)
         val st = AutoEdit.load(this)
@@ -717,17 +837,25 @@ class StudioActivity : Activity() {
         fun on() { if (r.isVideo) r.partyOn = true else r.partyPhoto = true }
         label("TRAVADAS (TIPO JOGO) — ESCOLHA UMA")
         val ls = PartyFx.Lag.entries
-        chipRow(panel, ls.map { it.label }, ls.indexOf(r.lag)) { r.lag = ls[it]; on(); buildTabs() }
+        val sample = mediaSample()
+        val scene = r.scene
+        effectGrid.add(panel, ls.map { lag ->
+            EffectPreviewGrid.Tile("party-lag/${sample?.key}/${lag.name}/${System.identityHashCode(scene)}", lag.label, lag == r.lag,
+                render = { sample?.let { p -> p.studio(PreviewSample.partyTime(lag, PartyFx.Fx.HUD)) {
+                    this.scene = p.scene(scene); use3D = true; partyPhoto = true; noHoles = false
+                    this.lag = lag; effects.clear(); effects.add(PartyFx.Fx.HUD)
+                } } }, pick = { r.lag = lag; on(); buildTabs() })
+        })
         label("EFEITOS — LIGUE QUANTOS QUISER")
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (f in PartyFx.Fx.entries) {
-            if (r.isVideo && f == PartyFx.Fx.AURA) continue   // a aura precisa do recorte da pessoa (foto 3D)
-            val sel = f in r.effects
-            row.addView(chip((if (sel) "✓ " else "") + f.label, sel) {
-                if (sel) r.effects.remove(f) else r.effects.add(f); on(); buildTabs()
-            }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
-        }
-        panel.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        effectGrid.add(panel, PartyFx.Fx.entries.filter { !r.isVideo || it != PartyFx.Fx.AURA }.map { fx ->
+            val sel = fx in r.effects
+            EffectPreviewGrid.Tile("party-fx/${sample?.key}/${fx.name}/${System.identityHashCode(scene)}", fx.label, sel,
+                if (fx == PartyFx.Fx.AURA) "Requer recorte" else "Sem prévia",
+                render = { if (fx == PartyFx.Fx.AURA && scene?.personLayer == null) null else sample?.let { p -> p.studio(PreviewSample.partyTime(PartyFx.Lag.GAME, fx)) {
+                    this.scene = p.scene(scene); use3D = true; partyPhoto = true; noHoles = false
+                    lag = PartyFx.Lag.GAME; effects.clear(); effects.add(fx)
+                } } }, pick = { if (sel) r.effects.remove(fx) else r.effects.add(fx); on(); buildTabs() })
+        })
         slider(panel, { "Intensidade ${it}%" }, 150, (r.partyIntensity * 100).roundToInt()) { r.partyIntensity = it / 100f }
 
         label("MÚSICA (OPCIONAL)")
@@ -850,7 +978,7 @@ class StudioActivity : Activity() {
             return
         }
         if (requestCode == PICK && resultCode == RESULT_OK) data?.data?.let { load(it) }
-        else if (requestCode == PICK && r.scene == null && r.video == null) finish()
+        else if (requestCode == PICK && edit == null && r.flat == null && r.scene == null && r.video == null) finish()
     }
 
     private fun setBusy(s: String?) { busy.text = s ?: ""; busy.visibility = if (s == null) View.GONE else View.VISIBLE }
@@ -871,6 +999,9 @@ class StudioActivity : Activity() {
             return
         }
         val mime = if (uri.scheme == "file" && uri.path?.endsWith(".mp4") == true) "video/mp4" else mime0
+        // Cancela a foto em edição antes de abrir outra mídia.
+        renderJob?.cancel(); ++build3DGen; pending3D = false; r.scene?.cancelPendingSafety()
+        bgHint = null; bgHintKey = null
         if (mime == "image/gif" || uri.path?.endsWith(".gif") == true) {
             // GIF vira vídeo editável (figurinhas, filtros, festa) e sai como MP4
             r.stickers.clear(); r.objects.clear(); r.selected = null; showStickerBar(null)
@@ -906,7 +1037,7 @@ class StudioActivity : Activity() {
                 }
                 setBusy(null)
                 if (e == null) { Toast.makeText(this@StudioActivity, "Não consegui abrir essa foto", Toast.LENGTH_LONG).show(); return@launch }
-                edit = e; r.video = null; r.scene = null; r.use3D = false; r.partyPhoto = false; videoUri = null; tab = 0; filmThumbs.clear()
+                edit = e; r.video = null; r.scene = null; r.use3D = false; r.partyPhoto = false; videoUri = null; tab = 0; makeupSampleKey = ""; makeupSample = null
                 r.adjust = Adjust()
                 recompute(0)
             }
@@ -968,6 +1099,10 @@ class StudioActivity : Activity() {
     }
 
     private fun exportVideo() {
+        if (!r.isVideo && (r.use3D || r.partyPhoto) && (pending3D || r.scene == null)) {
+            Toast.makeText(this, if (pending3D) "Aguarde a cena 3D terminar antes de exportar." else "A cena 3D não está pronta. Tente ativá-la de novo.", Toast.LENGTH_LONG).show()
+            return
+        }
         val a = r.aspect
         var w: Int; var h: Int
         if (a <= 1f) { w = 1080; h = (1080 / a).roundToInt(); if (h > 1920) { h = 1920; w = (1920 * a).roundToInt() } }
