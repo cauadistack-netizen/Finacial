@@ -1,0 +1,2 @@
+# Aurora Cam Nova 1.0.1
+Edição independente solicitada por Cauã. Identificador `com.aurora.cam.nova`, versionCode 1, código/namespace `com.aurora.cam` preservado. Coexiste com Aurora Cam antigo; configurações e dados internos são separados. Sem migração ou desinstalação automática. CI produz APK não assinado; a edição Nova é assinada somente fora deste repositório público, com a chave dedicada e preservada em ambiente privado. Nunca publicar keystore ou senha.
