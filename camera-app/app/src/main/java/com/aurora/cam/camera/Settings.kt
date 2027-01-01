@@ -15,6 +15,10 @@ enum class FlashMode(val label: String) { OFF("⚡ Off"), ON("⚡ On"), TORCH("�
 class Settings(ctx: Context) {
     private val sp = ctx.getSharedPreferences("aurora", Context.MODE_PRIVATE)
 
+    /** Fusao multi-frame opt-in. Preferencia nova: atualizacoes comecam sem sobreposicao. */
+    var photoFusion: Boolean
+        get() = sp.getBoolean("photoFusionOptIn", false)
+        set(v) = sp.edit().putBoolean("photoFusionOptIn", v).apply()
     var hdrFrames: Int
         get() = sp.getInt("hdrFrames", 8)
         set(v) = sp.edit().putInt("hdrFrames", v).apply()
@@ -207,6 +211,15 @@ class Settings(ctx: Context) {
     var proFilm: Int
         get() = sp.getInt("proFilm", -1)
         set(v) = sp.edit().putInt("proFilm", v).apply()
+    var scenePreset: String
+        get() = sp.getString("cameraScenePreset", "") ?: ""
+        set(v) = sp.edit().putString("cameraScenePreset", v).apply()
+    var studioLook: String
+        get() = sp.getString("cameraStudioLook", "Original") ?: "Original"
+        set(v) = sp.edit().putString("cameraStudioLook", v).apply()
+    var studioLookStrength: Int
+        get() = sp.getInt("cameraStudioStrength", 100)
+        set(v) = sp.edit().putInt("cameraStudioStrength", v.coerceIn(0, 100)).apply()
     var proFilmStrength: Int
         get() = sp.getInt("proFilmS", 85)
         set(v) = sp.edit().putInt("proFilmS", v).apply()

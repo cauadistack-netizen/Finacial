@@ -153,6 +153,64 @@ class MainActivity : Activity(), SensorEventListener {
     private var lastGyroMs = -1L
     private var lastInfoUpdate = 0L
     private var lastLightAnalysis = 0L
+    private lateinit var creativeOverlay: ImageView
+    private lateinit var creativeRow: LinearLayout
+    private var creativePreviewRunning = false
+    private var creativePreviewBusy = false
+    private var creativeGroup = 0 // 0 filmes, 1 filtros Studio
+    private var creativeGeneration = 0L
+    private val creativeSelection get() = com.aurora.cam.studio.CreativeSelection(
+        settings.proFilm, settings.proFilmStrength / 100f, settings.studioLook, settings.studioLookStrength / 100f)
+    private fun invalidateCreativePreview() {
+        creativeGeneration++
+        if (::creativeOverlay.isInitialized) {
+            creativeOverlay.setImageDrawable(null)
+            creativeOverlay.visibility = View.GONE
+        }
+    }
+    private val creativeLoop = object : Runnable {
+        override fun run() {
+            if (!creativePreviewRunning) return
+            main.postDelayed(this, 140)
+            if (!::creativeOverlay.isInitialized) return
+            val recipe = creativeSelection
+            if (!recipe.active || mode == Mode.VIDEO || controller == null || capturing ||
+                settingsPanel.visibility == View.VISIBLE || !preview.isAvailable) {
+                if (creativeOverlay.visibility == View.VISIBLE) invalidateCreativePreview()
+                return
+            }
+            if (creativePreviewBusy || processing || preview.width < 1 || preview.height < 1) return
+            val factor = minOf(1f, 400f / max(preview.width, preview.height))
+            val raw = try { preview.getBitmap(max(1, (preview.width * factor).roundToInt()),
+                max(1, (preview.height * factor).roundToInt())) } catch (_: Exception) { null } ?: return
+            val generation = creativeGeneration
+            val camera = controller
+            creativePreviewBusy = true
+            scope.launch {
+                var rendered: Bitmap? = null
+                var rawWasShown = false
+                try {
+                    rendered = withContext(Dispatchers.Default) {
+                        com.aurora.cam.studio.CameraCreative.render(raw, recipe)
+                    }
+                    if (generation == creativeGeneration && controller === camera && creativePreviewRunning &&
+                        !capturing && recipe == creativeSelection && mode != Mode.VIDEO &&
+                        settingsPanel.visibility != View.VISIBLE) {
+                        creativeOverlay.setImageBitmap(rendered)
+                        creativeOverlay.visibility = View.VISIBLE
+                        // A vista agora possui a imagem; liberar pelas referencias normais do Android.
+                        rawWasShown = rendered === raw
+                        rendered = null
+                    }
+                } catch (_: Throwable) { invalidateCreativePreview() }
+                finally {
+                    rendered?.let { if (it !== raw) it.recycle() }
+                    if (!rawWasShown && !raw.isRecycled) raw.recycle()
+                    creativePreviewBusy = false
+                }
+            }
+        }
+    }
 
     // ------------------------------------------------------------------ ciclo de vida
 
@@ -162,6 +220,7 @@ class MainActivity : Activity(), SensorEventListener {
         setContentView(R.layout.activity_main)
         applySystemInsets()
         settings = Settings(this)
+        proPresetName = settings.scenePreset
         bindViews()
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
         sound.load(MediaActionSound.SHUTTER_CLICK)
@@ -176,6 +235,7 @@ class MainActivity : Activity(), SensorEventListener {
 
         buildModeRow()
         setupControls()
+        setupCreativeControls()
         orientationListener.enable()
     }
 
@@ -193,11 +253,17 @@ class MainActivity : Activity(), SensorEventListener {
         }
         if (preview.isAvailable) openCamera() else preview.surfaceTextureListener = textureListener
         main.post(analysisLoop)
+        creativePreviewRunning = true
+        main.removeCallbacks(creativeLoop)
+        main.post(creativeLoop)
     }
 
     override fun onPause() {
         sensorManager.unregisterListener(this)
         main.removeCallbacks(analysisLoop)
+        creativePreviewRunning = false
+        main.removeCallbacks(creativeLoop)
+        invalidateCreativePreview()
         closeCamera()
         super.onPause()
     }
@@ -305,12 +371,14 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun reopen() {
+        invalidateCreativePreview()
         closeCamera()
         if (preview.isAvailable) openCamera()
     }
 
     private fun reconfigure() {
         val c = controller ?: return
+        invalidateCreativePreview()
         liveRing.clear()
         scope.launch {
             try {
@@ -327,7 +395,11 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun onCameraReady() {
         val c = controller ?: return
+        if (mode == Mode.PRO && presetAppliedController !== c && proPresetName.isNotEmpty()) {
+            applyRememberedScene(c)
+        }
         buildZoomRow()
+        refreshCreativeControls()
         proPanel.visibility = if (mode == Mode.PRO) View.VISIBLE else View.GONE
         if (mode == Mode.PRO) buildProParams()
         histogram.visibility = if (settings.showHistogram && mode == Mode.PRO) View.VISIBLE else View.GONE
@@ -344,7 +416,7 @@ class MainActivity : Activity(), SensorEventListener {
         updateLiveButton()
         val note = when {
             mode == Mode.VIDEO -> c.videoLabel()
-            mode.burst && !c.burstSupported -> "Multi-frame indisponível: usando JPEG"
+            mode.burst && !c.burstSupported -> "Captura direta JPEG nesta lente"
             mode == Mode.PRO && settings.saveRaw && !c.rawActive -> "RAW não liberado nesta câmera"
             else -> null
         }
@@ -403,16 +475,18 @@ class MainActivity : Activity(), SensorEventListener {
         shutter.isEnabled = false
         flashScreen()
         if (settings.shutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
+        val recipe = creativeSelection
         val longExp = (c.pro.exposureNs ?: 0L) > 500_000_000L
         if (longExp) status("Expondo ${CameraInfo.fmtExposure(c.pro.exposureNs!!)}…", 0)
         scope.launch {
             var uri = try { c.captureStill(deviceDeg) } catch (e: Exception) { null }
-            // filme real escolhido no modo Pro
-            val film = settings.proFilm
-            if (uri != null && mode == Mode.PRO && film >= 0) {
-                status("Aplicando o filme…", 0)
+            if (uri != null && recipe.active) {
                 val u = uri
-                withContext(Dispatchers.Default) { com.aurora.cam.studio.FilmLuts.init(this@MainActivity); com.aurora.cam.studio.FilmLuts.applyToSaved(this@MainActivity, u, film, settings.proFilmStrength / 100f) }
+                status("Aplicando efeitos…", 0)
+                val ok = withContext(Dispatchers.Default) {
+                    com.aurora.cam.studio.CameraCreative.applyToSaved(this@MainActivity, u, recipe, settings.jpegQuality)
+                }
+                if (!ok) Toast.makeText(this@MainActivity, "Foto salva; efeito indisponivel.", Toast.LENGTH_SHORT).show()
             }
             capturing = false
             shutter.isEnabled = true
@@ -439,7 +513,7 @@ class MainActivity : Activity(), SensorEventListener {
         val metaD = CompletableDeferred<CaptureMeta>()
         val nightish = mode == Mode.NIGHT
         val naturalSkin = settings.naturalSkinTone
-        val fp = finishParams(plan.exposureGain, plan.frames, nightish, plan.flash, currentEvTenths() / 10f,
+        val fp = finishParams(plan.exposureGain, if (plan.fuseFrames) plan.frames else 1, nightish, plan.flash, currentEvTenths() / 10f,
             plan.lightProfile).copy(
                 face = if (naturalSkin) null else c.faceNorm(), naturalSkin = naturalSkin,
                 // No flash ou luz mista, manter a intenção cromática do ambiente/ISP.
@@ -449,6 +523,8 @@ class MainActivity : Activity(), SensorEventListener {
             plan.frames, fp, settings.ghostRobustness / 100f, settings.jpegQuality, metaD, settings.saveOriginal,
             minSharpness = if (!settings.stabilizer || stable) 0f else if (shake > 0.12f) 0.72f else 0.62f,
             selectWholeBurst = plan.responsive,
+            fuseFrames = plan.fuseFrames,
+            creative = creativeSelection,
             beauty = null,   // captura limpa: beleza/make só no editor, com prévia
             portrait = if (mode == Mode.PORTRAIT) settings.portraitBlur / 100f else null,
             portraitDepth = settings.portraitDepth / 100f,
@@ -571,7 +647,7 @@ class MainActivity : Activity(), SensorEventListener {
         val darker = userEv < 0f
         val evScale = 2f.pow(userEv.coerceAtMost(0f))
         val lift = settings.shadowLift / 100f * evScale
-        val sharp = settings.sharpen / 100f
+        val sharp = settings.sharpen / 100f * if (frames == 1) 0.75f else 1f
         val sat = settings.saturation / 100f
         // com menos quadros sobra mais ruído: levanta menos as sombras
         val noiseFactor = min(1f, sqrt(frames / 8f))
@@ -589,10 +665,11 @@ class MainActivity : Activity(), SensorEventListener {
             )
         }
         if (flash || !settings.autoLight || light == LightProfile.UNKNOWN) return base
+        val singleScale = if (frames == 1) 0.55f else 1f
         return base.copy(
             // Se o usuário escolheu sombras escuras, não ignorar a escolha manual.
-            shadowLift = (base.shadowLift + light.shadowBoost * evScale * (settings.shadowLift / 35f).coerceIn(0f, 1f)).coerceIn(0f, 1f),
-            maxLocalGain = (base.maxLocalGain + light.localGainBoost * evScale).coerceAtMost(5f),
+            shadowLift = (base.shadowLift + light.shadowBoost * singleScale * evScale * (settings.shadowLift / 35f).coerceIn(0f, 1f)).coerceIn(0f, 1f),
+            maxLocalGain = (base.maxLocalGain + light.localGainBoost * singleScale * evScale).coerceAtMost(5f),
             chromaDenoise = (base.chromaDenoise + light.extraChromaDenoise).coerceAtMost(3),
             saturation = base.saturation * light.saturationScale,
             sharpen = base.sharpen * light.sharpnessScale,
@@ -852,15 +929,145 @@ class MainActivity : Activity(), SensorEventListener {
                 return true
             }
         })
+        var downX = 0f; var downY = 0f; var hadMulti = false
         preview.setOnTouchListener { v, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                downX = ev.x; downY = ev.y; hadMulti = false
+            }
+            if (ev.pointerCount > 1 || ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN || scale.isInProgress) hadMulti = true
             scale.onTouchEvent(ev)
-            if (ev.actionMasked == MotionEvent.ACTION_UP && !scale.isInProgress && ev.eventTime - ev.downTime < 300) {
-                overlay.showFocus(ev.x, ev.y)
-                controller?.tapToFocus(ev.x / v.width, ev.y / v.height)
+            if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                val gesture = classifyCameraSwipe(ev.x - downX, ev.y - downY, ev.eventTime - ev.downTime,
+                    hadMulti || scale.isInProgress, android.view.ViewConfiguration.get(this).scaledTouchSlop.toFloat(), dp(56).toFloat())
+                when (gesture) {
+                    CameraSwipe.TAP -> {
+                        overlay.showFocus(ev.x, ev.y)
+                        controller?.tapToFocus(ev.x / v.width, ev.y / v.height)
+                    }
+                    CameraSwipe.HOLD -> controller?.resetTapFocus()
+                    CameraSwipe.UP, CameraSwipe.DOWN -> if (!capturing && mode != Mode.VIDEO) cycleCreative(gesture == CameraSwipe.UP)
+                    CameraSwipe.LEFT -> if (!capturing && mode != Mode.VIDEO) showScenePresets()
+                    CameraSwipe.RIGHT -> if (!capturing && controller?.recording != true) showLensPicker()
+                    CameraSwipe.NONE -> Unit
+                }
             }
             true
         }
         preview.setOnLongClickListener { controller?.resetTapFocus(); true }
+    }
+
+    private fun setupCreativeControls() {
+        com.aurora.cam.studio.FilmLuts.init(this)
+        val container = requireViewById<FrameLayout>(R.id.previewContainer)
+        creativeOverlay = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            isClickable = false; isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            visibility = View.GONE
+        }
+        container.addView(creativeOverlay, container.indexOfChild(preview) + 1,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        creativeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val bottom = requireViewById<LinearLayout>(R.id.bottomArea)
+        bottom.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; isFillViewport = true
+            addView(creativeRow)
+        }, 1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        refreshCreativeControls()
+    }
+
+    private fun refreshCreativeControls() {
+        if (!::creativeRow.isInitialized) return
+        (creativeRow.parent as? View)?.visibility = if (mode == Mode.VIDEO) View.GONE else View.VISIBLE
+        creativeRow.visibility = if (mode == Mode.VIDEO) View.GONE else View.VISIBLE
+        creativeRow.removeAllViews()
+        val film = com.aurora.cam.studio.FilmLuts.ALL.getOrNull(settings.proFilm)?.name ?: "Nenhum"
+        creativeRow.addView(chip("Filme · $film", settings.proFilm >= 0) {
+            creativeGroup = 0; showFilmPicker()
+        }, LinearLayout.LayoutParams(-2, dp(48)))
+        creativeRow.addView(chip("Studio · ${settings.studioLook}", settings.studioLook != "Original") {
+            creativeGroup = 1; showStudioPicker()
+        }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginStart = dp(4) })
+        creativeRow.addView(chip("Cena · ${proPresetName.ifEmpty { "Auto" }}", mode == Mode.PRO && proPresetName.isNotEmpty()) {
+            showScenePresets()
+        }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginStart = dp(4) })
+    }
+
+    private fun creativeChanged() {
+        invalidateCreativePreview()
+        refreshCreativeControls()
+        refreshProPresetRow()
+    }
+
+    private fun cycleCreative(forward: Boolean) {
+        val delta = if (forward) 1 else -1
+        if (creativeGroup == 0) {
+            val count = com.aurora.cam.studio.FilmLuts.ALL.size
+            if (count == 0) return
+            val at = (settings.proFilm + 1).coerceIn(0, count)
+            settings.proFilm = Math.floorMod(at + delta, count + 1) - 1
+            val label = com.aurora.cam.studio.FilmLuts.ALL.getOrNull(settings.proFilm)?.name ?: "Original"
+            status("Filme: $label", 1200)
+        } else {
+            val all = com.aurora.cam.studio.Looks.ALL
+            val at = all.indexOfFirst { it.name == settings.studioLook }.coerceAtLeast(0)
+            settings.studioLook = all[Math.floorMod(at + delta, all.size)].name
+            status("Studio: ${settings.studioLook}", 1200)
+        }
+        creativeChanged()
+    }
+
+    private fun showLensPicker() {
+        val lenses = cameras.filter { it.id !in settings.brokenIds }
+        val names = lenses.map { (if (it.isFront) "Frontal" else "Traseira") + " · Lente " + it.id }
+        android.app.AlertDialog.Builder(this).setTitle("Câmeras disponíveis")
+            .setSingleChoiceItems(names.toTypedArray(), lenses.indexOfFirst { it.id == currentId }) { dialog, idx ->
+                dialog.dismiss()
+                if (!capturing && controller?.recording != true) switchTo(lenses[idx].id)
+            }.setNegativeButton("Fechar", null).show()
+    }
+
+    private fun creativeIntensity(label: String, value: Int, changed: (Int) -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val text = TextView(this@MainActivity).apply { setTextColor(Color.WHITE); this.text = "$label $value%" }
+            addView(text)
+            addView(SeekBar(this@MainActivity).apply {
+                max = 100; progress = value
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
+                        text.text = "$label $progress%"; if (fromUser) { changed(progress); creativeChanged() }
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar) {}
+                    override fun onStopTrackingTouch(sb: SeekBar) {}
+                })
+            })
+        }
+
+    private fun showStudioPicker() {
+        val sample = cameraGridSample()
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        val list = com.aurora.cam.studio.Looks.ALL
+        var dialog: android.app.AlertDialog? = null
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(creativeIntensity("Intensidade Studio", settings.studioLookStrength) { settings.studioLookStrength = it })
+        val cats = listOf("Original") + com.aurora.cam.studio.Looks.CATEGORIES
+        val catRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun fill(category: String) {
+            grid.removeAllViews()
+            val items = list.filter { if (category == "Original") it.name == "Original" else it.category == category && it.name != "Original" }
+            effectGrid.add(grid, items.map { look ->
+                com.aurora.cam.studio.EffectPreviewGrid.Tile("cameraLook/${sample?.key}/${look.name}", look.name, look.name == settings.studioLook,
+                    render = { sample?.look(look) }, pick = { settings.studioLook = look.name; creativeChanged(); dialog?.dismiss() })
+            }, rows = 3)
+        }
+        for (cat in cats) catRow.addView(chip(cat, false) { fill(cat) }, LinearLayout.LayoutParams(-2, dp(48)))
+        box.addView(HorizontalScrollView(this).apply { isFillViewport = false; addView(catRow) })
+        box.addView(grid)
+        fill(list.firstOrNull { it.name == settings.studioLook }?.category ?: "Original")
+        dialog = android.app.AlertDialog.Builder(this).setTitle("Filtros Studio · ${list.size - 1}")
+            .setView(box).setNeutralButton("Original") { _, _ -> settings.studioLook = "Original"; creativeChanged() }
+            .setNegativeButton("Fechar", null).show()
     }
 
     private fun updateLiveButton() {
@@ -908,6 +1115,8 @@ class MainActivity : Activity(), SensorEventListener {
     private fun selectMode(m: Mode) {
         if (m == mode || capturing || controller?.recording == true) return
         mode = m
+        invalidateCreativePreview()
+        refreshCreativeControls()
         buildModeRow()
         overlay.setPeaking(null)
         reconfigure()
@@ -1146,6 +1355,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private var proPresetRow: LinearLayout? = null
     private var proPresetName = ""
+    private var presetAppliedController: CameraController? = null
 
     /** Fileira "✦ Presets de cena" + "🎞 Filme" no topo do painel Pro. */
     private fun ensureProPresetRow() {
@@ -1170,6 +1380,15 @@ class MainActivity : Activity(), SensorEventListener {
         row.addView(chip("🎞 $filmName", settings.proFilm >= 0) { showFilmPicker() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
     }
 
+    private fun applyRememberedScene(c: CameraController) {
+        val scene = com.aurora.cam.camera.ProPresets.SCENES.firstOrNull { it.name == proPresetName } ?: return
+        val r = com.aurora.cam.camera.ProPresets.compute(scene, c.info)
+        if (c.info.manualSensor) { c.pro.iso = r.iso; c.pro.exposureNs = r.exposureNs } else c.pro.evSteps = r.evSteps
+        if (r.awb in c.info.awbModes) c.pro.awbMode = r.awb
+        presetAppliedController = c
+        c.refresh()
+    }
+
     private fun showScenePresets() {
         val c = controller ?: return
         val cats = com.aurora.cam.camera.ProPresets.CATEGORIES
@@ -1185,7 +1404,11 @@ class MainActivity : Activity(), SensorEventListener {
                     setOnClickListener {
                         if (c.info.manualSensor) { c.pro.iso = r.iso; c.pro.exposureNs = r.exposureNs } else c.pro.evSteps = r.evSteps
                         if (r.awb in c.info.awbModes) c.pro.awbMode = r.awb
-                        c.refresh(); proPresetName = s.name; buildProParams(); refreshProPresetRow()
+                        proPresetName = s.name
+                        settings.scenePreset = s.name
+                        presetAppliedController = c
+                        if (mode != Mode.PRO) selectMode(Mode.PRO) else { c.refresh(); buildProParams(); refreshProPresetRow() }
+                        refreshCreativeControls()
                         status("${s.name}: ISO ${r.iso} · ${CameraInfo.fmtExposure(r.exposureNs)}", 2500)
                         dlg?.dismiss()
                     }
@@ -1195,22 +1418,29 @@ class MainActivity : Activity(), SensorEventListener {
         box.addView(TextView(this).apply { text = "Valores de brilho de cada cena: tabela de exposição (EV a ISO 100) usada em fotometria. ISO e velocidade calculados para a lente deste aparelho."
             textSize = 11f; setTextColor(Color.GRAY); setPadding(0, dp(10), 0, 0) })
         dlg = android.app.AlertDialog.Builder(this).setTitle("Presets de cena (Pro)").setView(android.widget.ScrollView(this).apply { addView(box) })
-            .setNeutralButton("Voltar ao automático") { _, _ -> c.pro.iso = null; c.pro.exposureNs = null; c.pro.awbMode = CameraMetadata.CONTROL_AWB_MODE_AUTO; c.pro.evSteps = 0; c.refresh(); proPresetName = ""; buildProParams(); refreshProPresetRow() }
+            .setNeutralButton("Voltar ao automático") { _, _ -> c.pro.iso = null; c.pro.exposureNs = null; c.pro.awbMode = CameraMetadata.CONTROL_AWB_MODE_AUTO; c.pro.evSteps = 0; c.refresh(); proPresetName = ""; settings.scenePreset = ""; presetAppliedController = null; if (mode == Mode.PRO) buildProParams(); refreshProPresetRow(); refreshCreativeControls() }
             .show()
     }
 
     private fun showFilmPicker() {
+        creativeGroup = 0
         val sample = cameraGridSample()
         val all = com.aurora.cam.studio.FilmLuts.ALL
         val groups = com.aurora.cam.studio.FilmLuts.groups
-        android.app.AlertDialog.Builder(this).setTitle("Filme real (${all.size})").setItems((listOf("Nenhum") + groups).toTypedArray()) { _, g ->
-            if (g == 0) { settings.proFilm = -1; refreshProPresetRow(); return@setItems }
-            val list = all.filter { com.aurora.cam.studio.FilmLuts.group(it) == groups[g - 1] }
-            effectGrid.filmDialog(groups[g - 1], list, settings.proFilm, sample) { entry ->
-                settings.proFilm = entry.i; refreshProPresetRow()
-                status("Filme: ${entry.name} (aplicado nas fotos Pro)", 2500)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        box.addView(creativeIntensity("Intensidade filme", settings.proFilmStrength) { settings.proFilmStrength = it })
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var dialog: android.app.AlertDialog? = null
+        for (group in groups) list.addView(chip(group, false) {
+            dialog?.dismiss()
+            effectGrid.filmDialog(group, all.filter { com.aurora.cam.studio.FilmLuts.group(it) == group }, settings.proFilm, sample) { entry ->
+                settings.proFilm = entry.i; creativeChanged(); status("Filme: ${entry.name}", 1500)
             }
-        }.show()
+        }, LinearLayout.LayoutParams(-1, dp(48)))
+        box.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dp(320)))
+        dialog = android.app.AlertDialog.Builder(this).setTitle("Filmes reais (${all.size})").setView(box)
+            .setNeutralButton("Nenhum") { _, _ -> settings.proFilm = -1; creativeChanged() }
+            .setNegativeButton("Fechar", null).show()
     }
 
     private fun buildProParams() {
@@ -1340,23 +1570,26 @@ class MainActivity : Activity(), SensorEventListener {
         settingsTabs.removeAllViews()
         settingsCategoryButtons.clear()
         settingsCategoryHeadings.clear()
-        section("Foto (HDR+ multi-frame)")
+        section("Foto · luz e qualidade")
+        toggle("Fusao HDR+ de varios disparos (opcional)", settings.photoFusion) { settings.photoFusion = it }
+        note("Desligada por padrao: a foto usa somente um quadro. O estabilizador pode selecionar o melhor de uma rajada curta, sem misturar imagens. Ligue a fusao apenas se quiser HDR+ multi-frame.")
         toggle("Luz automática por ambiente", settings.autoLight) {
             settings.autoLight = it
             controller?.resetAutoLight()
         }
-        note("A luz da prévia orienta a exposição e o HDR+: luz forte, interna, mista, contraluz ou pouca luz. A estimativa é local; o controle de EV continua manual e a luz automática pode ser desligada. Pro/RAW não são alterados.")
+        note("A luz da prévia orienta a exposição: luz forte, interna, mista, contraluz ou pouca luz. A estimativa é local; o controle de EV continua manual e a luz automática pode ser desligada. Pro/RAW não são alterados.")
         toggle("Tons naturais de pele", settings.naturalSkinTone) { settings.naturalSkinTone = it }
-        note("Preserva cada cor de pele sem clarear, uniformizar ou identificar pessoas. A câmera corrige um pequeno desvio de luz só quando o cenário dá evidência consistente; mantém luz colorida/mista. Funciona offline na foto HDR+, sem atrasar o disparo; não altera Pro/RAW.")
-        slider("Quadros por foto", 2, 15, settings.hdrFrames, { "$it" }) { settings.hdrFrames = it }
+        note("Preserva cada cor de pele sem clarear, uniformizar ou identificar pessoas. A câmera corrige um pequeno desvio de luz só quando o cenário dá evidência consistente; mantém luz colorida/mista. Funciona offline na foto, sem analise antes do disparo; não altera Pro/RAW.")
+        slider("Quadros do HDR+ (quando ligado)", 2, 15, settings.hdrFrames, { "$it" }) { settings.hdrFrames = it }
         slider("Proteção de altas luzes", 0, 20, settings.hdrUnderTenths, { "-%.1f EV".format(it / 10f) }) { settings.hdrUnderTenths = it }
         slider("Levantar sombras", 0, 100, settings.shadowLift, { "$it%" }) { settings.shadowLift = it }
         slider("Nitidez", 0, 100, settings.sharpen, { "$it%" }) { settings.sharpen = it }
         slider("Saturação", 80, 140, settings.saturation, { "$it%" }) { settings.saturation = it }
-        slider("Fusão (anti-fantasma ↔ menos ruído)", 50, 200, settings.ghostRobustness, { "$it%" }) { settings.ghostRobustness = it }
+        slider("Fusão HDR+ (anti-fantasma ↔ menos ruído)", 50, 200, settings.ghostRobustness, { "$it%" }) { settings.ghostRobustness = it }
         toggle("Usar redução de ruído do ISP também", settings.ispNoiseReduction) { settings.ispNoiseReduction = it }
         toggle("Salvar também a foto original (comparação)", settings.saveOriginal) { settings.saveOriginal = it }
 
+        note("Gestos na previa: cima/baixo alternam filtros do catalogo escolhido; esquerda abre presets de cena; direita abre lentes. Filme e Studio possuem intensidades independentes. Os efeitos aparecem numa previa ao vivo de baixa resolucao e sao aplicados na foto; RAW e video continuam originais.")
         section("Live Photo")
         toggle("Live Photo (1,5 s antes + 1,5 s depois)", settings.livePhoto) { settings.livePhoto = it; reconfigure() }
         note("Vídeo em ~1080p revelado com o mesmo processamento da foto: redução de ruído juntando quadros vizinhos, HDR local, cor e nitidez da foto, brilho uniforme. A foto aparece na hora; o vídeo é anexado alguns segundos depois (formato Motion Photo). Com o estabilizador ligado, o vídeo também é estabilizado (corte de ~9% nas bordas).")
@@ -1366,7 +1599,7 @@ class MainActivity : Activity(), SensorEventListener {
         note("Tire a foto sem precisar manter a mão imóvel. O botão dispara imediatamente, usa exposições curtas e estabilização óptica quando disponível, escolhe o quadro mais nítido da rajada curta e descarta os borrados. Na pouca luz, pode haver mais ruído para evitar borrão. O modo Noite apoiado continua permitindo exposições longas.")
 
         section("Noite")
-        slider("Quadros no modo Noite", 4, 30, settings.nightFrames, { "$it" }) { settings.nightFrames = it }
+        slider("Quadros no modo Noite (HDR+)", 4, 30, settings.nightFrames, { "$it" }) { settings.nightFrames = it }
         note("Com o celular apoiado ou em tripé, o app detecta pelo giroscópio e usa exposições de até 1 s por quadro.")
 
         section("PRO")

@@ -74,6 +74,7 @@ data class BurstPlan(
     val responsive: Boolean = false,
     val framePeriodNs: Long = 100_000_000L,
     val lightProfile: LightProfile = LightProfile.UNKNOWN,
+    val fuseFrames: Boolean = false,
 )
 
 class CameraController(
@@ -743,6 +744,7 @@ class CameraController(
      * Estabilizador: limita exposição e seleciona os quadros mais nítidos de uma rajada responsiva.
      */
     fun planBurst(stable: Boolean, shakeRadS: Float, stabilize: Boolean): BurstPlan {
+        val fuse = settings.photoFusion
         val lightProfile = currentLightProfile()
         val bias = autoBiasEv(lightProfile)
         // AE da prévia já contém o EV escolhido no slider; só soma a pequena correção de ambiente.
@@ -763,7 +765,7 @@ class CameraController(
         fun formatPlan(n: Int, manual: Boolean, exp: Long, iso: Int, ev: Int, gain: Float): BurstPlan {
             val period = max(max(exp, 33_333_333L), if (sensorPeriod > 0L) sensorPeriod else 50_000_000L)
             val count = if (responsive) PhotoStabilization.fastFrames(n, maxFramesMem, period) else min(n, maxFramesMem)
-            return BurstPlan(count, manual, exp, iso, ev, gain, false, responsive, period, lightProfile)
+            return BurstPlan(count, manual, exp, iso, ev, gain, false, responsive, period, lightProfile, fuse)
         }
 
         if (flash == FlashMode.ON && info.flash) {
@@ -785,6 +787,26 @@ class CameraController(
             val limited = PhotoStabilization.limitExposure(exp0, iso0, cap,
                 info.expRange.lower, info.expRange.upper, info.isoRange.lower, info.isoRange.upper)
             return Triple(limited.ns, limited.iso, exp0.toDouble() / limited.ns)
+        }
+
+        if (!fuse) {
+            val n = PhotoStabilization.selectionFrames(stabilize, stable, mode == Mode.NIGHT)
+            val under = AutoLight.singleUnder(settings.hdrUnderTenths / 10f, lightProfile, settings.autoLight)
+            if (info.manualSensor) {
+                val wanted = (targetExp / 2.0.pow(under.toDouble())).toLong().coerceAtLeast(1L)
+                if (mode == Mode.NIGHT && stable) {
+                    val exposure = CameraInfo.clampLong(min(1_000_000_000.0, targetProduct / max(info.isoRange.lower, 50)).toLong().coerceAtLeast(1L), info.expRange)
+                    val iso = CameraInfo.clampInt((targetProduct / exposure).roundToInt(), info.isoRange)
+                    val gain = (targetProduct / (exposure.toDouble() * iso)).toFloat().coerceIn(0.5f, 3f)
+                    return formatPlan(1, true, exposure, iso, 0, gain)
+                }
+                val cap = if (mode == Mode.NIGHT && stable) 1_000_000_000L else min(50_000_000L, sharpCap)
+                val (exp, iso, _) = limit(wanted, aeIso, cap)
+                val actualGain = (targetProduct / (exp.toDouble() * iso)).toFloat().coerceIn(0.5f, 3f)
+                return formatPlan(n, true, exp, iso, 0, actualGain)
+            }
+            val steps = CameraInfo.clampInt(userEvSteps + autoBiasSteps(lightProfile), info.evRange)
+            return formatPlan(n, false, aeExp, aeIso, steps, 1f)
         }
 
         if (mode == Mode.NIGHT) {
@@ -866,7 +888,7 @@ class CameraController(
                         b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it)
                     }
                 }
-                if (plan.frames > 1 && !settings.ispNoiseReduction) {
+                if (plan.fuseFrames && plan.frames > 1 && !settings.ispNoiseReduction) {
                     // Deixa a redução de ruído para a fusão multi-frame: preserva textura fina.
                     when {
                         CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL in info.nrModes ->
@@ -885,6 +907,7 @@ class CameraController(
 
             val done = CompletableDeferred<TotalCaptureResult?>()
             var firstResult: TotalCaptureResult? = null
+            val exposureByTimestamp = java.util.concurrent.ConcurrentHashMap<Long, com.aurora.cam.processing.FrameExposure>()
             var firstExposure = true
             s.captureBurst(reqs, object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureStarted(ss: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) {
@@ -893,6 +916,11 @@ class CameraController(
                 }
                 override fun onCaptureCompleted(ss: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                     if (firstResult == null) firstResult = result
+                    result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { ts ->
+                        exposureByTimestamp[ts] = com.aurora.cam.processing.FrameExposure(
+                            result.get(CaptureResult.SENSOR_SENSITIVITY) ?: plan.iso,
+                            result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: plan.exposureNs)
+                    }
                 }
                 override fun onCaptureFailed(ss: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
                     Log.w(TAG, "frame falhou: ${f.reason}")
@@ -918,7 +946,8 @@ class CameraController(
                 res?.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: plan.exposureNs,
                 info.focalLengths.firstOrNull() ?: 0f,
                 info.apertures.firstOrNull() ?: 0f,
-                when (mode) { Mode.NIGHT -> "Noite"; Mode.PORTRAIT -> "Retrato"; else -> "HDR+" },
+                when (mode) { Mode.NIGHT -> "Noite"; Mode.PORTRAIT -> "Retrato"; else -> if (plan.fuseFrames) "HDR+" else "Foto unica" },
+                exposureByTimestamp.toMap(),
             )
         } finally {
             if (frameSink === receiver) frameSink = null

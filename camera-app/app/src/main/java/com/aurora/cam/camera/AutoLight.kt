@@ -84,6 +84,14 @@ object AutoLight {
         if (!enabled || !manualEv.isFinite() || abs(manualEv) > 0.4f) 0f
         else profile.biasEv.coerceIn(-0.30f, 0.30f)
 
+    /** Em foto unica, evite a subexposicao usada para HDR de varios quadros. */
+    fun singleUnder(configuredEv: Float, profile: LightProfile, enabled: Boolean): Float =
+        if (!enabled || !configuredEv.isFinite()) 0f
+        else when (profile) {
+            LightProfile.OUTDOOR, LightProfile.BACKLIGHT, LightProfile.MIXED -> configuredEv.coerceIn(0f, 0.30f)
+            else -> 0f
+        }
+
     fun hdrUnder(configuredEv: Float, profile: LightProfile, enabled: Boolean): Float =
         if (!enabled) configuredEv else (configuredEv + profile.hdrDeltaEv).coerceIn(0f, 2f)
 }

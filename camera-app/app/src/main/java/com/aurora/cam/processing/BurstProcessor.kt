@@ -12,6 +12,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class FrameExposure(val iso: Int, val exposureNs: Long)
+
 data class CaptureMeta(
     val exifOrientation: Int,
     val iso: Int,
@@ -19,7 +21,12 @@ data class CaptureMeta(
     val focalLength: Float,
     val aperture: Float,
     val modeLabel: String,
-)
+    val frameExposures: Map<Long, FrameExposure> = emptyMap(),
+) {
+    fun forTimestamp(timestamp: Long): CaptureMeta = frameExposures[timestamp]?.let {
+        copy(iso = it.iso, exposureNs = it.exposureNs, frameExposures = emptyMap())
+    } ?: this
+}
 
 data class BurstJob(
     val frameCount: Int,
@@ -39,6 +46,8 @@ data class BurstJob(
     val portraitDepth: Float = 0.5f,
     /** Em rajadas curtas, busca a referência mais nítida em TODOS os quadros capturados. */
     val selectWholeBurst: Boolean = false,
+    val fuseFrames: Boolean = false,
+    val creative: com.aurora.cam.studio.CreativeSelection = com.aurora.cam.studio.CreativeSelection(),
 )
 
 /**
@@ -58,36 +67,46 @@ class BurstProcessor(
         progress: (String) -> Unit,
     ): Uri? {
         val t0 = System.currentTimeMillis()
-        val first = ArrayList<YuvFrame>()
-        // com o estabilizador pedindo rigor, a referência é escolhida entre mais quadros
-        val nFirst = if (job.selectWholeBurst) job.frameCount else minOf(if (job.minSharpness >= 0.7f) 6 else 4, job.frameCount)
-        for (i in 0 until nFirst) first += frames.receiveCatching().getOrNull() ?: break
-        // referência = o quadro mais nítido (menos tremido) entre os primeiros
-        val scored = first.map { it to it.sharpness() }
-        val (ref, refSharp) = scored.maxByOrNull { it.second } ?: return null
-        val merger = Merger(ref, job.robustness)
-        var done = 1
-        var rejected = 0
-        val minSharp = (refSharp * job.minSharpness).toLong()
-        fun consider(f: YuvFrame, sharp: Long) {
-            done++
-            // quadro borrado pelo tremor: descartar é melhor do que misturar borrão
-            if (sharp < minSharp) { rejected++ } else merger.add(f)
-            progress("Fundindo $done/${job.frameCount}" + if (rejected > 0) " · $rejected tremido(s) descartado(s)" else "")
+        val ref: YuvFrame
+        val merged: MergedImage
+        if (!job.fuseFrames) {
+            // Seleciona um quadro integral, nao mistura Y, U ou V de disparos diferentes.
+            val picker = BestFrame<YuvFrame> { it.sharpness() }
+            for (i in 0 until job.frameCount) {
+                val f = frames.receiveCatching().getOrNull() ?: break
+                picker.offer(f)
+                progress("Selecionando foto ${i + 1}/${job.frameCount}")
+            }
+            ref = picker.best ?: return null
+            merged = singleFrameImage(ref)
+        } else {
+            val first = ArrayList<YuvFrame>()
+            val nFirst = if (job.selectWholeBurst) job.frameCount else minOf(if (job.minSharpness >= 0.7f) 6 else 4, job.frameCount)
+            for (i in 0 until nFirst) first += frames.receiveCatching().getOrNull() ?: break
+            val scored = first.map { it to it.sharpness() }
+            val (reference, refSharp) = scored.maxByOrNull { it.second } ?: return null
+            ref = reference
+            val merger = Merger(ref, job.robustness)
+            var done = 1
+            var rejected = 0
+            val minSharp = (refSharp * job.minSharpness).toLong()
+            fun consider(f: YuvFrame, sharp: Long) {
+                done++
+                if (sharp < minSharp) rejected++ else merger.add(f)
+                progress("Fundindo $done/${job.frameCount}" + if (rejected > 0) " · $rejected descartado(s)" else "")
+            }
+            for ((f, sh) in scored) if (f !== ref) consider(f, sh)
+            first.clear()
+            for (i in nFirst until job.frameCount) {
+                val f = frames.receiveCatching().getOrNull() ?: break
+                consider(f, f.sharpness())
+            }
+            merged = merger.result()
         }
-        progress("Fundindo $done/${job.frameCount}")
-        for ((f, sh) in scored) if (f !== ref) consider(f, sh)
-        first.clear()
-        for (i in nFirst until job.frameCount) {
-            val f = frames.receiveCatching().getOrNull() ?: break
-            consider(f, f.sharpness())
-        }
-        if (rejected > 0) Log.i("AuroraCam", "Estabilizador: $rejected quadros tremidos descartados")
         progress("Revelando…")
-        val merged = merger.result()
         val tMerge = System.currentTimeMillis() - t0
 
-        val meta = job.meta.await()
+        val meta = job.meta.await().forTimestamp(ref.timestampNs)
         // JPEG + EXIF num arquivo temporário (assim dá para anexar o vídeo da Live depois)
         val tmpJpg = File(cacheDir, "aur_${System.nanoTime()}.jpg")
         try {
@@ -99,9 +118,9 @@ class BurstProcessor(
                 else -> 0
             }
             val portrait = job.portrait?.takeIf { faceMesh != null }
-            val post: ((android.graphics.Bitmap) -> Unit)? = if (beauty == null && portrait == null) null else { bmp ->
+            val post: ((android.graphics.Bitmap) -> Unit)? = if (beauty == null && portrait == null && !job.creative.active) null else { bmp ->
                 // a IA do rosto não é thread-safe: duas fotos revelando juntas usam uma de cada vez
-                synchronized(faceMesh!!) {
+                if (faceMesh != null && (beauty != null || portrait != null)) synchronized(faceMesh) {
                 if (beauty != null) {
                     progress("Beleza…")
                     val face = faceMesh!!.detect(bmp, rotDeg)
@@ -111,6 +130,10 @@ class BurstProcessor(
                     progress("Retrato…")
                     faceMesh!!.person(bmp, rotDeg)?.let { com.aurora.cam.beauty.PortraitEngine.apply(bmp, it, portrait, job.portraitDepth) }
                 }
+                }
+                if (job.creative.active) {
+                    progress("Aplicando efeitos…")
+                    com.aurora.cam.studio.CameraCreative.applyInto(bmp, job.creative, rotDeg)
                 }
             }
             // A análise acontece só depois da rajada, na revelação em background.
@@ -152,11 +175,11 @@ class BurstProcessor(
             MediaSaver.discard(cr, uri)
             return null
         }
-        Log.i("AuroraCam", "Burst ${merged.frames} quadros: fusão ${tMerge}ms, total ${System.currentTimeMillis() - t0}ms, ruído ${merged.noise}")
+        Log.i("AuroraCam", "Foto de ${merged.frames} quadro(s), fusao=${job.fuseFrames}, selecao/revelacao ${tMerge}ms, total ${System.currentTimeMillis() - t0}ms")
 
         if (job.saveOriginal) {
             // Versão "sem processamento" (só o quadro de referência) para comparação.
-            val single = Merger(ref, 1f).result()
+            val single = singleFrameImage(ref)
             val neutral = FinishParams(1f, 0f, 1f, 0f, 1f, 0f, 0, 1f, 1f)
             val n2 = MediaSaver.newName("AUR_", "_ORIG.jpg")
             MediaSaver.createImage(cr, n2, "image/jpeg")?.let { u2 ->

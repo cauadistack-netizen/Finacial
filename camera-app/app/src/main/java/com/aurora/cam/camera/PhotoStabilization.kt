@@ -39,6 +39,10 @@ object PhotoStabilization {
         return minOf(wanted, memoryLimit, MAX_FAST_FRAMES, byTime).coerceAtLeast(1)
     }
 
+    /** Selecao de um so quadro: no maximo quatro candidatos, sem esperar imobilidade. */
+    fun selectionFrames(stabilize: Boolean, stable: Boolean, night: Boolean): Int =
+        if (!stabilize || (stable && night)) 1 else if (stable) 2 else 4
+
     /** Limite de espera do aplicativo; câmera/ISP e salvamento não são instantâneos. */
     fun fastSequenceTimeoutMs(frames: Int, framePeriodNs: Long): Long {
         val expectedMs = max(framePeriodNs, 33_333_333L) / 1_000_000L * frames
