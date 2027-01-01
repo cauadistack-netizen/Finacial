@@ -32,5 +32,7 @@ class SingleFrameTest {
         assertEquals(400, meta.forTimestamp(8L).iso)
         assertEquals(5L, meta.forTimestamp(8L).exposureNs)
         assertEquals(100, meta.forTimestamp(9L).iso)
+        assertEquals(1L, meta.forTimestamp(9L).exposureNs)
+        assertTrue(meta.forTimestamp(8L).frameExposures.isEmpty())
     }
 }
