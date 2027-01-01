@@ -69,4 +69,36 @@ class CameraMenuTest {
             assertEquals(View.GONE, settingsPage.visibility)
         } finally { controller.destroy() }
     }
+
+    @Test fun independentCreativeControlsAndNoFusionDefault() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
+        try {
+            val a = controller.get()
+            val settings = com.aurora.cam.camera.Settings(a)
+            assertFalse("no automatic temporal fusion", settings.photoFusion)
+            val root = a.findViewById<View>(R.id.root)
+            val strip = root.findViewWithTag<LinearLayout>("cameraCreativeControls")
+            val preview = root.findViewWithTag<View>("cameraCreativePreview")
+            assertNotNull(strip); assertNotNull(preview)
+            assertEquals(View.GONE, preview.visibility)
+            for ((w,h) in listOf(320 to 720, 600 to 960)) {
+                layout(a,w,h)
+                assertEquals(3, strip.childCount)
+                val texts = (0 until strip.childCount).map { (strip.getChildAt(it) as TextView).text.toString() }
+                assertTrue(texts[0].startsWith("Filme")); assertTrue(texts[1].startsWith("Studio")); assertTrue(texts[2].startsWith("Cena"))
+                for (i in 0 until strip.childCount) {
+                    val view = strip.getChildAt(i)
+                    assertTrue(view.height >= 48 && view.width >= 48 && view.hasOnClickListeners())
+                }
+            }
+            settings.proFilm = 1; settings.studioLook = "Filme 35mm"; settings.scenePreset = "Retrato"
+            settings.proFilmStrength = 25; settings.studioLookStrength = 70
+            val fresh = com.aurora.cam.camera.Settings(a)
+            assertEquals(1, fresh.proFilm); assertEquals("Filme 35mm", fresh.studioLook)
+            assertEquals("Retrato", fresh.scenePreset)
+            assertEquals(25, fresh.proFilmStrength); assertEquals(70, fresh.studioLookStrength)
+            assertFalse(fresh.photoFusion)
+        } finally { controller.destroy() }
+    }
+
 }

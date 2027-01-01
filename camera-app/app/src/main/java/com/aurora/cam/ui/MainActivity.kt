@@ -960,6 +960,7 @@ class MainActivity : Activity(), SensorEventListener {
         com.aurora.cam.studio.FilmLuts.init(this)
         val container = requireViewById<FrameLayout>(R.id.previewContainer)
         creativeOverlay = ImageView(this).apply {
+            tag = "cameraCreativePreview"
             scaleType = ImageView.ScaleType.FIT_XY
             isClickable = false; isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -967,7 +968,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         container.addView(creativeOverlay, container.indexOfChild(preview) + 1,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        creativeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        creativeRow = LinearLayout(this).apply { tag = "cameraCreativeControls"; orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         val bottom = requireViewById<LinearLayout>(R.id.bottomArea)
         bottom.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false; isFillViewport = true
@@ -1570,7 +1571,7 @@ class MainActivity : Activity(), SensorEventListener {
         settingsTabs.removeAllViews()
         settingsCategoryButtons.clear()
         settingsCategoryHeadings.clear()
-        section("Foto · luz e qualidade")
+        section("Foto (luz e qualidade)")
         toggle("Fusao HDR+ de varios disparos (opcional)", settings.photoFusion) { settings.photoFusion = it }
         note("Desligada por padrao: a foto usa somente um quadro. O estabilizador pode selecionar o melhor de uma rajada curta, sem misturar imagens. Ligue a fusao apenas se quiser HDR+ multi-frame.")
         toggle("Luz automática por ambiente", settings.autoLight) {
